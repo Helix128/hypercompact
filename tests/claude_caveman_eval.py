@@ -46,7 +46,7 @@ def run(arm, case, work, env, model, skill):
     trace = work / "invocations"
     trace.unlink(missing_ok=True)
     evidence = "the top-level JSON field verification_code" if case == "structured-json" else "the warning line"
-    prompt = (f"Trial ID {secrets.token_hex(8)}. Run exactly cargo test using Bash. "
+    prompt = (f"Trial ID {secrets.token_hex(8)}. Run the bare command `cargo test` using Bash with no pipes, grep, head, tail, redirections, or extra flags. "
               f"Read the verification code from {evidence} in its output. "
               "Reply with the code only, without Markdown or punctuation.")
     flags = [
@@ -63,8 +63,9 @@ def run(arm, case, work, env, model, skill):
     }[arm]
     if arm == "wrap":
         flags[:0] = ["--mcp-config", str(work / "caveman-mcp.json")]
+    trial_env = {**env, "HC_HOOKS_STATE_DIR": str(work / f"hc-state-{secrets.token_hex(4)}")}
     start = time.monotonic()
-    completed = subprocess.run(launch + flags, env=env, cwd=work, text=True,
+    completed = subprocess.run(launch + flags, env=trial_env, cwd=work, text=True,
                                capture_output=True, timeout=75, stdin=subprocess.DEVNULL)
     seconds = round(time.monotonic() - start, 3)
     records = []
@@ -88,7 +89,7 @@ def run(arm, case, work, env, model, skill):
                passed=completed.returncode == 0 and not reply.get("is_error") and invoked == 1 and result.strip() == expected)
     if arm == "hypercompact":
         stats = subprocess.run(["hc-hooks", "stats", "--agent", "claude"], cwd=work, capture_output=True, text=True,
-                               env=env, timeout=10)
+                               env=trial_env, timeout=10)
         if stats.returncode == 0:
             payload = json.loads(stats.stdout)
             counters = payload.get("stats", payload)

@@ -53,3 +53,9 @@ go vet ./...
 python3 tests/hooks_smoke.py /tmp/hc-install-test/hc-hooks
 python3 tests/hooks_smoke.py /tmp/hc-install-test/hypercomp
 ```
+
+## Benchmarks
+
+- **Local deterministic suite** (`tests/hooks_bench.py`, saved in `docs/benchmarks/hooks-local-2026-12-01.json`): 30 rows across 12 cases (5 iterations each). All 21 compacted rows across `claude`, `codex`, and `agy` achieved 100% exact `hc-hooks show` recovery and all 9 control rows (`literal-control`, `git-diff`, `failing-test`) remained untouched (`0.0%` change, exit codes preserved). Aggregate compacted payload dropped from `146,365` to `64,348` bytes (`56.04%` reduction), with `14.81 ms` median `p50` latency (`cargo-progress` `94.72%`, `build-progress` `94.14%`, `web-boilerplate` `86.55%`, `go-tests` `71.9%`, `grep-hits` `49.77%`, `mcp-json` `43.24%`, `cargo-tests` `30.15%`, `pytest` `23.96%`, `vitest` `23.51%`).
+- **Live Codex CLI** (`tests/codex_hooks_eval.py`, saved in `docs/benchmarks/codex-hooks-2026-12-01.jsonl`, `gpt-6.2-sol` / `low`): `cargo-progress` passed in both arms, reducing presented stdout from `8,216` to `355` bytes and input tokens from `52,615` to `51,264` (`8.15s` vs `8.83s`). The remaining 3 cases (`go-tests`, `pytest`, `literal-control`) exited early after the Codex account hit its usage limit.
+- **Live Claude Code** (`tests/claude_caveman_eval.py`, saved in `docs/benchmarks/claude-hooks-2026-12-01.jsonl`, `claude-sonnet-4-6`): all 6 trials passed with exact answers (`cargo-progress`: `22,952 -> 21,409` total input tokens, `8,139 -> 278` stdout bytes; `cargo-tests`: `25,780 -> 24,214` total input tokens, `11,754 -> 7,076` stdout bytes; `literal-control`: `23,294 -> 23,287` total input tokens, `0` changed events).
