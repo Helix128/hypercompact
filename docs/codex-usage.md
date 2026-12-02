@@ -1,69 +1,64 @@
-# Use Hypercompact with Codex
+# Codex CLI
 
-Hypercompact provides an opt-in local Responses API relay (`hc-proxy`) for Codex CLI. Native Codex subscription sessions keep their official connection, authentication, and binary execution unchanged.
-
-## Install and launch
-
-Install [Go 1.24 or later](https://go.dev/dl/) and Codex CLI (`codex`). From the repository root:
+Install Hypercompact's Codex hooks once, then run `codex` as usual. Codex keeps its configured authentication and provider connection.
 
 ```sh
-./install.sh
-hypercomp codex -- --version
+hypercomp hooks install codex
+hypercomp hooks status
+codex
 ```
 
-`./install.sh` installs `hypercomp`, `hc-hooks`, and `hc-proxy` into `~/.local/bin` (or a custom directory passed as `./install.sh /path/to/bin`).
+Run [the installer](../README.md#install-and-launch) first if `hypercomp` is missing. Use `--scope project` to write to the current checkout's `.codex/hooks.json`. The default is user scope and compact mode. [Hook setup and commands](hooks-cli.md)
 
-| Command | Behavior |
-| --- | --- |
-| `hypercomp codex [args]` | Launches native `codex` with its official connection and ChatGPT/API authentication. |
-| `hypercomp codex --profile api --mode observe -- exec "Run cargo test"` | Routes API-key traffic through `hc-proxy` in observation mode without modifying requests or SSE streams. Requires `OPENAI_API_KEY` (or `--api-key-env VAR`). |
-| `hypercomp codex --profile api --mode compact -- exec "Run cargo test"` | Enables reversible compaction for attributed `cargo build`, `cargo check`, and `cargo test` outputs with exit code `0`. |
-| `hypercomp codex show ID [--lines FIRST:LAST] [--session SESSION_ID]` | Recovers the exact original output (or 1-based inclusive line range) from local session state. |
-| `hypercomp codex stats [--session SESSION_ID]` | Prints local counters: attempts, failures, eligible/projected outputs, byte counts, and provider token counters. |
-| `hypercomp codex report [--session SESSION_ID]` | Prints a session report, or normalizes a Responses JSON/SSE payload read from stdin. |
-| `hypercomp codex doctor` | Checks `codex` availability, `OPENAI_API_KEY` presence, state directory, and hook capabilities. |
+## How the hook works
 
-## Protocol, hooks, and safety boundaries
+The `PreToolUse` hook rewrites the command input for eligible shell calls so that `hc-hooks exec` can capture their output. The wrapper runs the command and returns a shorter view when the command succeeds and the view meets the savings threshold. When the Codex sandbox prevents the wrapper from saving the original, the wrapper prints the literal output.
 
-- **Native vs. API-key profile**: `--mode observe` and `--mode compact` require `--profile api` and an explicit API key. Native subscription sessions stay on the official Codex transport.
-- **Codex CLI hooks**: Hypercompact registers official lifecycle hooks with `hypercomp hooks install codex`. The `PreToolUse` hook wraps eligible shell commands through `hc-hooks exec` using `updatedInput.command`; the wrapper captures output, compacts only eligible successful results, and otherwise prints the original output. Hook mode is separate from the Responses API relay.
-- **Deterministic attribution and replay**: Only new trailing `function_call_output` items attributed by `call_id` to a matching `exec_command` or `shell_command` invocation of `cargo build|check|test` with `Process exited with code 0` (and no client truncation markers, `tty: true`, or escalated permissions) are compacted. Originals and views are committed atomically to private `0700`/`0600` state (`$HC_CODEX_STATE_DIR` or `~/.local/state/hypercompact/codex`) before forwarding, reused identically on retries and `/v1/responses/compact`, and checked on disk before every subsequent turn. If persisted state for a transformed session is missing or altered, `hc-proxy` fails locally with HTTP 409 before sending anything upstream.
+Compacted results contain an `hc-hooks show` command. Run it from the same workspace. Use `hypercomp hooks stats --agent codex` for hook counters. [Recovery and local state](hooks-cli.md#local-state--verification)
 
-## Reproduce tests
+## Optional API relay
 
-Run unit tests, vet, and binary builds:
+Use the relay when you want provider usage counters or want to test compaction in the Responses API request. The launcher starts `hc-proxy` on loopback and configures Codex to use it for that session. Set `OPENAI_API_KEY` in your environment, or pass `--api-key-env VAR` to select another variable.
 
 ```sh
-go test -race -v ./...
-go vet ./...
-go build -o bin/hc-proxy ./cmd/hc-proxy
+hypercomp codex --profile api --mode observe -- exec "Run cargo test"
+hypercomp codex --profile api --mode compact -- exec "Run cargo test"
 ```
 
-Run the original Codex transport smoke test and the full `hc-proxy` + `hypercomp codex` integration suite (real `codex` CLI against a local loopback Responses server, zero external calls):
+Observe mode records eligible output and provider usage without changing the request body. Compact mode can shorten attributed, successful `cargo build`, `cargo check`, or `cargo test` output. The relay persists originals before forwarding a compacted result and reuses the same bytes when Codex replays it. Plain `hypercomp codex` takes the native path and launches Codex as usual. [Relay commands, state, and replay rules](proxy.md)
+
+| What you need | Hook sessions | API relay sessions |
+| --- | --- | --- |
+| Recover output | `hc-hooks show ID` | `hc-proxy show ID --session SESSION_ID` |
+| Read counters | `hypercomp hooks stats --agent codex` | `hc-proxy stats --session SESSION_ID` |
+
+Use the ID printed in the recovery marker. The relay prints its session ID to stderr at launch.
+
+## Verify locally
+
+The transport and proxy smoke tests run the real Codex CLI against loopback fixtures. The proxy test covers observe and compact modes, exact recovery, byte-identical replay, HTTP 429, cancellation, and the guard for missing transformed state. The hooks smoke test exercises command wrapping and the fallback to literal output under the read-only sandbox.
 
 ```sh
+./install.sh /tmp/hypercompact-bin
 python3 tests/codex_transport_smoke.py
-python3 tests/codex_proxy_smoke.py ./bin/hc-proxy
-./install.sh /tmp/hc-install-test
-python3 tests/codex_proxy_smoke.py /tmp/hc-install-test/hypercomp
+python3 tests/codex_proxy_smoke.py /tmp/hypercompact-bin/hypercomp
+python3 tests/hooks_smoke.py /tmp/hypercompact-bin/hypercomp
 ```
 
-`tests/codex_proxy_smoke.py` verifies native passthrough, observation mode without secret leakage, compaction with two tool round-trips, byte-for-byte and `--lines` recovery, replay stability, HTTP 429 propagation, `SIGINT` cancellation, and local fail-closed behavior on state loss. For hook setup and its smoke test, see the [hooks CLI guide](hooks-cli.md).
+## Compare with Caveman Wrap
 
-## Benchmark comparison (Codex vs. Caveman Wrap)
-
-`tests/codex_caveman_eval.py` compares `native`, `hypercompact-observe`, `hypercompact`, and `wrap` (`caveman wrap codex`) under fixed `--model`, `--effort`, and `--sandbox` across eligible cases (`cargo-progress`, `cargo-tests`) and non-eligible controls (`literal-control`, `structured-json`).
-
-Run the free simulated comparison (real `codex` CLI + loopback Responses server):
+The comparison script runs native Codex, relay observe and compact modes, and Caveman Wrap under the same model, effort, and sandbox settings. It includes two Cargo workloads and two controls. Run the simulated comparison with a local Responses API fixture.
 
 ```sh
 python3 tests/codex_caveman_eval.py --simulated --repetitions 1 > /tmp/codex-sim.jsonl
 python3 tests/codex_caveman_eval.py --summarize /tmp/codex-sim.jsonl
 ```
 
-Run a billed live comparison (only with valid `OPENAI_API_KEY` and explicit `--allow-billed`):
+The live comparison uses your API key and requires `--allow-billed`. The prices in this command are inputs for the estimate. Set them for the rates you want to evaluate.
 
 ```sh
 python3 tests/codex_caveman_eval.py --run-live --allow-billed --model gpt-5.4 --effort low --repetitions 2 > /tmp/codex-live.jsonl
 python3 tests/codex_caveman_eval.py --summarize /tmp/codex-live.jsonl --input-price 2.50 --cached-input-price 0.25 --output-price 10.00
 ```
+
+The saved [hook benchmark](hooks-cli.md#benchmarks) is a separate comparison using Codex's hook integration.

@@ -1,10 +1,10 @@
 # Contributing
 
-Thanks for considering a contribution. Keep changes focused and describe the user-visible effect and any behavior that must remain stable.
+Hypercompact's two main paths are installed hooks and the optional Codex API relay. Use the tests for the path you changed, and include the user-visible behavior in your pull request. [Architecture](ARCHITECTURE.md)
 
 ## Build and verify
 
-Hypercompact requires Go 1.24 or later. From the repository root:
+Run the following from the repository root with Go 1.24 or later.
 
 ```sh
 go build ./...
@@ -13,7 +13,7 @@ go vet ./...
 ./install.sh /tmp/hypercompact-bin
 ```
 
-The installer writes `hypercomp`, `hc-hooks`, and `hc-proxy` to the selected directory. Smoke checks that launch agent CLIs may require those CLIs to be installed and configured:
+The installer puts all three commands in the selected directory. The Codex and Claude smoke tests need the respective CLI on `PATH`. They use loopback fixtures.
 
 ```sh
 python3 tests/claude_code_smoke.py /tmp/hypercompact-bin/hypercomp

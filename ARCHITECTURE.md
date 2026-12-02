@@ -1,6 +1,6 @@
 # Architecture
 
-Hypercompact separates compaction rules and session decisions from filesystem, agent protocol, process, and HTTP details. The command packages compose adapters. Dependencies point toward the domain.
+Installed hooks call `hc-hooks` when the client emits a lifecycle event. For Codex API-key sessions, `hc-proxy` can instead compact eligible output in the outgoing Responses API request. Both paths use the same compaction and session rules. The filesystem, agent protocols, and HTTP relay sit in adapters at the edge. [Client setup](README.md#install-and-launch)
 
 ## Package layout
 

@@ -1,59 +1,72 @@
+![Hypercompact's mint HC monogram](docs/assets/hc-mark.png)
+
 # Hypercompact
 
-Hypercompact reduces repetitive output shown to coding agents while keeping the exact original available for recovery. It uses each agent's supported hook interface or, for Codex API-key sessions, an opt-in local Responses API relay.
+Hypercompact folds repetitive tool output for coding agents and saves the exact original on disk. Recover the full output or just the lines you need.
 
-## Supported integrations
+[Install](#install-and-launch) · [See an example](#example) · [Benchmarks](#benchmarks) · [Documentation](#documentation)
 
-| Integration | How it works | Launch or setup |
-| --- | --- | --- |
-| Claude Code | Native lifecycle hooks compact eligible tool output after a tool finishes. | `hypercomp claude` |
-| Codex CLI | Native hooks wrap eligible build and test commands. The API profile can instead compact attributed Responses API tool output through `hc-proxy`. | `hypercomp codex` or see [Codex API relay](docs/codex-usage.md) |
-| Antigravity (`agy`) | Official plugin hooks handle eligible command output. | `hypercomp hooks install agy` |
-| Codex API relay (`hc-proxy`) | Local, opt-in relay for Codex CLI API-key sessions. Native Codex sessions keep their normal connection and authentication. | `hypercomp codex --profile api --mode compact -- exec "Run tests"` |
+## Install and launch
 
-## Quickstart
-
-Install Go 1.24 or later and the agent CLI you plan to use. Clone the repository, then build and install the commands:
+You need Go 1.24 or later and the client you want to use.
 
 ```sh
 git clone https://github.com/Helix128/hypercompact.git
 cd hypercompact
 ./install.sh
 export PATH="$HOME/.local/bin:$PATH"
-hypercomp hooks install all
-hypercomp hooks status
 ```
 
-The installer places `hypercomp`, `hc-hooks`, and `hc-proxy` in `~/.local/bin` without sudo. To use another destination, run `./install.sh /path/to/bin` and add that directory to `PATH`. Start an agent through `hypercomp` to enable its integration. The Codex API relay requires an API key such as `OPENAI_API_KEY`; native Codex does not.
+Install the hooks once, then open your client as usual.
 
-## What changes
+| Client | Set up once | Start a session |
+| --- | --- | --- |
+| [Claude Code](docs/claude-usage.md) | `hypercomp hooks install claude` | `claude` |
+| [Codex CLI](docs/codex-usage.md) | `hypercomp hooks install codex` | `codex` |
+| Antigravity | `hypercomp hooks install agy` | Open Antigravity in its official client. |
 
-Hypercompact compacts eligible successful output such as repetitive build progress, passing test summaries, search results, structured JSON, and repetitive web output. It retains diagnostics in the compacted view and keeps outputs literal when no view meets the savings threshold. The exact original is stored in local session state and can be recovered with `hc-hooks show`.
+The installer puts `hypercomp`, `hc-hooks`, and `hc-proxy` in `~/.local/bin`. Pass a directory to `./install.sh` to install elsewhere. The hooks default to user scope and compact mode. Use `--scope project` for one checkout or `--mode observe` to count eligible output while keeping it literal. [Hook setup and commands](docs/hooks-cli.md)
 
-Failing commands, diffs (`git diff` and `git show`), file readers (`cat`, `head`, `tail`, `sed`), interactive or terminal commands, multiline commands, heredocs, and background commands are passed through unchanged. Codex API relay compaction has a narrower scope: attributed successful `cargo build`, `cargo check`, and `cargo test` output.
+## Example
 
-Recover a complete original or a 1-based inclusive line range:
+Here, a successful `cargo test` printed the same progress line 120 times. The hook folded the repetition, kept the warning, and attached a reference to the original.
+
+```text
+    Blocking waiting for file lock on build directory
+[hypercompact: omitted 118 repeated progress lines, original lines 2-119; recover: hc-hooks show 0123456789abcdef0123456789abcdef]
+    Blocking waiting for file lock on build directory
+warning: unused import: std::io
+```
+
+### Recover output
+
+Copy the command from the marker and run it in the same workspace. Add `--lines` to read an inclusive range starting at line 1.
 
 ```sh
-ref=0123456789abcdef0123456789abcdef
-hc-hooks show "$ref"
-hc-hooks show "$ref" --lines 20:60
+hc-hooks show 0123456789abcdef0123456789abcdef --lines 20:60
 ```
 
-## Measurements
+Run `hypercomp hooks stats` to see how many results changed and how many bytes the hooks presented.
 
-The saved local benchmark covers 45 deterministic rows across Claude Code, Codex CLI, and Antigravity. Across 36 compacted rows, output fell from 303,376 to 112,413 bytes (62.95%); every original was recovered exactly. Nine control rows, including literal text, diffs, and failing tests, were unchanged. [Benchmark protocol and results](docs/hooks-cli.md#benchmarks) · [Raw measurements](docs/benchmarks/hooks-local-2026-12-01.json)
+### What gets compacted
 
-A separate Claude Code pilot used three synthetic tool workloads in six paired trials. All six Hypercompact tasks passed. It used 5.15% fewer input tokens than Caveman Wrap and 4.34% fewer than native Claude Code in that run. This narrow pilot did not measure billing or open-ended coding quality. [Pilot details](docs/caveman-benchmark.md)
+The hooks can shorten repetitive build output, passing test logs, search results, JSON, and web output. A view must save at least 512 bytes and 20%. Failed commands, diffs, file readers such as `cat` and `sed`, and interactive commands keep their original output. [Compaction pipeline](docs/compaction-pipeline.md)
+
+## Benchmarks
+
+| Run | Result |
+| --- | --- |
+| Local hook suite | **62.95% fewer bytes** across 36 compacted rows, from 303,376 to 112,413. All originals recovered exactly and all nine control rows kept their output. [Method and results](docs/hooks-cli.md#benchmarks) · [Raw data](docs/benchmarks/hooks-local-2026-12-01.json) |
+| Claude Code pilot | **6 of 6 trials passed.** On those workloads, Hypercompact used 5.15% fewer input tokens than Caveman Wrap and 4.34% fewer than native Claude Code. [Pilot methodology and results](docs/caveman-benchmark.md) |
+
+## Optional launch modes
+
+- **Claude hooks for one run.** `hypercomp claude --mode compact` supplies temporary hook settings. Use `--mode observe` to collect counters while Claude receives the original output. [Claude Code guide](docs/claude-usage.md#try-the-hooks-for-one-run)
+- **Codex API relay.** `hypercomp codex --profile api --mode compact -- exec "Run the tests"` starts a local Responses API relay for an API-key session. The relay measures provider usage and can compact eligible Cargo output. [Relay reference](docs/proxy.md)
 
 ## Documentation
 
-- [Architecture](ARCHITECTURE.md)
-- [Claude Code quickstart](docs/claude-usage.md)
-- [Codex quickstart and API relay](docs/codex-usage.md)
-- [Hooks CLI reference](docs/hooks-cli.md)
-- [Compaction evaluation](docs/compaction-evaluation.md)
-- [Proxy design and roadmap](docs/proxy.md)
-- [Contributing](CONTRIBUTING.md)
-- [Security](SECURITY.md)
-- [GPL 3.0 license](LICENSE)
+- [Hooks and plugins](docs/hooks-cli.md) for setup, recovery, and local state.
+- [Architecture](ARCHITECTURE.md) and the [compaction pipeline](docs/compaction-pipeline.md) for how tool results move through Hypercompact.
+- [Evaluation](docs/compaction-evaluation.md) for the benchmark protocol and related research.
+- [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [GPL 3.0](LICENSE)

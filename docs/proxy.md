@@ -1,34 +1,31 @@
-# hc-proxy v1 roadmap
+# Codex Responses API relay
 
-This document records implemented behavior and remaining release work for the Codex relay. The first phase supports Codex CLI and the Responses API. The [transport smoke](codex-compaction.md#transport-smoke-test) checks HTTP and SSE against a simulated provider; [Codex usage](codex-usage.md) covers the CLI. There is no separate Claude Messages API client.
+`hc-proxy` runs a loopback HTTP relay for Codex sessions that use an API key. Use the API profile when you want to measure provider token usage or compact eligible Cargo output in a Responses API request. For everyday Codex sessions with installed hooks, start `codex` normally. [Codex setup](codex-usage.md)
 
 ## Commands
 
-| Status | Command | Contract |
-| --- | --- | --- |
-| Implemented | `hc-proxy doctor [codex]` | Inspect Codex CLI, auth, and hook support. |
-| Implemented | `hc-proxy run codex [--profile native|api] [--mode observe|compact] [--model MODEL] [--session ID] [--upstream URL] [--api-key-env VAR] [--] [args...]` | Native profile launches Codex unchanged. API profile starts a private ephemeral relay for the Responses API. |
-| Implemented | `hc-proxy show ID [--lines FIRST:LAST] [--session ID]` | Recover original output from local session state. |
-| Implemented | `hc-proxy stats [--session ID]` | Show local session counters. |
-| Implemented | `hc-proxy report [--session ID]` | Report a stored session or parse Responses usage from stdin. |
-| Not implemented | `hc-proxy hook codex` | Hook input is handled by `hc-hooks`, not this CLI. |
-| Not implemented | `hc-proxy compact --format FORMAT` | Compaction is performed by the relay for attributed Responses outputs. |
+| Command | Purpose |
+| --- | --- |
+| `hc-proxy run codex --profile api [--mode observe\|compact] [--model MODEL] [--session ID] [--upstream URL] [--api-key-env VAR] [--] [args...]` | Start the relay and point Codex at it. The default API mode is `observe`. |
+| `hc-proxy run codex --profile native -- [args...]` | Start Codex with its configured provider and authentication. |
+| `hc-proxy show ID [--lines FIRST:LAST] [--session ID]` | Recover the exact original or an inclusive line range. |
+| `hc-proxy stats [--session ID]` | Show request, output, byte, and provider token counters. |
+| `hc-proxy report [--session ID]` | Report a stored session or read Responses JSON or SSE from stdin. |
+| `hc-proxy doctor [codex]` | Inspect CLI availability, API key presence, and local state settings. |
+
+`hypercomp codex --profile api` invokes the same launcher. The `show`, `stats`, `report`, and `doctor` subcommands are also available under `hypercomp codex`.
 
 ## Transport
 
-The relay forwards HTTP/SSE through an explicitly configured Responses provider. It strips hop-by-hop headers and uses a random local bearer token. It binds to `127.0.0.1` on an ephemeral port, defaults upstream to `https://api.openai.com/v1`, permits plain HTTP only for loopback destinations, and does not follow redirects. The accepted routes are `POST /v1/responses` and `POST /v1/responses/compact`; other routes are rejected. WebSocket support is not implemented. [Codex configuration](https://learn.chatgpt.com/docs/config-file/config-reference) · [Responses](https://developers.openai.com/api/reference/resources/responses/methods/create)
+The relay binds to `127.0.0.1` on an ephemeral port. Codex authenticates to it with a random local bearer token. The relay uses the upstream API key and strips hop-by-hop headers. It defaults to `https://api.openai.com/v1` and permits plain HTTP for loopback fixtures. It accepts HTTP and SSE on `POST /v1/responses` and `POST /v1/responses/compact`. [Boundary and state protections](../SECURITY.md) · [Transport smoke test](codex-compaction.md#transport-smoke-test)
 
-The relay handles both supported routes. Its request inspection and transformation limits are enforced in code; state loss, model mismatch, and divergent transformed history fail locally with HTTP 409. [Codex field policy](codex-compaction.md#request-policy)
+## Compaction and recovery
 
-Keep Codex subscription authentication with the official client. Hook-based command compaction is a separate integration provided by `hc-hooks`. [Codex hooks](hooks-cli.md)
+Observe mode forwards the request body unchanged and records available usage. Compact mode looks for successful `cargo build`, `cargo check`, and `cargo test` results whose call IDs match shell calls seen in a prior response. Results with truncation markers, TTY mode, or escalated permissions remain literal. The relay patches the selected output strings and preserves the surrounding request bytes. [Request policy](codex-compaction.md#request-policy)
 
-## State, credentials and recovery
+The relay saves each decision and any changed original before forwarding. Retries reuse the saved views, including when Codex sends `/v1/responses/compact`. Model mismatch, divergent transformed history, and loss of required state return HTTP 409 locally. The session holds up to 64 MiB and closed sessions expire after 24 hours. [Storage and credential handling](../SECURITY.md)
 
-- Persist a versioned manifest with writer, scope, expiration and immutable decisions. Publish originals and views atomically before showing an omission. Record literal decisions as well. Require the previous profile and state to resume a transformed history.
-- Use a private directory with 0700 permissions and 0600 files or equivalent ACLs. Validate ownership and paths, reject symlinks and traversal, and use opaque IDs with at least 128 bits of entropy. Lock each session exclusively.
-- Proposed retention is 24 hours after closure, with a 64 MiB per-session quota and cleanup on start and close. Preserve active originals and use literal output when new original storage would exceed the cap.
-- Keep credentials out of process arguments and reports. Use the user’s own API account and official authentication paths. Verify publisher terms and administered settings before release. The project’s Antigravity restriction applies. [Repository policy](../AGENTS.md) · [OpenAI services agreement](https://openai.com/policies/services-agreement/) · [OpenAI terms](https://openai.com/policies/terms-of-use/)
-- Recovery may contain sensitive material. Reports keep counts and timestamps and stay local by default. If required recovery state disappears, use a clean native session.
+Run `hc-proxy show ID --session SESSION_ID` in the same workspace to recover a result. Use the output ID from the marker and the session ID printed when the relay starts.
 
 ## Evaluation
 
@@ -44,7 +41,7 @@ Start with 24 reproducible tasks across six groups: logs, structured data, code 
 | Isolation | Verify protection against cross-session access, untrusted requests, repeated upstream attempts, exposed keys and sandbox changes. |
 | Caveman | Claim improvement only in a matched client, version, mode and corpus. Report any incremental effect of combining them. |
 
-## Implementation and verification
+## Remaining verification
 
 1. Reproduce the existing transport smoke. Add observed gateway mode with errors, streaming, cancellation and live first-party API verification.
 2. Integrate projection, retention, strict parser, atomic storage and recovery. Exercise bytes, encoding, boundaries, concurrent calls and malformed content.

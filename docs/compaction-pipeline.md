@@ -1,6 +1,6 @@
 # Shared compaction pipeline
 
-The shared design governs selection, recovery and measurement. Providers retain their own transport, permission model and history format. `hc-hooks` applies deterministic, reversible compaction to eligible outputs for Claude Code, Codex CLI and Antigravity (`agy`); `hc-proxy` provides the Codex Responses API relay. The Claude Messages API client described in older drafts is not part of this repository. [Hooks CLI](hooks-cli.md) · [Codex usage](codex-usage.md) · [Codex design](codex-compaction.md)
+`hc-hooks` compacts eligible tool output as Claude Code, Codex CLI, and Antigravity run their installed hooks. `hc-proxy` applies the same recovery model to eligible tool results in Codex Responses API requests. The entry points differ, but both save the original before presenting a compact view. The clients and providers keep their own permission and history rules. [Hook setup](hooks-cli.md) · [Relay reference](proxy.md)
 
 ## Process a tool result
 
