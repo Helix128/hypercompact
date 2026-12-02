@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -21,8 +22,10 @@ import (
 const maxStore = 64 << 20
 const maxText = 1 << 20
 const lifetime = 24 * time.Hour
+const defaultRecoverCmd = "hc-hooks show"
 
 var identifier = regexp.MustCompile(`^[0-9a-f]{32}$`)
+var recoverPattern = regexp.MustCompile(`^[a-z0-9._-]+ [a-z0-9._-]+$`)
 var errQuota = errors.New("session quota exceeded")
 var ErrDiverged = errors.New("session replay differs; start a new session")
 
@@ -33,20 +36,22 @@ type decision struct {
 	ID       string `json:"id,omitempty"`
 }
 type state struct {
-	Stats     Stats               `json:"stats"`
-	History   history             `json:"history,omitempty"`
-	Version   int                 `json:"version"`
-	Workspace string              `json:"workspace"`
-	Writer    string              `json:"writer"`
-	Expires   time.Time           `json:"expires"`
-	Calls     map[string]string   `json:"calls"`
-	Decisions map[string]decision `json:"decisions"`
+	Stats      Stats               `json:"stats"`
+	History    history             `json:"history,omitempty"`
+	Version    int                 `json:"version"`
+	Workspace  string              `json:"workspace"`
+	Writer     string              `json:"writer"`
+	RecoverCmd string              `json:"recover_cmd,omitempty"`
+	Expires    time.Time           `json:"expires"`
+	Calls      map[string]string   `json:"calls"`
+	Decisions  map[string]decision `json:"decisions"`
 }
 type Store struct {
-	mu   sync.Mutex
-	dir  string
-	lock *os.File
-	data state
+	mu       sync.Mutex
+	dir      string
+	lock     *os.File
+	readOnly bool
+	data     state
 }
 
 func randomID() (string, error) {
@@ -55,6 +60,12 @@ func randomID() (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(b), nil
+}
+
+// SessionIDForKey derives a deterministic 32-hex session ID from arbitrary key parts.
+func SessionIDForKey(parts ...string) string {
+	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
+	return hex.EncodeToString(sum[:16])
 }
 func canonical(path string) (string, error) {
 	p, err := filepath.Abs(path)
@@ -115,9 +126,18 @@ func acquire(dir string) (*os.File, error) {
 	return f, nil
 }
 func validWriter(w string) bool { return len(w) > 0 && len(w) <= 128 }
+func validRecoverCmd(cmd string) bool {
+	return cmd == "" || (len(cmd) <= 64 && recoverPattern.MatchString(cmd))
+}
 func Create(root, workspace, writer string) (*Store, string, error) {
+	return CreateWithRecover(root, workspace, writer, "")
+}
+func CreateWithRecover(root, workspace, writer, recoverCmd string) (*Store, string, error) {
 	if !validWriter(writer) {
 		return nil, "", errors.New("invalid writer")
+	}
+	if !validRecoverCmd(recoverCmd) {
+		return nil, "", errors.New("invalid recover command")
 	}
 	root, err := checkRoot(root)
 	if err != nil {
@@ -141,13 +161,212 @@ func Create(root, workspace, writer string) (*Store, string, error) {
 		os.RemoveAll(dir)
 		return nil, "", err
 	}
-	s := &Store{dir: dir, lock: lock, data: state{Version: 1, Workspace: workspace, Writer: writer, Expires: time.Now().Add(lifetime), Calls: map[string]string{}, Decisions: map[string]decision{}}}
+	s := &Store{dir: dir, lock: lock, data: state{Version: 1, Workspace: workspace, Writer: writer, RecoverCmd: recoverCmd, Expires: time.Now().Add(lifetime), Calls: map[string]string{}, Decisions: map[string]decision{}}}
 	if err = s.save(s.data); err != nil {
 		s.lock.Close()
 		os.RemoveAll(dir)
 		return nil, "", err
 	}
 	return s, id, nil
+}
+func OpenReadOnly(root, workspace, id string) (*Store, error) {
+	if !identifier.MatchString(id) {
+		return nil, errors.New("invalid session")
+	}
+	p, err := filepath.Abs(root)
+	if err != nil {
+		return nil, err
+	}
+	resolved, err := filepath.EvalSymlinks(p)
+	if err != nil || resolved != p {
+		return nil, errors.New("session unavailable")
+	}
+	if err = privateDir(p); err != nil {
+		return nil, errors.New("session unavailable")
+	}
+	workspace, err = canonical(workspace)
+	if err != nil {
+		return nil, err
+	}
+	dir := filepath.Join(p, id)
+	if err = privateDir(dir); err != nil {
+		return nil, errors.New("session unavailable")
+	}
+	fd, err := syscall.Open(filepath.Join(dir, "state.json"), syscall.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, errors.New("session unavailable")
+	}
+	f := os.NewFile(uintptr(fd), "state")
+	fi, err := f.Stat()
+	if err != nil || !fi.Mode().IsRegular() || fi.Mode().Perm()&0077 != 0 || fi.Size() > maxStore {
+		f.Close()
+		return nil, errors.New("invalid session state")
+	}
+	var data state
+	dec := json.NewDecoder(f)
+	err = dec.Decode(&data)
+	f.Close()
+	if err != nil || data.Version != 1 || data.Calls == nil || data.Decisions == nil {
+		return nil, errors.New("invalid session state")
+	}
+	if data.Workspace != workspace || !time.Now().Before(data.Expires) {
+		return nil, errors.New("session unavailable or expired")
+	}
+	return &Store{dir: dir, readOnly: true, data: data}, nil
+}
+
+// OpenOrCreate opens an existing deterministic session or initializes a new one.
+func OpenOrCreate(root, workspace, id, writer, recoverCmd string) (*Store, error) {
+	if !identifier.MatchString(id) {
+		return nil, errors.New("invalid session")
+	}
+	if !validWriter(writer) {
+		return nil, errors.New("invalid writer")
+	}
+	if !validRecoverCmd(recoverCmd) {
+		return nil, errors.New("invalid recover command")
+	}
+	root, err := checkRoot(root)
+	if err != nil {
+		return nil, err
+	}
+	workspace, err = canonical(workspace)
+	if err != nil {
+		return nil, err
+	}
+	cleanup(root)
+	dir := filepath.Join(root, id)
+	if err = os.Mkdir(dir, 0700); err != nil && !os.IsExist(err) {
+		return nil, err
+	}
+	if err = privateDir(dir); err != nil {
+		return nil, errors.New("session directory is not private")
+	}
+	lock, err := acquire(dir)
+	if err != nil {
+		return nil, err
+	}
+	s := &Store{dir: dir, lock: lock}
+	fail := func(e error) (*Store, error) { lock.Close(); return nil, e }
+	statePath := filepath.Join(dir, "state.json")
+	fd, err := syscall.Open(statePath, syscall.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if err == nil {
+		f := os.NewFile(uintptr(fd), "state")
+		fi, statErr := f.Stat()
+		if statErr != nil || !fi.Mode().IsRegular() || fi.Mode().Perm()&0077 != 0 || fi.Size() > maxStore {
+			f.Close()
+			return fail(errors.New("invalid session state"))
+		}
+		var d state
+		decErr := json.NewDecoder(f).Decode(&d)
+		f.Close()
+		if decErr != nil || d.Version != 1 || d.Calls == nil || d.Decisions == nil {
+			return fail(errors.New("invalid session state"))
+		}
+		if time.Now().Before(d.Expires) {
+			if d.Workspace != workspace || d.Writer != writer {
+				return fail(errors.New("session workspace or writer mismatch"))
+			}
+			s.data = d
+			return s, nil
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fail(err)
+	}
+	s.data = state{
+		Version:    1,
+		Workspace:  workspace,
+		Writer:     writer,
+		RecoverCmd: recoverCmd,
+		Expires:    time.Now().Add(lifetime),
+		Calls:      map[string]string{},
+		Decisions:  map[string]decision{},
+	}
+	if err = s.save(s.data); err != nil {
+		return fail(err)
+	}
+	return s, nil
+}
+
+// SessionSummary describes a non-expired session in a workspace.
+type SessionSummary struct {
+	ID        string    `json:"id"`
+	Workspace string    `json:"workspace"`
+	Writer    string    `json:"writer"`
+	Expires   time.Time `json:"expires"`
+	Stats     Stats     `json:"stats"`
+}
+
+// ListSessions returns non-expired sessions in root (filtered by workspace if non-empty).
+func ListSessions(root, workspace string) ([]SessionSummary, error) {
+	p, err := filepath.Abs(root)
+	if err != nil {
+		return nil, err
+	}
+	resolved, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	if resolved != p || privateDir(p) != nil {
+		return nil, errors.New("session root unavailable")
+	}
+	if workspace != "" {
+		workspace, err = canonical(workspace)
+		if err != nil {
+			return nil, err
+		}
+	}
+	entries, err := os.ReadDir(p)
+	if err != nil {
+		return nil, err
+	}
+	var out []SessionSummary
+	for _, entry := range entries {
+		if !entry.IsDir() || !identifier.MatchString(entry.Name()) {
+			continue
+		}
+		if workspace != "" {
+			s, err := OpenReadOnly(p, workspace, entry.Name())
+			if err != nil {
+				continue
+			}
+			out = append(out, SessionSummary{
+				ID:        entry.Name(),
+				Workspace: s.data.Workspace,
+				Writer:    s.data.Writer,
+				Expires:   s.data.Expires,
+				Stats:     s.data.Stats,
+			})
+			_ = s.Close()
+		}
+	}
+	return out, nil
+}
+
+// FindByRef searches workspace-scoped sessions under root for a stored original reference ID.
+func FindByRef(root, workspace, refID string) (string, string, error) {
+	if !identifier.MatchString(refID) {
+		return "", "", errors.New("invalid reference")
+	}
+	sessions, err := ListSessions(root, workspace)
+	if err != nil {
+		return "", "", err
+	}
+	for _, info := range sessions {
+		s, err := OpenReadOnly(root, workspace, info.ID)
+		if err != nil {
+			continue
+		}
+		orig, err := s.Show(refID)
+		_ = s.Close()
+		if err == nil {
+			return orig, info.ID, nil
+		}
+	}
+	return "", "", errors.New("reference unavailable")
 }
 func Open(root, workspace, id, writer string) (*Store, error) {
 	if !identifier.MatchString(id) || (writer != "" && !validWriter(writer)) {
@@ -231,6 +450,9 @@ func (s *Store) save(d state) error {
 func (s *Store) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.readOnly {
+		return nil
+	}
 	if s.lock == nil {
 		return nil
 	}
@@ -247,8 +469,73 @@ func (s *Store) Close() error {
 	return e
 }
 func (s *Store) check() error {
+	if s.readOnly {
+		return nil
+	}
 	if s.lock == nil {
 		return errors.New("session closed")
+	}
+	return nil
+}
+func (s *Store) checkWritable() error {
+	if s.readOnly {
+		return errors.New("session is read-only")
+	}
+	if s.lock == nil {
+		return errors.New("session closed")
+	}
+	return nil
+}
+func (s *Store) recoverCmd() string {
+	if s.data.RecoverCmd != "" {
+		return s.data.RecoverCmd
+	}
+	return defaultRecoverCmd
+}
+func (s *Store) HasTransformed() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, d := range s.data.Decisions {
+		if d.ID != "" {
+			return true
+		}
+	}
+	return false
+}
+func (s *Store) VerifyPersisted() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.check(); err != nil {
+		return err
+	}
+	fd, err := syscall.Open(filepath.Join(s.dir, "state.json"), syscall.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return errors.New("session state unavailable on disk")
+	}
+	f := os.NewFile(uintptr(fd), "state")
+	fi, err := f.Stat()
+	if err != nil || !fi.Mode().IsRegular() || fi.Mode().Perm()&0077 != 0 || fi.Size() > maxStore {
+		f.Close()
+		return errors.New("invalid session state on disk")
+	}
+	var disk state
+	err = json.NewDecoder(f).Decode(&disk)
+	f.Close()
+	if err != nil || disk.Version != 1 || disk.Workspace != s.data.Workspace || disk.Writer != s.data.Writer || disk.Decisions == nil {
+		return errors.New("corrupted session state on disk")
+	}
+	recCmd := s.recoverCmd()
+	for id, mem := range s.data.Decisions {
+		if mem.ID == "" {
+			continue
+		}
+		onDisk, ok := disk.Decisions[id]
+		if !ok || onDisk.ID != mem.ID || onDisk.Hash != mem.Hash || onDisk.Original != mem.Original || onDisk.View != mem.View {
+			return errors.New("transformed session state missing on disk")
+		}
+		if hash(onDisk.Original) != onDisk.Hash || foldWithRecover(onDisk.Original, onDisk.ID, recCmd) != onDisk.View {
+			return errors.New("session integrity failure")
+		}
 	}
 	return nil
 }
@@ -277,7 +564,7 @@ func (s *Store) KnownCalls() (map[string]string, error) {
 func (s *Store) RecordCalls(calls map[string]string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.check(); err != nil {
+	if err := s.checkWritable(); err != nil {
 		return err
 	}
 	d := s.data
@@ -307,7 +594,7 @@ func (s *Store) Project(id, original string) (string, error) {
 func (s *Store) ProjectBatch(inputs map[string]string) (map[string]string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.check(); err != nil {
+	if err := s.checkWritable(); err != nil {
 		return nil, err
 	}
 	d := s.data
@@ -315,6 +602,7 @@ func (s *Store) ProjectBatch(inputs map[string]string) (map[string]string, error
 	for k, v := range s.data.Decisions {
 		d.Decisions[k] = v
 	}
+	recCmd := s.recoverCmd()
 	out := map[string]string{}
 	changed := false
 	for id, original := range inputs {
@@ -323,7 +611,7 @@ func (s *Store) ProjectBatch(inputs map[string]string) (map[string]string, error
 		}
 		if old, ok := d.Decisions[id]; ok {
 			if old.ID != "" {
-				if hash(old.Original) != old.Hash || fold(old.Original, old.ID) != old.View {
+				if hash(old.Original) != old.Hash || foldWithRecover(old.Original, old.ID, recCmd) != old.View {
 					return nil, errors.New("session integrity failure")
 				}
 				if old.Hash != hash(original) && original != old.View {
@@ -344,7 +632,7 @@ func (s *Store) ProjectBatch(inputs map[string]string) (map[string]string, error
 			if err != nil {
 				return nil, err
 			}
-			view := fold(original, rid)
+			view := foldWithRecover(original, rid, recCmd)
 			if len(view)+512 <= len(original) && len(view)*5 <= len(original)*4 {
 				rec.ID = rid
 				rec.View = view
@@ -387,9 +675,10 @@ func (s *Store) Show(id string) (string, error) {
 	if !identifier.MatchString(id) {
 		return "", errors.New("invalid reference")
 	}
+	recCmd := s.recoverCmd()
 	for _, v := range s.data.Decisions {
 		if v.ID == id {
-			if hash(v.Original) != v.Hash || fold(v.Original, v.ID) != v.View {
+			if hash(v.Original) != v.Hash || foldWithRecover(v.Original, v.ID, recCmd) != v.View {
 				return "", errors.New("session integrity failure")
 			}
 			return v.Original, nil
@@ -398,16 +687,38 @@ func (s *Store) Show(id string) (string, error) {
 	return "", errors.New("reference unavailable")
 }
 
+// SliceLines returns 1-based inclusive FIRST:LAST lines from text.
+func SliceLines(text, spec string) (string, error) {
+	left, right, ok := strings.Cut(spec, ":")
+	a, ea := strconv.Atoi(left)
+	b, eb := strconv.Atoi(right)
+	lines := strings.SplitAfter(text, "\n")
+	if len(lines) > 0 && lines[len(lines)-1] == "" {
+		lines = lines[:len(lines)-1]
+	}
+	if !ok || ea != nil || eb != nil || a < 1 || b < a || b > len(lines) {
+		return "", errors.New("invalid line range")
+	}
+	return strings.Join(lines[a-1:b], ""), nil
+}
+
 // Cargo emits this literal while waiting for another build's lock.
 const cargoProgress = "    Blocking waiting for file lock on build directory\n"
 
 func fold(original, id string) string {
+	return foldWithRecover(original, id, defaultRecoverCmd)
+}
+
+func foldWithRecover(original, id, recoverCmd string) string {
+	if recoverCmd == "" {
+		recoverCmd = defaultRecoverCmd
+	}
 	lines := strings.SplitAfter(original, "\n")
 	var b strings.Builder
 	for i := 0; i < len(lines); {
 		if end, names := passingSuite(lines, i); end > i {
 			b.WriteString(lines[i])
-			fmt.Fprintf(&b, "[hypercompact: all %d tests below passed, original lines %d-%d; recover: hc-claude show %s]\n", len(names), i+2, end, id)
+			fmt.Fprintf(&b, "[hypercompact: all %d tests below passed, original lines %d-%d; recover: %s %s]\n", len(names), i+2, end, recoverCmd, id)
 			for _, name := range names {
 				b.WriteString(name)
 				b.WriteByte('\n')
@@ -423,7 +734,7 @@ func fold(original, id string) string {
 		}
 		if j-i >= 4 {
 			b.WriteString(lines[i])
-			fmt.Fprintf(&b, "[hypercompact: omitted %d repeated progress lines, original lines %d-%d; recover: hc-claude show %s]\n", j-i-2, i+2, j-1, id)
+			fmt.Fprintf(&b, "[hypercompact: omitted %d repeated progress lines, original lines %d-%d; recover: %s %s]\n", j-i-2, i+2, j-1, recoverCmd, id)
 			b.WriteString(lines[j-1])
 		} else {
 			for k := i; k < j; k++ {
@@ -445,10 +756,11 @@ func (s *Store) Views() (map[string]string, error) {
 	if err := s.check(); err != nil {
 		return nil, err
 	}
+	recCmd := s.recoverCmd()
 	views := make(map[string]string)
 	for id, d := range s.data.Decisions {
 		if d.ID != "" {
-			if hash(d.Original) != d.Hash || fold(d.Original, d.ID) != d.View {
+			if hash(d.Original) != d.Hash || foldWithRecover(d.Original, d.ID, recCmd) != d.View {
 				return nil, errors.New("session integrity failure")
 			}
 			views[id] = d.View

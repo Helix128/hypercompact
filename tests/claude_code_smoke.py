@@ -35,9 +35,8 @@ def stream(item, stop):
 
 def main():
     if len(sys.argv) != 2:
-        raise SystemExit("usage: claude_code_smoke.py /path/to/hypercomp-or-hc-claude")
+        raise SystemExit("usage: claude_code_smoke.py /path/to/hypercomp")
     executable = str(Path(sys.argv[1]).resolve(strict=True))
-    launch = "claude" if Path(executable).name == "hypercomp" else "run"
     if not shutil.which("claude"):
         raise SystemExit("Claude Code is required")
     requests, errors, outputs = [], [], {}
@@ -76,10 +75,10 @@ def main():
                     elif n == 2:
                         outputs[mode] = result(request, "toolu_fixture_1")
                         if mode == "compact":
-                            match = re.search(r"hc-claude show ([0-9a-f]{32})", outputs[mode])
+                            match = re.search(r"hc-hooks show ([0-9a-f]{32})", outputs[mode])
                             if not match or "warning: fixture diagnostic" not in outputs[mode]:
                                 raise AssertionError("folded tool result or diagnostic missing")
-                            command = "hc-claude show " + match.group(1)
+                            command = "hc-hooks show " + match.group(1)
                         else:
                             command = None
                     elif n == 3 and mode == "compact":
@@ -103,6 +102,7 @@ def main():
             worker.start()
             env = {k: os.environ[k] for k in ("PATH", "LANG", "LC_ALL", "TERM") if k in os.environ}
             env.update(HOME=str(root / "home"), CLAUDE_CONFIG_DIR=str(root / "config"),
+                       HC_HOOKS_STATE_DIR=str(root / "state"),
                        ANTHROPIC_BASE_URL=f"http://127.0.0.1:{server.server_port}",
                        ANTHROPIC_API_KEY="fixture-only", ANTHROPIC_AUTH_TOKEN="fixture-only",
                        DISABLE_TELEMETRY="1", DISABLE_ERROR_REPORTING="1", DISABLE_NON_ESSENTIAL_MODEL_CALLS="1",
@@ -118,7 +118,7 @@ def main():
                     requests.clear()
                     args = ["--print", "Execute fixture commands.", "--allowedTools", "Bash", "--strict-mcp-config"]
                     command = ([shutil.which("claude"), "--model", MODEL] if mode == "native" else
-                               [executable, launch, "--mode", mode, "--model", MODEL, "--"]) + args
+                               [executable, "claude", "--mode", mode, "--model", MODEL, "--"]) + args
                     try:
                         run = subprocess.run(command, cwd=root / "work", env=env, stdin=subprocess.DEVNULL,
                                              capture_output=True, text=True, timeout=30, check=False)
@@ -133,7 +133,7 @@ def main():
                 worker.join()
         assert outputs["native"] == outputs["observe"], "observation changed the native tool output"
         assert outputs["native"] == outputs["recovered"], "recovery differs from native tool output"
-        assert "hc-claude show " in outputs["compact"] and len(outputs["compact"]) < len(outputs["native"])
+        assert "hc-hooks show " in outputs["compact"] and len(outputs["compact"]) < len(outputs["native"])
         print(f"PASS: seven loopback calls. Bash result bytes seen by Claude Code: "
               f"native={len(outputs['native'].encode())}, observe={len(outputs['observe'].encode())}, "
               f"compact={len(outputs['compact'].encode())}, recovered={len(outputs['recovered'].encode())}.")

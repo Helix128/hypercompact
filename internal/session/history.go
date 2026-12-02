@@ -10,17 +10,24 @@ import (
 // Keep digests, not conversation text. A delivered request may be retried after
 // later requests; recognizing a retry must not move the active frontier back.
 type history struct {
-	Items        []string        `json:"items"`
-	Tail         []string        `json:"tail,omitempty"`
-	Digest       string          `json:"digest"`
-	Policy       string          `json:"policy"`
-	Sent         map[string]bool `json:"sent,omitempty"`
-	NextBoundary string          `json:"next_boundary,omitempty"`
+	Items           []string        `json:"items"`
+	Tail            []string        `json:"tail,omitempty"`
+	CompactedPrefix []string        `json:"compacted_prefix,omitempty"`
+	Digest          string          `json:"digest"`
+	Policy          string          `json:"policy"`
+	Sent            map[string]bool `json:"sent,omitempty"`
+	NextBoundary    string          `json:"next_boundary,omitempty"`
 }
 
 func digest(items []string) string {
 	h := sha256.Sum256([]byte(strings.Join(items, "\n")))
 	return hex.EncodeToString(h[:])
+}
+
+func (s *Store) HasHistory() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.data.History.Digest != ""
 }
 
 func (s *Store) CheckHistory(items []string, boundary, policy string) error {
@@ -42,14 +49,27 @@ func (s *Store) checkHistory(items []string, boundary, policy string) error {
 	if h.Sent[digest(items)] || (len(items) >= len(h.Items) && digest(items[:len(h.Items)]) == h.Digest) {
 		return nil
 	}
-	if boundary != "" && h.NextBoundary == boundary && len(items) >= 1+len(h.Tail) && digest(items[1:1+len(h.Tail)]) == digest(h.Tail) {
+	if len(h.CompactedPrefix) > 0 && len(items) >= len(h.CompactedPrefix) && digest(items[:len(h.CompactedPrefix)]) == digest(h.CompactedPrefix) {
 		return nil
+	}
+	if boundary != "" && h.NextBoundary == boundary {
+		if len(items) >= 1+len(h.Tail) && digest(items[1:1+len(h.Tail)]) == digest(h.Tail) {
+			return nil
+		}
+		for i, item := range items {
+			if item == boundary && len(items) >= i+1+len(h.Tail) && digest(items[i+1:i+1+len(h.Tail)]) == digest(h.Tail) {
+				return nil
+			}
+		}
 	}
 	return ErrDiverged
 }
 func (s *Store) AdvanceHistory(items []string, boundary, policy string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.checkWritable(); err != nil {
+		return err
+	}
 	if err := s.checkHistory(items, boundary, policy); err != nil {
 		return err
 	}
@@ -90,7 +110,7 @@ func (s *Store) SummaryTail(items []string, policy string) ([]string, error) {
 func (s *Store) RememberBoundary(boundary string, tail []string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.check(); err != nil {
+	if err := s.checkWritable(); err != nil {
 		return err
 	}
 	if boundary == "" {
@@ -99,6 +119,23 @@ func (s *Store) RememberBoundary(boundary string, tail []string) error {
 	d := s.data
 	d.History.NextBoundary = boundary
 	d.History.Tail = tail
+	if err := s.save(d); err != nil {
+		return err
+	}
+	s.data = d
+	return nil
+}
+func (s *Store) RememberCompactedWindow(window []string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.checkWritable(); err != nil {
+		return err
+	}
+	if len(window) == 0 {
+		return nil
+	}
+	d := s.data
+	d.History.CompactedPrefix = append([]string{}, window...)
 	if err := s.save(d); err != nil {
 		return err
 	}

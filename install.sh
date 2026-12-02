@@ -24,14 +24,17 @@ trap 'exit 1' HUP INT TERM
 
 (
     cd "$source_dir"
-    go build -trimpath -o "$staging/hc-claude" ./cmd/hc-claude
+    go build -trimpath -o "$staging/hc-proxy" ./cmd/hc-proxy
+    go build -trimpath -o "$staging/hc-hooks" ./cmd/hc-hooks
 )
 install -m 755 "$source_dir/hypercomp" "$staging/hypercomp"
-mv -fT -- "$staging/hc-claude" "$bin_dir/hc-claude"
+mv -fT -- "$staging/hc-proxy" "$bin_dir/hc-proxy"
+mv -fT -- "$staging/hc-hooks" "$bin_dir/hc-hooks"
 mv -fT -- "$staging/hypercomp" "$bin_dir/hypercomp"
+rm -f -- "$bin_dir/hc-claude"
 
-printf 'Installed hypercomp and hc-claude in %s\n' "$bin_dir"
+printf 'Installed hypercomp, hc-proxy, and hc-hooks in %s\n' "$bin_dir"
 case :$PATH: in
-    *:"$bin_dir":*) printf '%s\n' 'Start with hypercomp claude' ;;
-    *) printf 'Add %s to PATH, then run hypercomp claude.\n' "$bin_dir" ;;
+    *:"$bin_dir":*) printf '%s\n' 'Start with hypercomp hooks install all' ;;
+    *) printf 'Add %s to PATH, then run hypercomp hooks install all.\n' "$bin_dir" ;;
 esac

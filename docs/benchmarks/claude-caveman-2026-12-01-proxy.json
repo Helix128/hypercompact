@@ -1,0 +1,25 @@
+[
+  {
+    "phase": "main",
+    "requests": 12,
+    "eligible": 12,
+    "hashed": 12,
+    "rewritten": 0
+  },
+  {
+    "phase": "structured-json",
+    "repeat": 1,
+    "requests": 4,
+    "eligible": 4,
+    "hashed": 4,
+    "rewritten": 0
+  },
+  {
+    "phase": "structured-json",
+    "repeat": 2,
+    "requests": 4,
+    "eligible": 4,
+    "hashed": 4,
+    "rewritten": 0
+  }
+]

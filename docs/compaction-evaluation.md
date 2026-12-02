@@ -1,6 +1,6 @@
 # Compaction evaluation
 
-The unit of comparison is a complete task with a fixed client and model. Current local evidence covers transport, transformation and recovery. Model quality, token savings and billed cost require provider runs. [Codex transport](codex-compaction.md#transport-smoke-test) · [Claude measurements](claude-usage.md#verification-and-measurement)
+The unit of comparison is a complete task with a fixed client and model. Local evidence covers transport, transformation and recovery. A live Claude Code pilot compared Hypercompact with Caveman on deterministic tool workloads. Billing and open-ended task quality remain unmeasured. [Codex transport](codex-compaction.md#transport-smoke-test) · [Claude measurements](claude-usage.md#verification-and-measurement) · [Live Caveman comparison](caveman-benchmark.md)
 
 ## Published evidence
 

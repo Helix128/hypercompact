@@ -148,3 +148,138 @@ func TestCleanupSkipsLockedAndRemovesExpired(t *testing.T) {
 		t.Fatal("expired session retained", err)
 	}
 }
+
+func TestReadOnlyRecoverCmdAndVerifyPersisted(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "store")
+	work := t.TempDir()
+	s, id, err := CreateWithRecover(root, work, "api|compact|gpt-5.4", "hc-proxy show")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	if s.HasTransformed() {
+		t.Fatal("unexpected transformed state before projection")
+	}
+	original := strings.Repeat(cargoProgress, 100) + "warning: keep\n"
+	view, err := s.Project("call_1", original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(view, "recover: hc-proxy show ") {
+		t.Fatalf("expected hc-proxy show marker, got %q", view)
+	}
+	if !s.HasTransformed() {
+		t.Fatal("expected HasTransformed to be true")
+	}
+	if err := s.VerifyPersisted(); err != nil {
+		t.Fatalf("VerifyPersisted failed: %v", err)
+	}
+
+	ro, err := OpenReadOnly(root, work, id)
+	if err != nil {
+		t.Fatalf("OpenReadOnly while locked failed: %v", err)
+	}
+	defer ro.Close()
+	var ref string
+	for _, d := range s.data.Decisions {
+		if d.ID != "" {
+			ref = d.ID
+		}
+	}
+	got, err := ro.Show(ref)
+	if err != nil || got != original {
+		t.Fatalf("read-only show mismatch: %v", err)
+	}
+	if err := ro.RecordCalls(map[string]string{"x": "y"}); err == nil {
+		t.Fatal("read-only store allowed RecordCalls")
+	}
+	if _, err := ro.Project("x", original); err == nil {
+		t.Fatal("read-only store allowed Project")
+	}
+	if err := ro.UpdateStats(func(v *Stats) { v.Attempts++ }); err == nil {
+		t.Fatal("read-only store allowed UpdateStats")
+	}
+
+	sliced, err := SliceLines(original, "1:2")
+	if err != nil || sliced != cargoProgress+cargoProgress {
+		t.Fatalf("SliceLines mismatch: %v %q", err, sliced)
+	}
+	if _, err := SliceLines(original, "0:2"); err == nil {
+		t.Fatal("expected invalid line range error")
+	}
+
+	if err := s.AdvanceHistory([]string{"m1", "m2"}, "", "pol"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RememberCompactedWindow([]string{"compacted_1"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CheckHistory([]string{"compacted_1", "m3"}, "", "pol"); err != nil {
+		t.Fatalf("expected compacted window prefix to be accepted: %v", err)
+	}
+
+	// Removing state.json on disk must fail VerifyPersisted.
+	if err := os.Remove(filepath.Join(root, id, "state.json")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.VerifyPersisted(); err == nil {
+		t.Fatal("expected VerifyPersisted to fail when state.json is missing")
+	}
+	// Restore state.json so defer s.Close() succeeds cleanly.
+	if err := s.save(s.data); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestOpenOrCreateAndFindByRef(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "store")
+	work := t.TempDir()
+	other := t.TempDir()
+	sid := SessionIDForKey("codex", work, "sess_1")
+	if !identifier.MatchString(sid) || sid != SessionIDForKey("codex", work, "sess_1") {
+		t.Fatalf("expected deterministic 32-hex ID, got %q", sid)
+	}
+
+	s, err := OpenOrCreate(root, work, sid, "codex|compact", "hc-hooks show")
+	if err != nil {
+		t.Fatal(err)
+	}
+	orig := strings.Repeat(cargoProgress, 100) + "warning: hook_ref\n"
+	view, err := s.Project("call_1", orig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Reopening same deterministic ID works and preserves decisions.
+	s2, err := OpenOrCreate(root, work, sid, "codex|compact", "hc-hooks show")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotView, err := s2.Project("call_1", orig)
+	if err != nil || gotView != view {
+		t.Fatalf("reopen mismatch: %v", err)
+	}
+	var ref string
+	for _, d := range s2.data.Decisions {
+		if d.ID != "" {
+			ref = d.ID
+		}
+	}
+	_ = s2.Close()
+
+	foundOrig, foundSID, err := FindByRef(root, work, ref)
+	if err != nil || foundSID != sid || foundOrig != orig {
+		t.Fatalf("FindByRef failed: err=%v sid=%q", err, foundSID)
+	}
+	if _, _, err := FindByRef(root, other, ref); err == nil {
+		t.Fatal("expected cross-workspace FindByRef to fail")
+	}
+	list, err := ListSessions(root, work)
+	if err != nil || len(list) != 1 || list[0].ID != sid {
+		t.Fatalf("unexpected ListSessions: %+v err=%v", list, err)
+	}
+}

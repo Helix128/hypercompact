@@ -5,16 +5,35 @@ usage() {
     cat <<'HELP'
 Usage: hypercomp <agent> [options] [--] [agent arguments]
 
-  claude   Launch Claude Code with Hypercompact's Bash output compaction.
-           Options: --model MODEL (default: claude-sonnet-4-6)
-                    --mode observe|compact (default: compact)
-  codex    Launch native Codex. Hypercompact's Codex integration is in development.
+  claude   Launch Claude Code directly, or inject ephemeral hc-hooks settings.
+           Options: --model MODEL
+                    --mode observe|compact
+           Utilities: hypercomp claude install|uninstall|status|show|stats|sessions|doctor
+  codex    Launch Codex CLI natively or through hc-proxy's opt-in API relay.
+           Options: --profile native|api (default: native)
+                    --mode observe|compact (default: observe in api profile)
+                    --model MODEL
+                    --session ID
+                    --upstream URL
+                    --api-key-env VAR (default: OPENAI_API_KEY)
+           Utilities: hypercomp codex show ID [--lines FIRST:LAST] [--session ID]
+                      hypercomp codex stats [--session ID]
+                      hypercomp codex report [--session ID]
+                      hypercomp codex doctor
+  agy      Launch unmodified Antigravity CLI (agy) or manage its official plugin hooks.
+           Utilities: hypercomp agy install|uninstall|status|show|stats|sessions|doctor
+  hooks    Unified official hooks CLI (hc-hooks) for Claude Code, Codex CLI, and AGY.
+           Commands: status, install, uninstall, doctor, show, stats, sessions
 
 Examples:
   hypercomp claude
   hypercomp claude -p "Run the tests"
   hypercomp claude --mode observe -- --version
   hypercomp codex
+  hypercomp codex --profile api --mode observe -- exec "Run tests"
+  hypercomp codex --profile api --mode compact -- exec "Run tests"
+  hypercomp hooks install all
+  hypercomp hooks status
 HELP
 }
 
@@ -22,8 +41,30 @@ case ${1:-} in
     ''|-h|--help|help) usage ;;
     claude)
         shift
-        model=claude-sonnet-4-6
-        mode=compact
+        launcher=$(command -v "$0")
+        hooks_bin=$(dirname "$launcher")/hc-hooks
+        case ${1:-} in
+            install|uninstall)
+                subcmd=$1
+                shift
+                [ -x "$hooks_bin" ] || { printf '%s\n' 'hypercomp: hc-hooks is missing beside the launcher. Run ./install.sh from the repository.' >&2; exit 127; }
+                exec "$hooks_bin" "$subcmd" claude "$@"
+                ;;
+            status|doctor)
+                subcmd=$1
+                shift
+                [ -x "$hooks_bin" ] || { printf '%s\n' 'hypercomp: hc-hooks is missing beside the launcher. Run ./install.sh from the repository.' >&2; exit 127; }
+                exec "$hooks_bin" "$subcmd" "$@"
+                ;;
+            show|stats|sessions)
+                subcmd=$1
+                shift
+                [ -x "$hooks_bin" ] || { printf '%s\n' 'hypercomp: hc-hooks is missing beside the launcher. Run ./install.sh from the repository.' >&2; exit 127; }
+                exec "$hooks_bin" "$subcmd" --agent claude "$@"
+                ;;
+        esac
+        model=
+        mode=
         while [ "$#" -gt 0 ]; do
             case $1 in
                 --model|--mode)
@@ -41,23 +82,121 @@ case ${1:-} in
             printf '%s\n' 'hypercomp: install Claude Code and add claude to PATH.' >&2
             exit 127
         }
-        launcher=$(command -v "$0")
-        adapter=$(dirname "$launcher")/hc-claude
-        if [ ! -x "$adapter" ]; then
-            printf '%s\n' 'hypercomp: hc-claude is missing beside the launcher. Run ./install.sh from the repository.' >&2
-            exit 127
+        if [ -n "$mode" ]; then
+            case $mode in
+                observe|compact) ;;
+                *) printf 'hypercomp: --mode must be observe or compact\n' >&2; exit 2 ;;
+            esac
+            if [ ! -x "$hooks_bin" ]; then
+                printf '%s\n' 'hypercomp: hc-hooks is missing beside the launcher. Run ./install.sh from the repository.' >&2
+                exit 127
+            fi
+            escaped_bin=$(printf '%s' "$hooks_bin" | sed "s/'/'\"'\"'/g")
+            hook_cmd="'${escaped_bin}' handle claude --mode ${mode}"
+            settings=$(printf '{"hooks":{"PostToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"%s"}]}],"PreCompact":[{"hooks":[{"type":"command","command":"%s"}]}],"PostCompact":[{"hooks":[{"type":"command","command":"%s"}]}]}}' "$hook_cmd" "$hook_cmd" "$hook_cmd")
+            export PATH="$(dirname "$hooks_bin"):${PATH}"
+            if [ -n "$model" ]; then
+                exec claude --model "$model" --settings "$settings" "$@"
+            fi
+            exec claude --settings "$settings" "$@"
         fi
-        exec "$adapter" run --model "$model" --mode "$mode" -- "$@"
+        if [ -n "$model" ]; then
+            exec claude --model "$model" "$@"
+        fi
+        exec claude "$@"
         ;;
     codex)
         shift
-        [ "${1:-}" != -- ] || shift
+        launcher=$(command -v "$0")
+        proxy=$(dirname "$launcher")/hc-proxy
+        if [ ! -x "$proxy" ]; then
+            printf '%s\n' 'hypercomp: hc-proxy is missing beside the launcher. Run ./install.sh from the repository.' >&2
+            exit 127
+        fi
+        case ${1:-} in
+            show|stats|report|doctor)
+                subcmd=$1
+                shift
+                exec "$proxy" "$subcmd" "$@"
+                ;;
+        esac
+        profile=native
+        mode=
+        model=
+        session=
+        upstream=
+        api_key_env=
+        while [ "$#" -gt 0 ]; do
+            case $1 in
+                --profile|--mode|--model|--session|--upstream|--api-key-env)
+                    if [ "$#" -lt 2 ]; then
+                        printf 'hypercomp: %s requires a value\n' "$1" >&2
+                        exit 2
+                    fi
+                    case $1 in
+                        --profile) profile=$2 ;;
+                        --mode) mode=$2 ;;
+                        --model) model=$2 ;;
+                        --session) session=$2 ;;
+                        --upstream) upstream=$2 ;;
+                        --api-key-env) api_key_env=$2 ;;
+                    esac
+                    shift 2 ;;
+                --) shift; break ;;
+                *) break ;;
+            esac
+        done
         command -v codex >/dev/null || {
             printf '%s\n' 'hypercomp: install Codex CLI and add codex to PATH.' >&2
             exit 127
         }
-        printf '%s\n' 'hypercomp: launching native Codex. Codex compaction is in development.' >&2
-        exec codex "$@"
+        set -- --profile "$profile" -- "$@"
+        if [ -n "$mode" ]; then set -- --mode "$mode" "$@"; fi
+        if [ -n "$model" ]; then set -- --model "$model" "$@"; fi
+        if [ -n "$session" ]; then set -- --session "$session" "$@"; fi
+        if [ -n "$upstream" ]; then set -- --upstream "$upstream" "$@"; fi
+        if [ -n "$api_key_env" ]; then set -- --api-key-env "$api_key_env" "$@"; fi
+        exec "$proxy" run codex "$@"
+        ;;
+    hooks)
+        shift
+        launcher=$(command -v "$0")
+        hooks_bin=$(dirname "$launcher")/hc-hooks
+        if [ ! -x "$hooks_bin" ]; then
+            printf '%s\n' 'hypercomp: hc-hooks is missing beside the launcher. Run ./install.sh from the repository.' >&2
+            exit 127
+        fi
+        exec "$hooks_bin" "$@"
+        ;;
+    agy)
+        shift
+        launcher=$(command -v "$0")
+        hooks_bin=$(dirname "$launcher")/hc-hooks
+        case ${1:-} in
+            install|uninstall)
+                subcmd=$1
+                shift
+                [ -x "$hooks_bin" ] || { printf '%s\n' 'hypercomp: hc-hooks is missing beside the launcher. Run ./install.sh from the repository.' >&2; exit 127; }
+                exec "$hooks_bin" "$subcmd" agy "$@"
+                ;;
+            status|doctor)
+                subcmd=$1
+                shift
+                [ -x "$hooks_bin" ] || { printf '%s\n' 'hypercomp: hc-hooks is missing beside the launcher. Run ./install.sh from the repository.' >&2; exit 127; }
+                exec "$hooks_bin" "$subcmd" "$@"
+                ;;
+            show|stats|sessions)
+                subcmd=$1
+                shift
+                [ -x "$hooks_bin" ] || { printf '%s\n' 'hypercomp: hc-hooks is missing beside the launcher. Run ./install.sh from the repository.' >&2; exit 127; }
+                exec "$hooks_bin" "$subcmd" --agent agy "$@"
+                ;;
+        esac
+        command -v agy >/dev/null || {
+            printf '%s\n' 'hypercomp: install Antigravity CLI and add agy to PATH.' >&2
+            exit 127
+        }
+        exec agy "$@"
         ;;
     *)
         printf 'hypercomp: unsupported agent %s\n' "$1" >&2
