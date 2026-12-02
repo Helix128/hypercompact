@@ -100,19 +100,22 @@ def main():
 
         subprocess.run(hooks_cmd("install", "all", "--scope", "user", "--mode", "compact"),
                        cwd=work, env=env, check=True, capture_output=True, text=True)
-        st = subprocess.run(hooks_cmd("status", "--scope", "user", "--json"),
-                            cwd=work, env=env, check=True, capture_output=True, text=True)
+        # Inspect hook configuration without launching any installed agent CLI.
+        status_bin = Path(exe).with_name("hc-hooks") if is_hypercomp else exe
+        st = subprocess.run([status_bin, "status", "--scope", "user", "--json"],
+                            cwd=work, env={**env, "PATH": str(bindir)},
+                            check=True, capture_output=True, text=True)
         statuses = json.loads(st.stdout)
         assert all(item["installed"] and item["mode"] == "compact" for item in statuses), statuses
 
-        # Project-scope AGY plugin validation via official `agy plugin validate --strict`.
+        # Validate the generated project plugin and replay its hook events locally.
         subprocess.run(hooks_cmd("install", "agy", "--scope", "project", "--dir", str(work), "--mode", "compact"),
                        cwd=work, env=env, check=True, capture_output=True, text=True)
-        agy_bin = shutil.which("agy", path=env["PATH"])
-        if agy_bin:
-            val = subprocess.run([agy_bin, "plugin", "validate", "--strict", str(work / ".agents" / "plugins" / "hypercompact")],
-                                 cwd=work, env=env, capture_output=True, text=True, timeout=15, check=False)
-            assert val.returncode == 0, (val.stdout, val.stderr)
+        plugin = work / ".agents" / "plugins" / "hypercompact"
+        assert json.loads((plugin / "plugin.json").read_text())["name"] == "hypercompact"
+        entries = json.loads((plugin / "hooks.json").read_text())["hypercompact"]
+        assert set(entries) == {"SessionStart", "PreToolUse", "PostInvocation"}
+        assert entries["PreToolUse"][0]["matcher"] == "run_command"
 
         # 2. AGY SessionStart + PreToolUse + exec + show + PostInvocation zero-token badge.
         agy_start = json.dumps({"hookEventName": "SessionStart", "conversationId": "agy_smoke_conv", "cwd": str(work)})
@@ -253,6 +256,10 @@ def main():
                                          input=json.dumps({"hook_event_name": "PostCompact", "session_id": "claude_smoke_1", "cwd": str(work)}),
                                          cwd=work, env=env, check=True, capture_output=True, text=True)
         assert cl_ref in cl_post_compact.stdout, cl_post_compact.stdout
+        cl_stats = subprocess.run(hooks_cmd("stats", "--agent", "claude"),
+                                  cwd=work, env=env, check=True, capture_output=True, text=True)
+        counts = json.loads(cl_stats.stdout)
+        assert counts["sessions"] == 1 and counts["stats"]["changed_bash_events"] == 2, counts
 
         # 5. Uninstall preserves existing user hooks.
         subprocess.run(hooks_cmd("uninstall", "all", "--scope", "user"),
@@ -262,7 +269,7 @@ def main():
         assert "echo keep-codex" in (home / ".codex" / "hooks.json").read_text()
         assert "hc-hooks" not in (home / ".codex" / "hooks.json").read_text()
 
-    print("PASS: hc-hooks install/status/uninstall, AGY strict plugin validation, Codex PreToolUse (workspace-write + read-only fail-open), and Claude PostToolUse")
+    print("PASS: hc-hooks install/status/uninstall, AGY plugin JSON and synthetic events, Codex PreToolUse, and Claude PostToolUse")
 
 
 if __name__ == "__main__":
