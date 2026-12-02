@@ -9,6 +9,8 @@ type Stats struct {
 	AfterBytes        int64   `json:"presented_stdout_bytes"`
 	PreCompact        int64   `json:"native_precompact_events"`
 	PostCompact       int64   `json:"native_postcompact_events"`
+	ToolFailures      int64   `json:"tool_failures,omitempty"`
+	ReportedChanged   int64   `json:"reported_changed_events,omitempty"`
 	Attempts          int64   `json:"api_attempts"`
 	Failed            int64   `json:"failed_or_interrupted_attempts"`
 	Unmeasured        int64   `json:"attempts_without_complete_token_totals"`

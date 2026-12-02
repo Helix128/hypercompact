@@ -6,11 +6,18 @@ It does not intercept OAuth tokens, modify agent binaries, or route subscription
 
 ## Supported hook surfaces
 
-| Agent | Hook event & mechanism | Config location (`--scope user` / `--scope project`) | Notes |
+| Agent | Hook events & mechanisms | Config location (`--scope user` / `--scope project`) | Notes |
 | --- | --- | --- | --- |
-| **Claude Code** (`claude`) | `PostToolUse` (`updatedToolOutput`), `PreCompact`, `PostCompact` | `~/.claude/settings.json` / `.claude/settings.json` | Replaces `stdout` directly after `Bash` completes with exit code `0`. |
-| **Codex CLI** (`codex`) | `PreToolUse` (`updatedInput.command`), `PreCompact`, `PostCompact` | `~/.codex/hooks.json` / `.codex/hooks.json` | Wraps eligible `cargo build\|check\|test` commands via `hc-hooks exec`. Under `--sandbox read-only`, state writes cannot persist so `hc-hooks exec` fails open and prints the literal output. |
-| **Antigravity** (`agy`) | `PreToolUse` (`overwrite.CommandLine`) via official plugin | `~/.gemini/config/plugins/hypercompact/` / `.agents/plugins/hypercompact/` | Ships `plugin.json` + `hooks.json`. Uses `"decision": "ask"` so user permission prompts and sandbox rules remain intact. |
+| **Claude Code** (`claude`) | `SessionStart` (`additionalContext`), `PostToolUse` (`updatedToolOutput` for `Bash`, `Grep`, `Glob`, `WebFetch`, `mcp__*`), `PostToolUseFailure`, `PreCompact`, `PostCompact` (`additionalContext`) | `~/.claude/settings.json` / `.claude/settings.json` | Replaces tool output after completion; re-injects recoverable `hc-hooks show` IDs after `/compact`. |
+| **Codex CLI** (`codex`) | `SessionStart`, `SubagentStart` (`additionalContext`), `PreToolUse` (`updatedInput.command`), `PreCompact`, `PostCompact` | `~/.codex/hooks.json` / `.codex/hooks.json` | Wraps eligible build/test commands via `hc-hooks exec`. Under `--sandbox read-only`, state writes cannot persist so `hc-hooks exec` fails open and prints the literal output. |
+| **Antigravity** (`agy`) | `SessionStart` (`injectSteps`), `PreToolUse` (`overwrite.CommandLine` with `"decision": "ask"`), `PostInvocation` (zero-token `user_markdown` badge) | `~/.gemini/config/plugins/hypercompact/` / `.agents/plugins/hypercompact/` | Ships `plugin.json` + `hooks.json`. Preserves user permission prompts and sandbox rules. |
+
+## Deterministic parsers
+
+- **Shell logs (`Bash` / `run_command`)**: `cargo build|check|test|clippy`, `go test|build|vet`, `pytest`, `npm|pnpm` test/build/install, `vitest`, `jest`, `tsc`, `eslint`, `docker build`, `git log|status`. Folds passing Cargo/Go/pytest/JS test suites and benign build progress while preserving all diagnostics, nonzero exit codes, and `git diff`.
+- **Search (`Grep` / `Glob` in Claude Code)**: groups grep hits by file and glob paths by directory.
+- **Structured (`mcp__*` in Claude Code)**: minifies strict JSON or formats uniform object arrays as compact tables.
+- **Web (`WebFetch` in Claude Code)**: collapses repeated blank lines and boilerplate navigation runs.
 
 ## Commands
 

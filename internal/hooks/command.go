@@ -8,11 +8,19 @@ import (
 	"strings"
 )
 
-var cargoCommand = regexp.MustCompile(`^(?:/[A-Za-z0-9_./-]+/)?cargo (?:build|check|test)(?: [A-Za-z0-9_.=/:-]+)*(?: 2>&1)?$`)
+var eligibleCommand = regexp.MustCompile(`^(?:/[A-Za-z0-9_./-]+/)?(?:` +
+	`cargo (?:build|check|test|clippy)|` +
+	`go (?:test|build|vet)|` +
+	`pytest|python3 -m pytest|` +
+	`(?:npm|pnpm) (?:test|ci|install|run test|run build)|` +
+	`(?:npx )?(?:vitest|jest|tsc|eslint)|` +
+	`docker build|` +
+	`git (?:log|status)` +
+	`)(?: [A-Za-z0-9_.,=@/:-]+)*(?: 2>&1)?$`)
 
-// ParseEligibleCommand parses a strict, single-command Cargo invocation.
+// ParseEligibleCommand parses a strict, single-command invocation eligible for hc-hooks exec.
 func ParseEligibleCommand(cmd string) (argv []string, mergeStderr bool, ok bool) {
-	if !cargoCommand.MatchString(cmd) {
+	if !eligibleCommand.MatchString(cmd) {
 		return nil, false, false
 	}
 	fields := strings.Fields(cmd)

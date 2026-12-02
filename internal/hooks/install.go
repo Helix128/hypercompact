@@ -184,26 +184,27 @@ func Install(agent, scope, projectDir, mode, selfBin string) (string, error) {
 		manifest := map[string]any{
 			"name":        "hypercompact",
 			"version":     "0.1.0",
-			"description": "Reversible local compaction for eligible Cargo build and test tool output.",
+			"description": "Reversible local compaction and lifecycle hooks for eligible build, test, and tool output.",
 		}
 		if err := writeAtomicJSON(filepath.Join(path, "plugin.json"), manifest); err != nil {
 			return "", err
 		}
 		cmd := fmt.Sprintf("%s handle agy --mode %s", shellQuote(selfBin), mode)
+		handler := map[string]any{
+			"type":    "command",
+			"command": cmd,
+			"timeout": 10,
+		}
 		hooksDoc := map[string]any{
 			"hypercompact": map[string]any{
+				"SessionStart": []any{handler},
 				"PreToolUse": []any{
 					map[string]any{
 						"matcher": "run_command",
-						"hooks": []any{
-							map[string]any{
-								"type":    "command",
-								"command": cmd,
-								"timeout": 10,
-							},
-						},
+						"hooks":   []any{handler},
 					},
 				},
+				"PostInvocation": []any{handler},
 			},
 		}
 		if err := writeAtomicJSON(filepath.Join(path, "hooks.json"), hooksDoc); err != nil {
@@ -225,12 +226,7 @@ func Install(agent, scope, projectDir, mode, selfBin string) (string, error) {
 	cmd := fmt.Sprintf("%s handle %s --mode %s", shellQuote(selfBin), agent, mode)
 	entry := map[string]any{"type": "command", "command": cmd}
 
-	toolEvent := "PostToolUse"
-	if agent == "codex" {
-		toolEvent = "PreToolUse"
-	}
-
-	for _, ev := range []string{"PreToolUse", "PostToolUse", "PreCompact", "PostCompact"} {
+	for _, ev := range []string{"SessionStart", "SubagentStart", "PreToolUse", "PostToolUse", "PostToolUseFailure", "PreCompact", "PostCompact"} {
 		if existing, ok := hooksMap[ev].([]any); ok {
 			cleaned := stripHookGroups(existing, marker)
 			if len(cleaned) == 0 {
@@ -245,7 +241,14 @@ func Install(agent, scope, projectDir, mode, selfBin string) (string, error) {
 		existing, _ := hooksMap[ev].([]any)
 		hooksMap[ev] = append(existing, group)
 	}
-	addGroup(toolEvent, map[string]any{"matcher": "Bash", "hooks": []any{entry}})
+	addGroup("SessionStart", map[string]any{"hooks": []any{entry}})
+	if agent == "claude" {
+		addGroup("PostToolUse", map[string]any{"matcher": "Bash|Grep|Glob|WebFetch|mcp__.*", "hooks": []any{entry}})
+		addGroup("PostToolUseFailure", map[string]any{"hooks": []any{entry}})
+	} else {
+		addGroup("PreToolUse", map[string]any{"matcher": "Bash", "hooks": []any{entry}})
+		addGroup("SubagentStart", map[string]any{"hooks": []any{entry}})
+	}
 	addGroup("PreCompact", map[string]any{"hooks": []any{entry}})
 	addGroup("PostCompact", map[string]any{"hooks": []any{entry}})
 
@@ -284,7 +287,7 @@ func Uninstall(agent, scope, projectDir string) (string, error) {
 		return path, nil
 	}
 	marker := "handle " + agent
-	for _, ev := range []string{"PreToolUse", "PostToolUse", "PreCompact", "PostCompact"} {
+	for _, ev := range []string{"SessionStart", "SubagentStart", "PreToolUse", "PostToolUse", "PostToolUseFailure", "PreCompact", "PostCompact"} {
 		if existing, ok := hooksMap[ev].([]any); ok {
 			cleaned := stripHookGroups(existing, marker)
 			if len(cleaned) == 0 {
@@ -305,9 +308,9 @@ func Uninstall(agent, scope, projectDir string) (string, error) {
 // InspectStatus checks binary availability and hook installation for all 3 agents.
 func InspectStatus(scope, projectDir string) ([]AgentStatus, error) {
 	surfaces := map[string]string{
-		"claude": "PostToolUse (updatedToolOutput)",
-		"codex":  "PreToolUse (updatedInput.command)",
-		"agy":    "PreToolUse (overwrite.CommandLine)",
+		"claude": "SessionStart, PostToolUse (Bash|Grep|Glob|WebFetch|mcp__*), PostCompact",
+		"codex":  "SessionStart, SubagentStart, PreToolUse (Bash updatedInput)",
+		"agy":    "SessionStart, PreToolUse (run_command overwrite), PostInvocation",
 	}
 	var out []AgentStatus
 	for _, agent := range []string{"claude", "codex", "agy"} {

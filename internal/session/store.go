@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -31,6 +32,7 @@ var ErrDiverged = errors.New("session replay differs; start a new session")
 
 type decision struct {
 	Hash     string `json:"hash"`
+	Kind     string `json:"kind,omitempty"`
 	View     string `json:"view,omitempty"`
 	Original string `json:"original,omitempty"`
 	ID       string `json:"id,omitempty"`
@@ -533,7 +535,7 @@ func (s *Store) VerifyPersisted() error {
 		if !ok || onDisk.ID != mem.ID || onDisk.Hash != mem.Hash || onDisk.Original != mem.Original || onDisk.View != mem.View {
 			return errors.New("transformed session state missing on disk")
 		}
-		if hash(onDisk.Original) != onDisk.Hash || foldWithRecover(onDisk.Original, onDisk.ID, recCmd) != onDisk.View {
+		if hash(onDisk.Original) != onDisk.Hash || compactByKind(onDisk.Kind, onDisk.Original, onDisk.ID, recCmd) != onDisk.View {
 			return errors.New("session integrity failure")
 		}
 	}
@@ -591,7 +593,33 @@ func (s *Store) Project(id, original string) (string, error) {
 	out, err := s.ProjectBatch(map[string]string{id: original})
 	return out[id], err
 }
+
+// ProjectStructured compacts structured JSON/MCP tool output reversibly.
+func (s *Store) ProjectStructured(id, original string) (string, error) {
+	return s.ProjectKind(id, "structured", original)
+}
+
+// ProjectSearch compacts Grep/Glob search output reversibly.
+func (s *Store) ProjectSearch(id, original string) (string, error) {
+	return s.ProjectKind(id, "search", original)
+}
+
+// ProjectWeb compacts WebFetch output reversibly.
+func (s *Store) ProjectWeb(id, original string) (string, error) {
+	return s.ProjectKind(id, "web", original)
+}
+
+// ProjectKind compacts one tool output using the specified compactor family.
+func (s *Store) ProjectKind(id, kind, original string) (string, error) {
+	out, err := s.projectBatchWithKind(map[string]string{id: original}, kind)
+	return out[id], err
+}
+
 func (s *Store) ProjectBatch(inputs map[string]string) (map[string]string, error) {
+	return s.projectBatchWithKind(inputs, "")
+}
+
+func (s *Store) projectBatchWithKind(inputs map[string]string, kind string) (map[string]string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.checkWritable(); err != nil {
@@ -611,7 +639,7 @@ func (s *Store) ProjectBatch(inputs map[string]string) (map[string]string, error
 		}
 		if old, ok := d.Decisions[id]; ok {
 			if old.ID != "" {
-				if hash(old.Original) != old.Hash || foldWithRecover(old.Original, old.ID, recCmd) != old.View {
+				if hash(old.Original) != old.Hash || compactByKind(old.Kind, old.Original, old.ID, recCmd) != old.View {
 					return nil, errors.New("session integrity failure")
 				}
 				if old.Hash != hash(original) && original != old.View {
@@ -626,13 +654,13 @@ func (s *Store) ProjectBatch(inputs map[string]string) (map[string]string, error
 			}
 			continue
 		}
-		rec := decision{Hash: hash(original)}
+		rec := decision{Hash: hash(original), Kind: kind}
 		if len(original) >= 4096 && len(original) <= maxText && utf8.ValidString(original) {
 			rid, err := randomID()
 			if err != nil {
 				return nil, err
 			}
-			view := foldWithRecover(original, rid, recCmd)
+			view := compactByKind(kind, original, rid, recCmd)
 			if len(view)+512 <= len(original) && len(view)*5 <= len(original)*4 {
 				rec.ID = rid
 				rec.View = view
@@ -653,7 +681,7 @@ func (s *Store) ProjectBatch(inputs map[string]string) (map[string]string, error
 			// Pin new results as literal when storing their originals would evict evidence.
 			for id, input := range inputs {
 				if _, exists := s.data.Decisions[id]; !exists {
-					d.Decisions[id] = decision{Hash: hash(input)}
+					d.Decisions[id] = decision{Hash: hash(input), Kind: kind}
 					out[id] = input
 				}
 			}
@@ -678,13 +706,33 @@ func (s *Store) Show(id string) (string, error) {
 	recCmd := s.recoverCmd()
 	for _, v := range s.data.Decisions {
 		if v.ID == id {
-			if hash(v.Original) != v.Hash || foldWithRecover(v.Original, v.ID, recCmd) != v.View {
+			if hash(v.Original) != v.Hash || compactByKind(v.Kind, v.Original, v.ID, recCmd) != v.View {
 				return "", errors.New("session integrity failure")
 			}
 			return v.Original, nil
 		}
 	}
 	return "", errors.New("reference unavailable")
+}
+
+// RecentRefs returns up to limit sorted recovery reference IDs stored in the session.
+func (s *Store) RecentRefs(limit int) ([]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.check(); err != nil {
+		return nil, err
+	}
+	var refs []string
+	for _, d := range s.data.Decisions {
+		if d.ID != "" {
+			refs = append(refs, d.ID)
+		}
+	}
+	sort.Strings(refs)
+	if limit > 0 && len(refs) > limit {
+		refs = refs[len(refs)-limit:]
+	}
+	return refs, nil
 }
 
 // SliceLines returns 1-based inclusive FIRST:LAST lines from text.
@@ -726,6 +774,42 @@ func foldWithRecover(original, id, recoverCmd string) string {
 			i = end
 			continue
 		}
+		if end, names := passingGoTests(lines, i); end > i {
+			fmt.Fprintf(&b, "[hypercompact: all %d Go tests below passed, original lines %d-%d; recover: %s %s]\n", len(names), i+1, end, recoverCmd, id)
+			for _, name := range names {
+				b.WriteString(name)
+				b.WriteByte('\n')
+			}
+			i = end
+			continue
+		}
+		if end, names := passingPytest(lines, i); end > i {
+			fmt.Fprintf(&b, "[hypercompact: all %d pytest cases below passed, original lines %d-%d; recover: %s %s]\n", len(names), i+1, end, recoverCmd, id)
+			for _, name := range names {
+				b.WriteString(name)
+				b.WriteByte('\n')
+			}
+			i = end
+			continue
+		}
+		if end, names := passingJSTests(lines, i); end > i {
+			fmt.Fprintf(&b, "[hypercompact: all %d JS/TS tests below passed, original lines %d-%d; recover: %s %s]\n", len(names), i+1, end, recoverCmd, id)
+			for _, name := range names {
+				b.WriteString(name)
+				b.WriteByte('\n')
+			}
+			i = end
+			continue
+		}
+		if end := benignBuildProgress(lines, i); end-i >= 8 {
+			b.WriteString(lines[i])
+			b.WriteString(lines[i+1])
+			fmt.Fprintf(&b, "[hypercompact: omitted %d build/progress lines, original lines %d-%d; recover: %s %s]\n", end-i-4, i+3, end-2, recoverCmd, id)
+			b.WriteString(lines[end-2])
+			b.WriteString(lines[end-1])
+			i = end
+			continue
+		}
 		j := i + 1
 		if lines[i] == cargoProgress {
 			for j < len(lines) && lines[j] == cargoProgress {
@@ -760,7 +844,7 @@ func (s *Store) Views() (map[string]string, error) {
 	views := make(map[string]string)
 	for id, d := range s.data.Decisions {
 		if d.ID != "" {
-			if hash(d.Original) != d.Hash || foldWithRecover(d.Original, d.ID, recCmd) != d.View {
+			if hash(d.Original) != d.Hash || compactByKind(d.Kind, d.Original, d.ID, recCmd) != d.View {
 				return nil, errors.New("session integrity failure")
 			}
 			views[id] = d.View

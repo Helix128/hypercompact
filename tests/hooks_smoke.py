@@ -114,7 +114,12 @@ def main():
                                  cwd=work, env=env, capture_output=True, text=True, timeout=15, check=False)
             assert val.returncode == 0, (val.stdout, val.stderr)
 
-        # 2. AGY handle + exec + show + stats round-trip.
+        # 2. AGY SessionStart + PreToolUse + exec + show + PostInvocation zero-token badge.
+        agy_start = json.dumps({"hookEventName": "SessionStart", "conversationId": "agy_smoke_conv", "cwd": str(work)})
+        s_agy = subprocess.run(hooks_cmd("handle", "agy", "--mode", "compact"),
+                               input=agy_start, cwd=work, env=env, check=True, capture_output=True, text=True)
+        assert "user_markdown" in s_agy.stdout, s_agy.stdout
+
         agy_event = json.dumps({
             "hookEventName": "PreToolUse",
             "conversationId": "agy_smoke_conv",
@@ -134,6 +139,16 @@ def main():
         assert shown_agy.stdout == ORIGINAL
         sliced_agy = subprocess.run(hooks_cmd("show", ref_agy, "--lines", "1:3"), cwd=work, env=env, check=True, capture_output=True, text=True)
         assert sliced_agy.stdout == LINE * 3
+
+        agy_post_inv = json.dumps({"hookEventName": "PostInvocation", "conversationId": "agy_smoke_conv", "cwd": str(work)})
+        pi1 = subprocess.run(hooks_cmd("handle", "agy", "--mode", "compact"),
+                             input=agy_post_inv, cwd=work, env=env, check=True, capture_output=True, text=True)
+        pi1_json = json.loads(pi1.stdout)
+        assert pi1_json["injectSteps"][0]["systemMessage"]["systemMessage"] == "", pi1_json
+        assert "compacted 1 output" in pi1_json["injectSteps"][0]["systemMessage"]["metadata"]["user_markdown"], pi1_json
+        pi2 = subprocess.run(hooks_cmd("handle", "agy", "--mode", "compact"),
+                             input=agy_post_inv, cwd=work, env=env, check=True, capture_output=True, text=True)
+        assert pi2.stdout.strip() == "{}", pi2.stdout
 
         # 3. Real Codex CLI official PreToolUse hook (workspace-write compacts & recovers; read-only fails open).
         codex_bin = shutil.which("codex", path=env["PATH"])
@@ -205,7 +220,7 @@ def main():
         ro = run_codex_hook_case("read-only")
         assert ro["presented"] == ORIGINAL, "Expected read-only sandbox to fail open to literal output"
 
-        # 4. Claude PostToolUse + PreCompact/PostCompact + show without --session.
+        # 4. Claude SessionStart + PostToolUse (Bash, Grep, mcp__*) + PostCompact + show without --session.
         claude_post = json.dumps({
             "hook_event_name": "PostToolUse",
             "tool_name": "Bash",
@@ -220,6 +235,24 @@ def main():
         cl_ref = re.search(r"hc-hooks show ([0-9a-f]{32})", cl.stdout).group(1)
         cl_shown = subprocess.run(hooks_cmd("show", cl_ref), cwd=work, env=env, check=True, capture_output=True, text=True)
         assert cl_shown.stdout == ORIGINAL
+
+        grep_text = "".join(f"internal/very/long/path/mod_{i//10}.go:{i+1}:func item_{i}() {{}}\n" for i in range(150))
+        cl_grep = subprocess.run(hooks_cmd("handle", "claude", "--mode", "compact"),
+                                 input=json.dumps({
+                                     "hook_event_name": "PostToolUse",
+                                     "tool_name": "Grep",
+                                     "tool_use_id": "toolu_cl_grep",
+                                     "session_id": "claude_smoke_1",
+                                     "cwd": str(work),
+                                     "tool_response": grep_text,
+                                 }),
+                                 cwd=work, env=env, check=True, capture_output=True, text=True)
+        assert "grouped 150 grep hits" in cl_grep.stdout, cl_grep.stdout
+
+        cl_post_compact = subprocess.run(hooks_cmd("handle", "claude", "--mode", "compact"),
+                                         input=json.dumps({"hook_event_name": "PostCompact", "session_id": "claude_smoke_1", "cwd": str(work)}),
+                                         cwd=work, env=env, check=True, capture_output=True, text=True)
+        assert cl_ref in cl_post_compact.stdout, cl_post_compact.stdout
 
         # 5. Uninstall preserves existing user hooks.
         subprocess.run(hooks_cmd("uninstall", "all", "--scope", "user"),

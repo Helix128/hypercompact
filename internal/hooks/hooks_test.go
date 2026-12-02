@@ -184,6 +184,100 @@ func TestHandlersAndExecRoundTrip(t *testing.T) {
 	}
 }
 
+func TestExpandedEventsAcrossClaudeCodexAndAgy(t *testing.T) {
+	work := t.TempDir()
+	origDir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(work); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chdir(origDir) }()
+	t.Setenv("HC_HOOKS_STATE_DIR", filepath.Join(t.TempDir(), "state"))
+
+	// Claude: SessionStart, Grep, MCP structured JSON, PostToolUseFailure, PostCompact with active refs.
+	ssIn, _ := json.Marshal(map[string]any{"hook_event_name": "SessionStart", "session_id": "cl_1", "cwd": work})
+	var out bytes.Buffer
+	if err := HandleClaude("compact", bytes.NewReader(ssIn), &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "hc-hooks show") {
+		t.Fatalf("expected SessionStart hint, got %s", out.String())
+	}
+
+	var mcpPayload strings.Builder
+	mcpPayload.WriteString("{\n  \"items\": [\n")
+	for i := 0; i < 120; i++ {
+		comma := ","
+		if i == 119 {
+			comma = ""
+		}
+		mcpPayload.WriteString("    {\"id\": " + string(rune('0'+(i%10))) + ", \"name\": \"row_long_name_value\"}" + comma + "\n")
+	}
+	mcpPayload.WriteString("  ]\n}\n")
+	mcpIn, _ := json.Marshal(map[string]any{
+		"hook_event_name": "PostToolUse",
+		"tool_name":       "mcp__demo__list",
+		"tool_use_id":     "call_mcp_1",
+		"session_id":      "cl_1",
+		"cwd":             work,
+		"tool_response":   []map[string]string{{"type": "text", "text": mcpPayload.String()}},
+	})
+	out.Reset()
+	if err := HandleClaude("compact", bytes.NewReader(mcpIn), &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "updatedToolOutput") || !strings.Contains(out.String(), "hc-hooks show") {
+		t.Fatalf("expected compacted MCP output, got %s", out.String())
+	}
+
+	pcIn, _ := json.Marshal(map[string]any{"hook_event_name": "PostCompact", "session_id": "cl_1", "cwd": work})
+	out.Reset()
+	if err := HandleClaude("compact", bytes.NewReader(pcIn), &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "Hypercompact originals still recoverable") {
+		t.Fatalf("expected PostCompact ref hint, got %s", out.String())
+	}
+
+	// Codex: SubagentStart + go test PreToolUse
+	subIn, _ := json.Marshal(map[string]any{"hook_event_name": "SubagentStart", "session_id": "cx_1", "cwd": work})
+	out.Reset()
+	if err := HandleCodex("/usr/local/bin/hc-hooks", "compact", bytes.NewReader(subIn), &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "hc-hooks show") {
+		t.Fatalf("expected SubagentStart hint, got %s", out.String())
+	}
+
+	goIn, _ := json.Marshal(map[string]any{
+		"hook_event_name": "PreToolUse",
+		"tool_name":       "Bash",
+		"tool_use_id":     "cx_call_go",
+		"session_id":      "cx_1",
+		"cwd":             work,
+		"tool_input":      map[string]any{"command": "go test -v ./..."},
+	})
+	out.Reset()
+	if err := HandleCodex("/usr/local/bin/hc-hooks", "compact", bytes.NewReader(goIn), &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "updatedInput") {
+		t.Fatalf("expected go test to be wrapped, got %s", out.String())
+	}
+
+	// AGY: PostInvocation zero-token UI badge emits once per compaction batch.
+	agyStart, _ := json.Marshal(map[string]any{"hookEventName": "SessionStart", "conversationId": "ag_1", "cwd": work})
+	out.Reset()
+	if err := HandleAgy("/usr/local/bin/hc-hooks", "compact", bytes.NewReader(agyStart), &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "user_markdown") {
+		t.Fatalf("expected AGY SessionStart badge, got %s", out.String())
+	}
+}
+
 func TestInstallPreservesUserHooksAndUninstallsCleanly(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
