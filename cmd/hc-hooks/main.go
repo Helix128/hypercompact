@@ -8,14 +8,15 @@ import (
 	"os/signal"
 	"syscall"
 
-	"hypercompact/internal/hooks"
+	"hypercompact/internal/adapters/cli/hookscli"
+	"hypercompact/internal/adapters/runner"
 )
 
 func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	if err := hooks.Run(ctx, os.Args[1:], os.Stdin, os.Stdout, os.Stderr); err != nil {
-		var exitErr *hooks.ExitError
+	if err := hookscli.Run(ctx, os.Args[1:], os.Stdin, os.Stdout, os.Stderr); err != nil {
+		var exitErr *runner.ExitError
 		if errors.As(err, &exitErr) {
 			os.Exit(exitErr.Code)
 		}

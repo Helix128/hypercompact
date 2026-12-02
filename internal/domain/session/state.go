@@ -1,0 +1,22 @@
+package session
+
+import "time"
+
+type Decision struct {
+	Hash     string `json:"hash"`
+	Kind     string `json:"kind,omitempty"`
+	View     string `json:"view,omitempty"`
+	Original string `json:"original,omitempty"`
+	ID       string `json:"id,omitempty"`
+}
+type State struct {
+	Stats      Stats               `json:"stats"`
+	History    History             `json:"history,omitempty"`
+	Version    int                 `json:"version"`
+	Workspace  string              `json:"workspace"`
+	Writer     string              `json:"writer"`
+	RecoverCmd string              `json:"recover_cmd,omitempty"`
+	Expires    time.Time           `json:"expires"`
+	Calls      map[string]string   `json:"calls"`
+	Decisions  map[string]Decision `json:"decisions"`
+}

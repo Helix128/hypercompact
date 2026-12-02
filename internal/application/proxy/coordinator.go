@@ -1,0 +1,273 @@
+package proxy
+
+import (
+	"sync"
+
+	"hypercompact/internal/domain/session"
+)
+
+// Store supplies the projection, history and metrics for one relay session.
+type Store interface {
+	HasTransformed() bool
+	VerifyPersisted() error
+	Views() (map[string]string, error)
+	KnownCalls() (map[string]string, error)
+	Project(id, original string) (string, error)
+	ProjectBatch(inputs map[string]string) (map[string]string, error)
+	HasDecision(id string) (bool, error)
+	CheckHistory(items []string, boundary, policy string) error
+	AdvanceHistory(items []string, boundary, policy string) error
+	RememberCompactedWindow(window []string) error
+	RememberBoundary(boundary string, tail []string) error
+	RecordCalls(calls map[string]string) error
+	UpdateStats(update func(*session.Stats)) error
+}
+
+type FailureKind uint8
+
+const (
+	BadRequest FailureKind = iota + 1
+	Conflict
+)
+
+type Coordinator struct {
+	store       Store
+	codec       Codec
+	mode        string
+	pinnedModel string
+
+	sessionMu   sync.Mutex
+	observeSeen map[string]bool
+}
+
+func New(store Store, codec Codec, mode, model string) *Coordinator {
+	return &Coordinator{store: store, codec: codec, mode: mode, pinnedModel: model, observeSeen: make(map[string]bool)}
+}
+
+func (r *Coordinator) RejectOversizedRequest() bool {
+	return r.mode == "compact" && r.store.HasTransformed()
+}
+
+func (r *Coordinator) StartAttempt() {
+	_ = r.store.UpdateStats(func(v *session.Stats) {
+		v.Attempts++
+		v.Unmeasured++
+	})
+}
+
+func (r *Coordinator) FinishAttempt(elapsed int64, failed bool) {
+	_ = r.store.UpdateStats(func(v *session.Stats) {
+		v.TotalLatencyMs += elapsed
+		if failed {
+			v.Failed++
+		}
+	})
+}
+
+func (r *Coordinator) PrepareOutbound(compactEndpoint bool, body []byte) ([]byte, FailureKind, string, string) {
+	r.sessionMu.Lock()
+	defer r.sessionMu.Unlock()
+
+	if r.mode == "observe" {
+		if info, err := r.codec.Inspect(body); err == nil {
+			var newlyEligible, before int64
+			for _, res := range info.Results {
+				if res.EligibleShell && !r.observeSeen[res.CallID] {
+					r.observeSeen[res.CallID] = true
+					newlyEligible++
+					before += int64(len(res.Body))
+				}
+			}
+			if newlyEligible > 0 {
+				_ = r.store.UpdateStats(func(v *session.Stats) {
+					v.EligibleOutputs += newlyEligible
+					v.BeforeBytes += before
+					v.AfterBytes += before
+				})
+			}
+		}
+		return body, 0, "", ""
+	}
+
+	if r.store.HasTransformed() {
+		if err := r.store.VerifyPersisted(); err != nil {
+			return nil, Conflict, "session_state_lost", err.Error()
+		}
+	}
+	if err := r.codec.ValidateJSON(body); err != nil {
+		return nil, BadRequest, "invalid_json", err.Error()
+	}
+	info, err := r.codec.Inspect(body)
+	if err != nil {
+		return nil, BadRequest, "invalid_request", err.Error()
+	}
+	if r.pinnedModel != "" && info.Model != "" && info.Model != r.pinnedModel {
+		return nil, Conflict, "model_mismatch", "request model differs from pinned session model"
+	}
+	if info.PreviousResponseID != "" {
+		if r.store.HasTransformed() {
+			return nil, Conflict, "unsupported_stateful_history", "previous_response_id cannot be used after local compaction"
+		}
+		return body, 0, "", ""
+	}
+
+	views, err := r.store.Views()
+	if err != nil {
+		return nil, Conflict, "session_integrity", err.Error()
+	}
+	known, err := r.store.KnownCalls()
+	if err != nil {
+		return nil, Conflict, "session_integrity", err.Error()
+	}
+	for _, cid := range info.OrphanMarkers {
+		if views[cid] == "" {
+			return nil, Conflict, "missing_projection_state", "transformed session is missing stored projection for " + cid
+		}
+	}
+
+	existing := make(map[string]string)
+	for _, res := range info.Results {
+		view, projected := views[res.CallID]
+		if !projected {
+			continue
+		}
+		if known[res.CallID] != res.CallSignature || !res.EligibleShell {
+			return nil, Conflict, "session_diverged", session.ErrDiverged.Error()
+		}
+		if _, err := r.store.Project(res.CallID, res.Body); err != nil {
+			return nil, Conflict, "session_diverged", err.Error()
+		}
+		existing[res.CallID] = res.Prefix + view
+	}
+
+	priorBody, err := r.codec.Prepare(body, existing)
+	if err != nil {
+		return nil, Conflict, "session_diverged", err.Error()
+	}
+	if compactEndpoint {
+		return priorBody, 0, "", ""
+	}
+	if !info.HasInputArray {
+		return priorBody, 0, "", ""
+	}
+
+	items, err := r.codec.Prefix(priorBody)
+	if err != nil {
+		return nil, BadRequest, "invalid_input", err.Error()
+	}
+	pol, err := r.codec.PolicyDigest(priorBody)
+	if err != nil {
+		return nil, BadRequest, "invalid_policy", err.Error()
+	}
+	if err := r.store.CheckHistory(items, info.CompactionBoundary, pol); err != nil {
+		return nil, Conflict, "session_diverged", err.Error()
+	}
+
+	batch := make(map[string]string)
+	brandNew := make(map[string]Result)
+	for _, res := range info.Results {
+		_, projected := views[res.CallID]
+		if res.EligibleShell && known[res.CallID] == res.CallSignature && (res.Latest || projected) {
+			batch[res.CallID] = res.Body
+			if has, _ := r.store.HasDecision(res.CallID); !has {
+				brandNew[res.CallID] = res
+			}
+		}
+	}
+
+	newViews, err := r.store.ProjectBatch(batch)
+	if err != nil {
+		return nil, Conflict, "projection_failed", err.Error()
+	}
+
+	wrapped := make(map[string]string, len(existing)+len(newViews))
+	for k, v := range existing {
+		wrapped[k] = v
+	}
+	for _, res := range info.Results {
+		if view, ok := newViews[res.CallID]; ok {
+			wrapped[res.CallID] = res.Prefix + view
+		}
+	}
+
+	outbound, err := r.codec.Prepare(body, wrapped)
+	if err != nil {
+		return nil, Conflict, "prepare_failed", err.Error()
+	}
+	outItems, err := r.codec.Prefix(outbound)
+	if err != nil {
+		return nil, BadRequest, "invalid_output_history", err.Error()
+	}
+	if err := r.store.AdvanceHistory(outItems, info.CompactionBoundary, pol); err != nil {
+		return nil, Conflict, "session_diverged", err.Error()
+	}
+
+	if len(brandNew) > 0 {
+		var elig, proj, before, after int64
+		for cid, res := range brandNew {
+			elig++
+			before += int64(len(res.Body))
+			view := newViews[cid]
+			after += int64(len(view))
+			if view != res.Body {
+				proj++
+			}
+		}
+		_ = r.store.UpdateStats(func(v *session.Stats) {
+			v.EligibleOutputs += elig
+			v.ProjectedOutputs += proj
+			v.BeforeBytes += before
+			v.AfterBytes += after
+		})
+	}
+	return outbound, 0, "", ""
+}
+
+func (r *Coordinator) RecordResponse(compactEndpoint bool, parsed ParsedResponse) {
+	r.sessionMu.Lock()
+	defer r.sessionMu.Unlock()
+
+	if parsed.UsagePresent {
+		_ = r.store.UpdateStats(func(v *session.Stats) {
+			if parsed.Usage.TotalTokens != nil {
+				v.Unmeasured--
+				v.MeasuredTokens += *parsed.Usage.TotalTokens
+			}
+			if parsed.Usage.InputTokens != nil {
+				v.InputTokens += *parsed.Usage.InputTokens
+			}
+			if parsed.Usage.CachedInputTokens != nil {
+				v.CachedInputTokens += *parsed.Usage.CachedInputTokens
+			}
+			if parsed.Usage.CacheWriteTokens != nil {
+				v.CacheWriteTokens += *parsed.Usage.CacheWriteTokens
+			}
+			if parsed.Usage.OutputTokens != nil {
+				v.OutputTokens += *parsed.Usage.OutputTokens
+			}
+			if parsed.Usage.ReasoningTokens != nil {
+				v.ReasoningTokens += *parsed.Usage.ReasoningTokens
+			}
+		})
+	}
+
+	if r.mode != "compact" {
+		return
+	}
+	if compactEndpoint {
+		if len(parsed.CompactedWindow) > 0 {
+			_ = r.store.RememberCompactedWindow(parsed.CompactedWindow)
+			_ = r.store.UpdateStats(func(v *session.Stats) { v.PostCompact++ })
+		}
+		return
+	}
+	if parsed.Status == "completed" {
+		if len(parsed.Calls) > 0 {
+			_ = r.store.RecordCalls(parsed.Calls)
+		}
+		if parsed.CompactionBoundary != "" {
+			_ = r.store.RememberBoundary(parsed.CompactionBoundary, nil)
+			_ = r.store.UpdateStats(func(v *session.Stats) { v.PostCompact++ })
+		}
+	}
+}

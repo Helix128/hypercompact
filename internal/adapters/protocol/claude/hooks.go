@@ -1,0 +1,220 @@
+package claude
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"strings"
+
+	"hypercompact/internal/adapters/hookenv"
+	"hypercompact/internal/adapters/protocol/strictjson"
+	app "hypercompact/internal/application/hooks"
+	"hypercompact/internal/domain/policy"
+	"hypercompact/internal/domain/session"
+)
+
+// HandleClaude consumes Claude Code lifecycle events and emits official hook responses.
+func Handle(mode string, in io.Reader, out io.Writer) error {
+	neutral := func() error { _, e := io.WriteString(out, "{}\n"); return e }
+	body, err := hookenv.ReadBounded(in)
+	if err != nil || strictjson.ValidateJSON(body) != nil {
+		return neutral()
+	}
+	var event struct {
+		Event   string `json:"hook_event_name"`
+		Name    string `json:"tool_name"`
+		ID      string `json:"tool_use_id"`
+		Session string `json:"session_id"`
+		Cwd     string `json:"cwd"`
+		Input   struct {
+			Command    string `json:"command"`
+			Background bool   `json:"run_in_background"`
+		} `json:"tool_input"`
+		Response json.RawMessage `json:"tool_response"`
+	}
+	if json.Unmarshal(body, &event) != nil || event.Session == "" || !hookenv.SameCwd(event.Cwd) {
+		return neutral()
+	}
+	root, err := hookenv.StateRootForAgent("claude")
+	if err != nil {
+		return neutral()
+	}
+	sid := session.SessionIDForKey("claude", event.Cwd, event.Session)
+
+	switch event.Event {
+	case "SessionStart":
+		return json.NewEncoder(out).Encode(map[string]any{
+			"hookSpecificOutput": map[string]any{
+				"hookEventName":     "SessionStart",
+				"additionalContext": hookenv.SessionRecoveryHint,
+			},
+		})
+	case "PreCompact", "PostCompact", "PostToolUseFailure":
+		refs := app.Event(hookenv.OpenSession(root, ".", sid, "claude|"+mode, true), event.Event)
+		if event.Event != "PostCompact" || len(refs) == 0 {
+			return neutral()
+		}
+		return json.NewEncoder(out).Encode(map[string]any{"hookSpecificOutput": map[string]any{"hookEventName": "PostCompact", "additionalContext": "Hypercompact originals still recoverable via `hc-hooks show <id>`: " + strings.Join(refs, ", ")}})
+	case "PostToolUse":
+		if event.ID == "" {
+			return neutral()
+		}
+		if event.Name == "Bash" {
+			return handleClaudeBash(root, sid, mode, event.ID, event.Input.Background, event.Input.Command, event.Response, out)
+		}
+		return handleClaudeOtherTool(root, sid, mode, event.Name, event.ID, event.Response, out)
+	default:
+		return neutral()
+	}
+}
+
+func handleClaudeBash(root, sid, mode, callID string, background bool, command string, rawResp json.RawMessage, out io.Writer) error {
+	neutral := func() error { _, e := io.WriteString(out, "{}\n"); return e }
+	if background || !policy.CanCompactBashCommand(command) {
+		return neutral()
+	}
+	var r map[string]json.RawMessage
+	if json.Unmarshal(rawResp, &r) != nil {
+		return neutral()
+	}
+	for k := range r {
+		switch k {
+		case "stdout", "stderr", "interrupted", "isImage":
+		case "exitCode":
+			if string(r[k]) != "0" {
+				return neutral()
+			}
+		case "noOutputExpected":
+			if string(r[k]) != "false" {
+				return neutral()
+			}
+		default:
+			return neutral()
+		}
+	}
+	var stdout, stderr string
+	if !bytes.HasPrefix(r["stdout"], []byte{'"'}) || json.Unmarshal(r["stdout"], &stdout) != nil ||
+		!bytes.HasPrefix(r["stderr"], []byte{'"'}) || json.Unmarshal(r["stderr"], &stderr) != nil ||
+		string(r["interrupted"]) != "false" || (r["isImage"] != nil && string(r["isImage"]) != "false") {
+		return neutral()
+	}
+	result, err := app.Project(hookenv.OpenSession(root, ".", sid, "claude|"+mode, true), mode, callID, "", stdout, false)
+	if err != nil {
+		return neutral()
+	}
+	if result == stdout {
+		return neutral()
+	}
+	r["stdout"], err = json.Marshal(result)
+	if err != nil {
+		return neutral()
+	}
+	return json.NewEncoder(out).Encode(map[string]any{
+		"hookSpecificOutput": map[string]any{
+			"hookEventName":     "PostToolUse",
+			"updatedToolOutput": r,
+		},
+	})
+}
+
+func extractTextField(raw json.RawMessage) (string, string, bool) {
+	var str string
+	if bytes.HasPrefix(bytes.TrimSpace(raw), []byte{'"'}) && json.Unmarshal(raw, &str) == nil {
+		return str, "", true
+	}
+	var obj map[string]json.RawMessage
+	if json.Unmarshal(raw, &obj) == nil {
+		for _, k := range []string{"stdout", "content", "result", "text"} {
+			if v, ok := obj[k]; ok && bytes.HasPrefix(bytes.TrimSpace(v), []byte{'"'}) && json.Unmarshal(v, &str) == nil {
+				return str, k, true
+			}
+		}
+		if v, ok := obj["filenames"]; ok {
+			var files []string
+			if json.Unmarshal(v, &files) == nil && len(files) > 0 {
+				return strings.Join(files, "\n") + "\n", "filenames", true
+			}
+		}
+		if v, ok := obj["content"]; ok {
+			var blocks []struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			}
+			if json.Unmarshal(v, &blocks) == nil && len(blocks) == 1 && blocks[0].Type == "text" {
+				return blocks[0].Text, "mcp_content", true
+			}
+		}
+	}
+	var arr []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	if json.Unmarshal(raw, &arr) == nil && len(arr) == 1 && arr[0].Type == "text" {
+		return arr[0].Text, "mcp_array", true
+	}
+	return "", "", false
+}
+
+func handleClaudeOtherTool(root, sid, mode, toolName, callID string, rawResp json.RawMessage, out io.Writer) error {
+	neutral := func() error { _, e := io.WriteString(out, "{}\n"); return e }
+	var kind string
+	switch {
+	case toolName == "Grep" || toolName == "Glob":
+		kind = "search"
+	case toolName == "WebFetch" || toolName == "WebSearch":
+		kind = "web"
+	case strings.HasPrefix(toolName, "mcp__"):
+		kind = "mcp"
+	default:
+		return neutral()
+	}
+
+	text, shape, ok := extractTextField(rawResp)
+	if !ok || text == "" {
+		return neutral()
+	}
+	result, err := app.Project(hookenv.OpenSession(root, ".", sid, "claude|"+mode, true), mode, callID, kind, text, false)
+	if err != nil {
+		return neutral()
+	}
+	if result == text {
+		return neutral()
+	}
+
+	var updated any
+	switch shape {
+	case "":
+		updated = result
+	case "mcp_array":
+		updated = []map[string]string{{"type": "text", "text": result}}
+	case "mcp_content":
+		var obj map[string]any
+		if json.Unmarshal(rawResp, &obj) != nil {
+			return neutral()
+		}
+		obj["content"] = []map[string]string{{"type": "text", "text": result}}
+		updated = obj
+	case "filenames":
+		var obj map[string]any
+		if json.Unmarshal(rawResp, &obj) != nil {
+			return neutral()
+		}
+		delete(obj, "filenames")
+		obj["content"] = result
+		updated = obj
+	default:
+		var obj map[string]any
+		if json.Unmarshal(rawResp, &obj) != nil {
+			return neutral()
+		}
+		obj[shape] = result
+		updated = obj
+	}
+
+	return json.NewEncoder(out).Encode(map[string]any{
+		"hookSpecificOutput": map[string]any{
+			"hookEventName":     "PostToolUse",
+			"updatedToolOutput": updated,
+		},
+	})
+}

@@ -8,14 +8,14 @@ import (
 	"os/signal"
 	"syscall"
 
-	"hypercompact/internal/codexproxy"
+	"hypercompact/internal/adapters/cli/proxycli"
 )
 
 func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	if err := codexproxy.Run(ctx, os.Args[1:], os.Stdin, os.Stdout); err != nil {
-		var exitErr *codexproxy.ExitError
+	if err := proxycli.Run(ctx, os.Args[1:], os.Stdin, os.Stdout); err != nil {
+		var exitErr *proxycli.ExitError
 		if errors.As(err, &exitErr) {
 			os.Exit(exitErr.Code)
 		}
