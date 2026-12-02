@@ -1,6 +1,4 @@
-![Hypercompact's mint HC monogram](docs/assets/hc-mark.png)
-
-# Hypercompact
+![Hypercompact with its mint HC monogram and a pattern of text lines shrinking from left to right](docs/assets/hc-hero.png)
 
 Hypercompact folds repetitive tool output for coding agents and saves the exact original on disk. Recover the full output or just the lines you need.
 
