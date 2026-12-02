@@ -1,5 +1,5 @@
 {
-  "binary": "/home/diego/.local/bin/hc-hooks",
+  "binary": "hc-hooks",
   "iterations": 5,
   "summary": {
     "total_rows": 45,

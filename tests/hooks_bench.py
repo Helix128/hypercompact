@@ -462,7 +462,7 @@ def main():
     total_before = sum(r["before_bytes"] for r in compacted_rows)
     total_after = sum(r["after_bytes"] for r in compacted_rows)
     output = {
-        "binary": exe,
+        "binary": Path(exe).name,
         "iterations": iterations,
         "summary": {
             "total_rows": len(results),
