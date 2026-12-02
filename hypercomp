@@ -1,0 +1,66 @@
+#!/bin/sh
+set -eu
+
+usage() {
+    cat <<'HELP'
+Usage: hypercomp <agent> [options] [--] [agent arguments]
+
+  claude   Launch Claude Code with Hypercompact's Bash output compaction.
+           Options: --model MODEL (default: claude-sonnet-4-6)
+                    --mode observe|compact (default: compact)
+  codex    Launch native Codex. Hypercompact's Codex integration is in development.
+
+Examples:
+  hypercomp claude
+  hypercomp claude -p "Run the tests"
+  hypercomp claude --mode observe -- --version
+  hypercomp codex
+HELP
+}
+
+case ${1:-} in
+    ''|-h|--help|help) usage ;;
+    claude)
+        shift
+        model=claude-sonnet-4-6
+        mode=compact
+        while [ "$#" -gt 0 ]; do
+            case $1 in
+                --model|--mode)
+                    if [ "$#" -lt 2 ]; then
+                        printf 'hypercomp: %s requires a value\n' "$1" >&2
+                        exit 2
+                    fi
+                    if [ "$1" = --model ]; then model=$2; else mode=$2; fi
+                    shift 2 ;;
+                --) shift; break ;;
+                *) break ;;
+            esac
+        done
+        command -v claude >/dev/null || {
+            printf '%s\n' 'hypercomp: install Claude Code and add claude to PATH.' >&2
+            exit 127
+        }
+        launcher=$(command -v "$0")
+        adapter=$(dirname "$launcher")/hc-claude
+        if [ ! -x "$adapter" ]; then
+            printf '%s\n' 'hypercomp: hc-claude is missing beside the launcher. Run ./install.sh from the repository.' >&2
+            exit 127
+        fi
+        exec "$adapter" run --model "$model" --mode "$mode" -- "$@"
+        ;;
+    codex)
+        shift
+        [ "${1:-}" != -- ] || shift
+        command -v codex >/dev/null || {
+            printf '%s\n' 'hypercomp: install Codex CLI and add codex to PATH.' >&2
+            exit 127
+        }
+        printf '%s\n' 'hypercomp: launching native Codex. Codex compaction is in development.' >&2
+        exec codex "$@"
+        ;;
+    *)
+        printf 'hypercomp: unsupported agent %s\n' "$1" >&2
+        usage >&2
+        exit 2 ;;
+esac
