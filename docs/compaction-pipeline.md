@@ -1,6 +1,6 @@
 # Shared compaction pipeline
 
-The shared design governs selection, recovery and measurement. Providers retain their own transport, permission model and history format. Claude implements the filter, hook and application client. Codex currently has a transport smoke test. [Claude reference](claude-reference.md) · [Codex design](codex-compaction.md)
+The shared design governs selection, recovery and measurement. Providers retain their own transport, permission model and history format. `hc-hooks` applies deterministic, reversible compaction to eligible outputs for Claude Code, Codex CLI and Antigravity (`agy`); `hc-proxy` provides the Codex Responses API relay. The Claude Messages API client described in older drafts is not part of this repository. [Hooks CLI](hooks-cli.md) · [Codex usage](codex-usage.md) · [Codex design](codex-compaction.md)
 
 ## Process a tool result
 

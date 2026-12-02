@@ -1,25 +1,26 @@
 # hc-proxy v1 roadmap
 
-This is the Codex gateway plan. The [transport smoke](codex-compaction.md#transport-smoke-test) proves HTTP and SSE against a simulated provider. The independently implemented Claude client has its own [usage guide](claude-usage.md).
+This document records implemented behavior and remaining release work for the Codex relay. The first phase supports Codex CLI and the Responses API. The [transport smoke](codex-compaction.md#transport-smoke-test) checks HTTP and SSE against a simulated provider; [Codex usage](codex-usage.md) covers the CLI. There is no separate Claude Messages API client.
 
-## Proposed commands
+## Commands
 
-| Command | Contract |
-| --- | --- |
-| `hc-proxy doctor codex` | Check CLI, platform, auth method, effective settings and access to recovery. |
-| `hc-proxy run codex --profile native\|api --mode observe\|compact [--session ID] -- [args]` | Bind the session to one writer. Preserve terminal, signals and exit status. API mode starts a private ephemeral gateway per launch. |
-| `hc-proxy hook codex` | Consume official hook JSON and emit either its neutral event response or a validated replacement. |
-| `hc-proxy compact --format FORMAT` | Select a safe view from stdin and supply a recovery ID. |
-| `hc-proxy show ID [--lines FIRST:LAST]` | Recover an original from the authorized session and workspace. |
-| `hc-proxy report SESSION [--json]` | Report coverage, usage, cache, latency, outcomes and unavailable fields. |
+| Status | Command | Contract |
+| --- | --- | --- |
+| Implemented | `hc-proxy doctor [codex]` | Inspect Codex CLI, auth, and hook support. |
+| Implemented | `hc-proxy run codex [--profile native|api] [--mode observe|compact] [--model MODEL] [--session ID] [--upstream URL] [--api-key-env VAR] [--] [args...]` | Native profile launches Codex unchanged. API profile starts a private ephemeral relay for the Responses API. |
+| Implemented | `hc-proxy show ID [--lines FIRST:LAST] [--session ID]` | Recover original output from local session state. |
+| Implemented | `hc-proxy stats [--session ID]` | Show local session counters. |
+| Implemented | `hc-proxy report [--session ID]` | Report a stored session or parse Responses usage from stdin. |
+| Not implemented | `hc-proxy hook codex` | Hook input is handled by `hc-hooks`, not this CLI. |
+| Not implemented | `hc-proxy compact --format FORMAT` | Compaction is performed by the relay for attributed Responses outputs. |
 
 ## Transport
 
-Start with a Go HTTP/SSE relay and an explicitly configured Responses provider. Keep observed HTTP bodies and SSE events intact. Preserve status, error body, order, pings, backpressure and cancellation. Strip hop-by-hop headers and replace the randomly generated local bearer credential with the user’s dedicated upstream credential. Bind to loopback on an ephemeral port, validate Host and route, use TLS to the fixed official destination, and reject redirects and ambient proxies. One incoming inference receives at most one upstream attempt. Only introduce WebSocket support after testing its protocol separately. [Codex configuration](https://learn.chatgpt.com/docs/config-file/config-reference) · [Responses](https://developers.openai.com/api/reference/resources/responses/methods/create)
+The relay forwards HTTP/SSE through an explicitly configured Responses provider. It strips hop-by-hop headers and uses a random local bearer token. It binds to `127.0.0.1` on an ephemeral port, defaults upstream to `https://api.openai.com/v1`, permits plain HTTP only for loopback destinations, and does not follow redirects. The accepted routes are `POST /v1/responses` and `POST /v1/responses/compact`; other routes are rejected. WebSocket support is not implemented. [Codex configuration](https://learn.chatgpt.com/docs/config-file/config-reference) · [Responses](https://developers.openai.com/api/reference/resources/responses/methods/create)
 
-Start with `POST /v1/responses`. Test each allowed auxiliary route and any native compaction calls before enabling transformations. A proposed first budget is 4 MiB for JSON inspection, 1 MiB per eligible output and eight concurrent requests. A session holding no projections can transparently stream an oversized body. For a transformed session, stop locally if inspection limits prevent safe replay. Require strict JSON and delimit fields before patching. [Codex field policy](codex-compaction.md#request-policy)
+The relay handles both supported routes. Its request inspection and transformation limits are enforced in code; state loss, model mismatch, and divergent transformed history fail locally with HTTP 409. [Codex field policy](codex-compaction.md#request-policy)
 
-Keep Codex subscription authentication with the official client. Evaluate documented hooks, including model observation events and eligible `PostToolUse` output replacement, as their own integration. Validate precedence, nested calls, exit status and the active sandbox. [Codex hooks](https://learn.chatgpt.com/docs/hooks)
+Keep Codex subscription authentication with the official client. Hook-based command compaction is a separate integration provided by `hc-hooks`. [Codex hooks](hooks-cli.md)
 
 ## State, credentials and recovery
 

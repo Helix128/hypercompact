@@ -11,7 +11,7 @@ Install [Go 1.24 or later](https://go.dev/dl/) and Codex CLI (`codex`). From the
 hypercomp codex -- --version
 ```
 
-`./install.sh` installs `hypercomp`, `hc-claude`, and `hc-proxy` into `~/.local/bin` (or a custom directory passed as `./install.sh /path/to/bin`).
+`./install.sh` installs `hypercomp`, `hc-hooks`, and `hc-proxy` into `~/.local/bin` (or a custom directory passed as `./install.sh /path/to/bin`).
 
 | Command | Behavior |
 | --- | --- |
@@ -26,7 +26,7 @@ hypercomp codex -- --version
 ## Protocol, hooks, and safety boundaries
 
 - **Native vs. API-key profile**: `--mode observe` and `--mode compact` require `--profile api` and an explicit API key. Native subscription sessions stay on the official Codex transport.
-- **Codex CLI hook check**: On `codex-cli 0.172.0`, `post-tool-use.command.output` defines only `hookEventName`, `additionalContext`, and `updatedMCPToolOutput` (and rejects `updatedMCPToolOutput` for command hooks). Because no official hook replaces shell tool outputs, Hypercompact does not register a native hook-based compaction mode for Codex.
+- **Codex CLI hooks**: Hypercompact registers official lifecycle hooks with `hypercomp hooks install codex`. The `PreToolUse` hook wraps eligible shell commands through `hc-hooks exec` using `updatedInput.command`; the wrapper captures output, compacts only eligible successful results, and otherwise prints the original output. Hook mode is separate from the Responses API relay.
 - **Deterministic attribution and replay**: Only new trailing `function_call_output` items attributed by `call_id` to a matching `exec_command` or `shell_command` invocation of `cargo build|check|test` with `Process exited with code 0` (and no client truncation markers, `tty: true`, or escalated permissions) are compacted. Originals and views are committed atomically to private `0700`/`0600` state (`$HC_CODEX_STATE_DIR` or `~/.local/state/hypercompact/codex`) before forwarding, reused identically on retries and `/v1/responses/compact`, and checked on disk before every subsequent turn. If persisted state for a transformed session is missing or altered, `hc-proxy` fails locally with HTTP 409 before sending anything upstream.
 
 ## Reproduce tests
@@ -48,7 +48,7 @@ python3 tests/codex_proxy_smoke.py ./bin/hc-proxy
 python3 tests/codex_proxy_smoke.py /tmp/hc-install-test/hypercomp
 ```
 
-`tests/codex_proxy_smoke.py` verifies native passthrough, observation mode without secret leakage, compaction with two tool round-trips, byte-for-byte and `--lines` recovery, replay stability, HTTP 429 propagation, `SIGINT` cancellation, and local fail-closed behavior on state loss.
+`tests/codex_proxy_smoke.py` verifies native passthrough, observation mode without secret leakage, compaction with two tool round-trips, byte-for-byte and `--lines` recovery, replay stability, HTTP 429 propagation, `SIGINT` cancellation, and local fail-closed behavior on state loss. For hook setup and its smoke test, see the [hooks CLI guide](hooks-cli.md).
 
 ## Benchmark comparison (Codex vs. Caveman Wrap)
 

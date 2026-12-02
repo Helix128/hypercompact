@@ -2,6 +2,8 @@
 
 `hc-hooks` (`hypercomp hooks`) provides a single, ToS-compliant CLI for installing and running Hypercompact's official lifecycle hooks across **Claude Code**, **Codex CLI**, and **Antigravity (`agy`)**.
 
+See the repository [architecture overview](../ARCHITECTURE.md) for package boundaries and runtime flows.
+
 It does not intercept OAuth tokens, modify agent binaries, or route subscription traffic through HTTP proxies. Each agent runs unmodified using its official authentication and hook extension surface.
 
 ## Supported hook surfaces

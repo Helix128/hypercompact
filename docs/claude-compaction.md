@@ -1,6 +1,6 @@
 # Claude integration design
 
-`hc-claude` combines a local filter, a Claude Code Bash hook and a client for an application using first-party Messages API. The [reference](claude-reference.md) documents the implemented contract. The [usage guide](claude-usage.md) records the tested CLI version and verification commands.
+Hypercompact compacts eligible Claude Code hook output through `hc-hooks`; it does not provide a Messages API client. The [reference](claude-reference.md) documents the implemented hook contract. The [usage guide](claude-usage.md) covers installation, recovery and the local smoke test.
 
 ## Surfaces and thinking
 
