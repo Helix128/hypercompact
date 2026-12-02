@@ -93,7 +93,7 @@ case ${1:-} in
             fi
             escaped_bin=$(printf '%s' "$hooks_bin" | sed "s/'/'\"'\"'/g")
             hook_cmd="'${escaped_bin}' handle claude --mode ${mode}"
-            settings=$(printf '{"hooks":{"PostToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"%s"}]}],"PreCompact":[{"hooks":[{"type":"command","command":"%s"}]}],"PostCompact":[{"hooks":[{"type":"command","command":"%s"}]}]}}' "$hook_cmd" "$hook_cmd" "$hook_cmd")
+            settings=$(printf '{"hooks":{"PostToolUse":[{"matcher":"Bash|Grep|Glob|WebFetch|WebSearch|mcp__.*","hooks":[{"type":"command","command":"%s"}]}],"PreCompact":[{"hooks":[{"type":"command","command":"%s"}]}],"PostCompact":[{"hooks":[{"type":"command","command":"%s"}]}]}}' "$hook_cmd" "$hook_cmd" "$hook_cmd")
             export PATH="$(dirname "$hooks_bin"):${PATH}"
             if [ -n "$model" ]; then
                 exec claude --model "$model" --settings "$settings" "$@"

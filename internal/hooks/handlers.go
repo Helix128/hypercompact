@@ -129,7 +129,7 @@ func HandleClaude(mode string, in io.Reader, out io.Writer) error {
 
 func handleClaudeBash(root, sid, mode, callID string, background bool, command string, rawResp json.RawMessage, out io.Writer) error {
 	neutral := func() error { _, e := io.WriteString(out, "{}\n"); return e }
-	if background || !eligibleCommand.MatchString(command) {
+	if background || !CanCompactBashCommand(command) {
 		return neutral()
 	}
 	var r map[string]json.RawMessage
@@ -165,7 +165,7 @@ func handleClaudeBash(root, sid, mode, callID string, background bool, command s
 
 	result := stdout
 	if mode == "compact" {
-		result, err = s.Project(callID, stdout)
+		result, err = s.ProjectAuto(callID, stdout)
 		if err != nil {
 			return neutral()
 		}
@@ -237,10 +237,10 @@ func handleClaudeOtherTool(root, sid, mode, toolName, callID string, rawResp jso
 	switch {
 	case toolName == "Grep" || toolName == "Glob":
 		kind = "search"
-	case toolName == "WebFetch":
+	case toolName == "WebFetch" || toolName == "WebSearch":
 		kind = "web"
 	case strings.HasPrefix(toolName, "mcp__"):
-		kind = "structured"
+		kind = "mcp"
 	default:
 		return neutral()
 	}
@@ -367,11 +367,11 @@ func HandleCodex(selfBin, mode string, in io.Reader, out io.Writer) error {
 		if event.Name != "Bash" || event.ID == "" {
 			return neutral()
 		}
-		argv, mergeStderr, ok := ParseEligibleCommand(event.Input.Command)
+		argv, mergeStderr, useShell, ok := ShouldWrapCommand(event.Input.Command)
 		if !ok {
 			return neutral()
 		}
-		wrapped := BuildWrappedCommand(selfBin, "codex", sid, event.ID, mode, mergeStderr, argv)
+		wrapped := BuildWrappedCommand(selfBin, "codex", sid, event.ID, mode, mergeStderr, useShell, argv)
 		return json.NewEncoder(out).Encode(map[string]any{
 			"hookSpecificOutput": map[string]any{
 				"hookEventName":      "PreToolUse",
@@ -470,12 +470,12 @@ func HandleAgy(selfBin, mode string, in io.Reader, out io.Writer) error {
 		if !ok {
 			return neutral()
 		}
-		argv, mergeStderr, ok := ParseEligibleCommand(strings.TrimSpace(peek.ToolCall.Args.CommandLine))
+		argv, mergeStderr, useShell, ok := ShouldWrapCommand(strings.TrimSpace(peek.ToolCall.Args.CommandLine))
 		if !ok {
 			return neutral()
 		}
 		sid := session.SessionIDForKey("agy", canonCwd, peek.ConversationID)
-		wrapped := BuildWrappedCommand(selfBin, "agy", sid, peek.ToolCall.ID, mode, mergeStderr, argv)
+		wrapped := BuildWrappedCommand(selfBin, "agy", sid, peek.ToolCall.ID, mode, mergeStderr, useShell, argv)
 		return json.NewEncoder(out).Encode(map[string]any{
 			"decision": "ask",
 			"overwrite": map[string]any{

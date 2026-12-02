@@ -3,6 +3,7 @@ package hooks
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -334,5 +335,90 @@ func TestInstallPreservesUserHooksAndUninstallsCleanly(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(home, ".gemini", "config", "plugins", "hypercompact")); !os.IsNotExist(err) {
 		t.Fatal("expected agy plugin dir to be removed")
+	}
+}
+
+func TestGenericCommandEligibilityAndShellExec(t *testing.T) {
+	accepted := []string{
+		"rg pattern internal/",
+		"find src -type f",
+		"gh issue list --json number,title",
+		"make all",
+		"python3 scripts/report.py --verbose",
+		"cd subdir && rg foo .",
+		"FOO=bar make build | tee build.log",
+	}
+	for _, cmd := range accepted {
+		if !CanCompactBashCommand(cmd) {
+			t.Fatalf("expected CanCompactBashCommand(%q) == true", cmd)
+		}
+		if _, _, _, ok := ShouldWrapCommand(cmd); !ok {
+			t.Fatalf("expected ShouldWrapCommand(%q) == true", cmd)
+		}
+	}
+
+	rejected := []string{
+		"hc-hooks show 0123456789abcdef0123456789abcdef",
+		"hypercomp hooks status",
+		"git diff HEAD~1",
+		"git show HEAD",
+		"cat internal/hooks/command.go",
+		"sed -n 1,20p file.go",
+		"head -n 50 file.go",
+		"vim file.go",
+		"ssh user@host",
+		"cd /tmp",
+		"cargo test &",
+		"python3 - <<'EOF'\nprint(1)\nEOF",
+	}
+	for _, cmd := range rejected {
+		if CanCompactBashCommand(cmd) {
+			t.Fatalf("expected CanCompactBashCommand(%q) == false", cmd)
+		}
+		if _, _, _, ok := ShouldWrapCommand(cmd); ok {
+			t.Fatalf("expected ShouldWrapCommand(%q) == false", cmd)
+		}
+	}
+
+	// Shell exec round-trip via Codex PreToolUse for a generic command (python3/sh pipeline)
+	work := t.TempDir()
+	origDir, _ := os.Getwd()
+	if err := os.Chdir(work); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chdir(origDir) }()
+	t.Setenv("HC_HOOKS_STATE_DIR", filepath.Join(t.TempDir(), "state"))
+
+	in, _ := json.Marshal(map[string]any{
+		"hook_event_name": "PreToolUse",
+		"tool_name":       "Bash",
+		"tool_use_id":     "call_shell_1",
+		"session_id":      "cx_shell",
+		"cwd":             work,
+		"tool_input":      map[string]any{"command": "cd . && make all"},
+	})
+	var out bytes.Buffer
+	if err := HandleCodex("/usr/local/bin/hc-hooks", "compact", bytes.NewReader(in), &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "--shell") {
+		t.Fatalf("expected --shell wrapper for generic command, got %s", out.String())
+	}
+
+	var execOut, execErr bytes.Buffer
+	shellCmd := "i=0; while [ $i -lt 180 ]; do printf '[12:00:00] step %03d ok\\n' $i; i=$((i+1)); done; printf 'warning: shell_exec_sentinel\\n'"
+	if err := Exec([]string{"--agent", "codex", "--session", "0123456789abcdef0123456789abcdef", "--call-id", "c_sh_1", "--mode", "compact", "--shell", "--", shellCmd}, &execOut, &execErr); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(execOut.String(), "hc-hooks show ") || !strings.Contains(execOut.String(), "warning: shell_exec_sentinel") {
+		t.Fatalf("expected generic shell compaction, got %q", execOut.String())
+	}
+
+	// Non-zero exit code preserved under --shell
+	execOut.Reset()
+	err := Exec([]string{"--agent", "codex", "--session", "0123456789abcdef0123456789abcdef", "--call-id", "c_sh_2", "--mode", "compact", "--shell", "--", "printf 'err_line\\n'; exit 7"}, &execOut, &execErr)
+	var exitErr *ExitError
+	if !strings.Contains(execOut.String(), "err_line") || err == nil || !errors.As(err, &exitErr) || exitErr.Code != 7 {
+		t.Fatalf("expected ExitError code 7 with literal output, got err=%v out=%q", err, execOut.String())
 	}
 }

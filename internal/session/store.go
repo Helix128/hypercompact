@@ -594,6 +594,11 @@ func (s *Store) Project(id, original string) (string, error) {
 	return out[id], err
 }
 
+// ProjectAuto compacts any CLI tool output using structured, search, build/test, or generic folding.
+func (s *Store) ProjectAuto(id, original string) (string, error) {
+	return s.ProjectKind(id, "auto", original)
+}
+
 // ProjectStructured compacts structured JSON/MCP tool output reversibly.
 func (s *Store) ProjectStructured(id, original string) (string, error) {
 	return s.ProjectKind(id, "structured", original)

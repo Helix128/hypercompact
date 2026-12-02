@@ -15,7 +15,8 @@ var eligibleCommand = regexp.MustCompile(`^(?:/[A-Za-z0-9_./-]+/)?(?:` +
 	`(?:npm|pnpm) (?:test|ci|install|run test|run build)|` +
 	`(?:npx )?(?:vitest|jest|tsc|eslint)|` +
 	`docker build|` +
-	`git (?:log|status)` +
+	`git (?:log|status|grep)|` +
+	`rg|grep|find|fd|gh` +
 	`)(?: [A-Za-z0-9_.,=@/:-]+)*(?: 2>&1)?$`)
 
 // ParseEligibleCommand parses a strict, single-command invocation eligible for hc-hooks exec.
@@ -41,8 +42,139 @@ func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'"
 }
 
+func splitShellSegments(cmd string) []string {
+	var segs []string
+	var cur strings.Builder
+	inSingle := false
+	inDouble := false
+	escaped := false
+	for i := 0; i < len(cmd); i++ {
+		c := cmd[i]
+		if escaped {
+			cur.WriteByte(c)
+			escaped = false
+			continue
+		}
+		if c == '\\' && !inSingle {
+			cur.WriteByte(c)
+			escaped = true
+			continue
+		}
+		if c == '\'' && !inDouble {
+			inSingle = !inSingle
+			cur.WriteByte(c)
+			continue
+		}
+		if c == '"' && !inSingle {
+			inDouble = !inDouble
+			cur.WriteByte(c)
+			continue
+		}
+		if !inSingle && !inDouble {
+			if c == ';' || c == '|' {
+				segs = append(segs, cur.String())
+				cur.Reset()
+				if c == '|' && i+1 < len(cmd) && cmd[i+1] == '|' {
+					i++
+				}
+				continue
+			}
+			if c == '&' && i+1 < len(cmd) && cmd[i+1] == '&' {
+				segs = append(segs, cur.String())
+				cur.Reset()
+				i++
+				continue
+			}
+		}
+		cur.WriteByte(c)
+	}
+	if cur.Len() > 0 {
+		segs = append(segs, cur.String())
+	}
+	return segs
+}
+
+func isEnvAssign(tok string) bool {
+	eq := strings.IndexByte(tok, '=')
+	if eq <= 0 {
+		return false
+	}
+	for i := 0; i < eq; i++ {
+		c := tok[i]
+		if !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_') {
+			return false
+		}
+	}
+	return true
+}
+
+func baseCmdName(tok string) string {
+	tok = strings.Trim(tok, `"'`)
+	if idx := strings.LastIndexByte(tok, '/'); idx >= 0 {
+		tok = tok[idx+1:]
+	}
+	return tok
+}
+
+// CanCompactBashCommand reports whether a shell command is safe to wrap or compact generically.
+func CanCompactBashCommand(cmd string) bool {
+	trimmed := strings.TrimSpace(cmd)
+	if trimmed == "" || len(trimmed) > 4096 || strings.ContainsAny(trimmed, "\r\n") || strings.Contains(trimmed, "<<") {
+		return false
+	}
+	if strings.HasSuffix(trimmed, "&") && !strings.HasSuffix(trimmed, "&&") && !strings.HasSuffix(trimmed, ">&") {
+		return false
+	}
+	if strings.Contains(trimmed, "hc-hooks") || strings.Contains(trimmed, "hypercomp") || strings.Contains(trimmed, "hc-proxy") {
+		return false
+	}
+
+	hasRealCmd := false
+	for _, seg := range splitShellSegments(trimmed) {
+		fields := strings.Fields(seg)
+		idx := 0
+		for idx < len(fields) && isEnvAssign(fields[idx]) {
+			idx++
+		}
+		if idx >= len(fields) {
+			continue
+		}
+		bin := baseCmdName(fields[idx])
+		sub := ""
+		if idx+1 < len(fields) {
+			sub = strings.Trim(fields[idx+1], `"'`)
+		}
+		if bin == "git" && (sub == "diff" || sub == "show" || sub == "format-patch" || sub == "apply" || sub == "patch") {
+			return false
+		}
+		switch bin {
+		case "vi", "vim", "nvim", "nano", "emacs", "less", "more", "top", "htop", "watch",
+			"tmux", "screen", "ssh", "scp", "sftp", "ftp", "telnet", "sudo", "su", "passwd",
+			"man", "fzf", "read", "clear", "reset", "exec", "eval", "exit", "logout", "source", ".",
+			"diff", "colordiff", "delta", "cat", "head", "tail", "sed", "nl", "bat", "xxd", "hexdump", "base64":
+			return false
+		case "cd", "export", "unset", "alias", "pwd", "true", "false", ":":
+			continue
+		default:
+			hasRealCmd = true
+		}
+	}
+	return hasRealCmd
+}
+
+// ShouldWrapCommand returns either direct-exec argv or shell-wrapped command for PreToolUse hooks.
+func ShouldWrapCommand(cmd string) (argv []string, mergeStderr bool, useShell bool, ok bool) {
+	if argv, mergeStderr, ok = ParseEligibleCommand(cmd); ok {
+		return argv, mergeStderr, false, true
+	}
+	if CanCompactBashCommand(cmd) {
+		return []string{cmd}, false, true, true
+	}
+	return nil, false, false, false
+}
+
 // BuildWrappedCommand builds a POSIX shell-safe command line invoking hc-hooks exec.
-func BuildWrappedCommand(selfBin, agent, sessionID, callID, mode string, mergeStderr bool, argv []string) string {
+func BuildWrappedCommand(selfBin, agent, sessionID, callID, mode string, mergeStderr, useShell bool, argv []string) string {
 	parts := []string{
 		shellQuote(selfBin),
 		"exec",
@@ -53,6 +185,9 @@ func BuildWrappedCommand(selfBin, agent, sessionID, callID, mode string, mergeSt
 	}
 	if mergeStderr {
 		parts = append(parts, "--merge-stderr")
+	}
+	if useShell {
+		parts = append(parts, "--shell")
 	}
 	parts = append(parts, "--")
 	for _, a := range argv {

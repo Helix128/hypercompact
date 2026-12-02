@@ -59,15 +59,21 @@ func Exec(args []string, stdout, stderr io.Writer) error {
 	callID := f.String("call-id", "", "tool call ID")
 	mode := f.String("mode", "compact", "observe or compact")
 	mergeStderr := f.Bool("merge-stderr", false, "merge stderr into stdout")
+	useShell := f.Bool("shell", false, "execute command via /bin/sh -c")
 	if err := f.Parse(args); err != nil {
 		return err
 	}
 	argv := f.Args()
 	if !validAgent(*agent) || *sessionID == "" || *callID == "" || (*mode != "observe" && *mode != "compact") || len(argv) == 0 {
-		return errors.New("usage: hc-hooks exec --agent AGENT --session ID --call-id ID [--mode observe|compact] [--merge-stderr] -- CMD [ARGS...]")
+		return errors.New("usage: hc-hooks exec --agent AGENT --session ID --call-id ID [--mode observe|compact] [--merge-stderr] [--shell] -- CMD [ARGS...]")
 	}
 
-	cmd := exec.Command(argv[0], argv[1:]...)
+	var cmd *exec.Cmd
+	if *useShell {
+		cmd = exec.Command("/bin/sh", "-c", argv[0])
+	} else {
+		cmd = exec.Command(argv[0], argv[1:]...)
+	}
 	capOut := &boundedCapture{direct: stdout}
 	cmd.Stdout = capOut
 	if *mergeStderr {
@@ -107,7 +113,7 @@ func Exec(args []string, stdout, stderr io.Writer) error {
 	if root, err := stateRootForAgent(*agent); err == nil {
 		if s, err := session.OpenOrCreate(root, ".", *sessionID, strings.Join([]string{*agent, *mode}, "|"), "hc-hooks show"); err == nil {
 			if *mode == "compact" {
-				if view, err := s.Project(*callID, original); err == nil {
+				if view, err := s.ProjectAuto(*callID, original); err == nil {
 					presented = view
 				}
 			}

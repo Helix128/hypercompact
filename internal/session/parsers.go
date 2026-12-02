@@ -11,20 +11,59 @@ import (
 	"strings"
 )
 
+func compactEnough(original, view string) bool {
+	return len(view)+512 <= len(original) && len(view)*5 <= len(original)*4
+}
+
 func compactByKind(kind, original, id, recoverCmd string) string {
 	if recoverCmd == "" {
 		recoverCmd = defaultRecoverCmd
 	}
 	switch kind {
+	case "auto":
+		return foldAuto(original, id, recoverCmd)
+	case "mcp":
+		if cand := foldStructured(original, id, recoverCmd); compactEnough(original, cand) {
+			return cand
+		}
+		return foldAuto(original, id, recoverCmd)
 	case "structured":
 		return foldStructured(original, id, recoverCmd)
 	case "search":
-		return foldSearch(original, id, recoverCmd)
+		if cand := foldSearch(original, id, recoverCmd); compactEnough(original, cand) {
+			return cand
+		}
+		if len(original) >= 12288 {
+			return foldGeneric(original, id, recoverCmd)
+		}
+		return original
 	case "web":
-		return foldWeb(original, id, recoverCmd)
+		if cand := foldWeb(original, id, recoverCmd); compactEnough(original, cand) {
+			return cand
+		}
+		return foldGeneric(original, id, recoverCmd)
 	default:
 		return foldWithRecover(original, id, recoverCmd)
 	}
+}
+
+func foldAuto(original, id, recoverCmd string) string {
+	if cand := foldWithRecover(original, id, recoverCmd); compactEnough(original, cand) {
+		return cand
+	}
+	trimmed := bytes.TrimSpace([]byte(original))
+	if len(trimmed) > 0 && (trimmed[0] == '{' || trimmed[0] == '[') {
+		if cand := foldStructured(original, id, recoverCmd); compactEnough(original, cand) {
+			return cand
+		}
+	}
+	if cand := foldSearch(original, id, recoverCmd); compactEnough(original, cand) {
+		return cand
+	}
+	if cand := foldGeneric(original, id, recoverCmd); compactEnough(original, cand) {
+		return cand
+	}
+	return original
 }
 
 var (
@@ -316,17 +355,54 @@ func foldStructured(original, id, recoverCmd string) string {
 	return best
 }
 
-var grepHitLine = regexp.MustCompile(`^([^\s:][^:]*):(\d+:.*)$`)
+var (
+	grepHitLine = regexp.MustCompile(`^([^\s:][^:]*):(\d+:.*)$`)
+	grepPathHit = regexp.MustCompile(`^([^\s:][^:]*/[^\s:]*):(.*)$`)
+)
+
+func commonDirPrefix(paths []string) string {
+	if len(paths) == 0 {
+		return ""
+	}
+	prefix := filepath.Dir(paths[0])
+	if prefix == "." || prefix == "/" {
+		return ""
+	}
+	prefix += "/"
+	distinct := map[string]struct{}{paths[0]: {}}
+	for _, p := range paths[1:] {
+		distinct[p] = struct{}{}
+		for prefix != "" && !strings.HasPrefix(p, prefix) {
+			trimmed := strings.TrimSuffix(prefix, "/")
+			idx := strings.LastIndexByte(trimmed, '/')
+			if idx <= 0 {
+				prefix = ""
+				break
+			}
+			prefix = trimmed[:idx+1]
+		}
+		if prefix == "" {
+			return ""
+		}
+	}
+	if len(prefix) >= 16 || (len(prefix) >= 12 && len(distinct) >= 2) {
+		return prefix
+	}
+	return ""
+}
 
 func foldSearch(original, id, recoverCmd string) string {
 	lines := strings.Split(strings.TrimSuffix(original, "\n"), "\n")
 	if len(lines) < 12 {
 		return original
 	}
-	// 1. Try Grep <path>:<line>:<content> grouping.
-	var grepOut strings.Builder
-	grepHits := 0
-	lastPath := ""
+	// 1. Try Grep/rg <path>:<line>:<content> or <path>:<content> grouping.
+	type grepEntry struct {
+		path string
+		rest string
+	}
+	var entries []grepEntry
+	var matchedPaths []string
 	allGrep := true
 	for _, line := range lines {
 		if line == "" {
@@ -334,26 +410,42 @@ func foldSearch(original, id, recoverCmd string) string {
 		}
 		m := grepHitLine.FindStringSubmatch(line)
 		if m == nil {
+			m = grepPathHit.FindStringSubmatch(line)
+		}
+		if m == nil {
 			allGrep = false
 			break
 		}
-		grepHits++
-		if m[1] != lastPath {
-			fmt.Fprintf(&grepOut, "## %s\n", m[1])
-			lastPath = m[1]
-		}
-		grepOut.WriteString(m[2])
-		grepOut.WriteByte('\n')
+		entries = append(entries, grepEntry{path: m[1], rest: m[2]})
+		matchedPaths = append(matchedPaths, m[1])
 	}
-	if allGrep && grepHits >= 12 {
-		header := fmt.Sprintf("[hypercompact: grouped %d grep hits by file; recover: %s %s]\n", grepHits, recoverCmd, id)
+	if allGrep && len(entries) >= 12 {
+		prefix := commonDirPrefix(matchedPaths)
+		var grepOut strings.Builder
+		if prefix != "" {
+			fmt.Fprintf(&grepOut, "# root: %s\n", prefix)
+		}
+		lastPath := ""
+		for _, e := range entries {
+			if e.path != lastPath {
+				rel := strings.TrimPrefix(e.path, prefix)
+				if rel == "" {
+					rel = e.path
+				}
+				fmt.Fprintf(&grepOut, "## %s\n", rel)
+				lastPath = e.path
+			}
+			grepOut.WriteString(e.rest)
+			grepOut.WriteByte('\n')
+		}
+		header := fmt.Sprintf("[hypercompact: grouped %d grep hits by file; recover: %s %s]\n", len(entries), recoverCmd, id)
 		cand := header + grepOut.String()
 		if len(cand) < len(original) {
 			return cand
 		}
 	}
 
-	// 2. Try Glob file list grouping by parent directory.
+	// 2. Try Glob / find / fd file list grouping by parent directory.
 	byDir := make(map[string][]string)
 	var dirs []string
 	validPaths := 0
@@ -373,12 +465,33 @@ func foldSearch(original, id, recoverCmd string) string {
 		validPaths++
 	}
 	if validPaths >= 12 && len(dirs) < validPaths {
+		prefix := commonDirPrefix(lines)
 		var b strings.Builder
 		fmt.Fprintf(&b, "[hypercompact: grouped %d paths across %d directories; recover: %s %s]\n", validPaths, len(dirs), recoverCmd, id)
+		if prefix != "" {
+			fmt.Fprintf(&b, "# root: %s\n", prefix)
+		}
 		for _, dir := range dirs {
-			fmt.Fprintf(&b, "%s/:\n", dir)
-			for _, f := range byDir[dir] {
-				fmt.Fprintf(&b, "  %s\n", f)
+			relDir := strings.TrimPrefix(dir+"/", prefix)
+			relDir = strings.TrimSuffix(relDir, "/")
+			if relDir == "" {
+				relDir = "."
+			}
+			files := byDir[dir]
+			canJoin := len(files) > 1
+			for _, f := range files {
+				if strings.Contains(f, ", ") {
+					canJoin = false
+					break
+				}
+			}
+			if canJoin {
+				fmt.Fprintf(&b, "%s/: %s\n", relDir, strings.Join(files, ", "))
+			} else {
+				fmt.Fprintf(&b, "%s/:\n", relDir)
+				for _, f := range files {
+					fmt.Fprintf(&b, "  %s\n", f)
+				}
 			}
 		}
 		if b.Len() < len(original) {
@@ -428,4 +541,206 @@ func foldWeb(original, id, recoverCmd string) string {
 		return original
 	}
 	return b.String() + fmt.Sprintf("[hypercompact: compacted web boilerplate; recover: %s %s]\n", recoverCmd, id)
+}
+
+func stripCRProgress(line string) string {
+	if !strings.ContainsRune(line, '\r') || strings.HasSuffix(line, "\r\n") || hasDiagnostic(line) {
+		return line
+	}
+	parts := strings.Split(strings.TrimSuffix(line, "\n"), "\r")
+	for i := len(parts) - 1; i >= 0; i-- {
+		if strings.TrimSpace(parts[i]) != "" {
+			return parts[i] + "\n"
+		}
+	}
+	return "\n"
+}
+
+func isHexByte(c byte) bool {
+	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+}
+
+func lineTemplate(line string) string {
+	var b strings.Builder
+	b.Grow(len(line))
+	inSpace := false
+	for i := 0; i < len(line); {
+		c := line[i]
+		if c == ' ' || c == '\t' {
+			if !inSpace {
+				b.WriteByte(' ')
+				inSpace = true
+			}
+			i++
+			continue
+		}
+		inSpace = false
+		if c == '0' && i+2 < len(line) && (line[i+1] == 'x' || line[i+1] == 'X') && isHexByte(line[i+2]) {
+			i += 2
+			for i < len(line) && isHexByte(line[i]) {
+				i++
+			}
+			b.WriteByte('#')
+			continue
+		}
+		if isHexByte(c) {
+			j := i
+			hasAlpha := false
+			for j < len(line) && (isHexByte(line[j]) || line[j] == '-') {
+				if (line[j] >= 'a' && line[j] <= 'f') || (line[j] >= 'A' && line[j] <= 'F') {
+					hasAlpha = true
+				}
+				j++
+			}
+			if j-i >= 8 && hasAlpha {
+				b.WriteByte('#')
+				i = j
+				continue
+			}
+		}
+		if c >= '0' && c <= '9' {
+			for i < len(line) && line[i] >= '0' && line[i] <= '9' {
+				i++
+			}
+			b.WriteByte('#')
+			continue
+		}
+		b.WriteByte(c)
+		i++
+	}
+	return b.String()
+}
+
+func foldGeneric(original, id, recoverCmd string) string {
+	lines := strings.SplitAfter(original, "\n")
+	if len(lines) > 0 && lines[len(lines)-1] == "" {
+		lines = lines[:len(lines)-1]
+	}
+	if len(lines) < 12 {
+		return original
+	}
+
+	// Pass 1: collapse CR progress frames, excess blank lines, identical runs, and template-similar runs.
+	var p1 strings.Builder
+	blanks := 0
+	p1Changed := false
+	cleaned := make([]string, len(lines))
+	tmpl := make([]string, len(lines))
+	diag := make([]bool, len(lines))
+	for i, l := range lines {
+		cl := stripCRProgress(l)
+		if cl != l {
+			p1Changed = true
+		}
+		cleaned[i] = cl
+		diag[i] = hasDiagnostic(cl)
+		tmpl[i] = lineTemplate(cl)
+	}
+
+	for i := 0; i < len(cleaned); {
+		if strings.TrimSpace(cleaned[i]) == "" {
+			blanks++
+			if blanks <= 1 {
+				p1.WriteString(cleaned[i])
+			} else {
+				p1Changed = true
+			}
+			i++
+			continue
+		}
+		blanks = 0
+
+		if !diag[i] {
+			j := i + 1
+			for j < len(cleaned) && !diag[j] && cleaned[j] == cleaned[i] {
+				j++
+			}
+			if j-i >= 4 {
+				p1Changed = true
+				p1.WriteString(cleaned[i])
+				fmt.Fprintf(&p1, "[hypercompact: omitted %d repeated lines, original lines %d-%d; recover: %s %s --lines %d:%d]\n",
+					j-i-2, i+2, j-1, recoverCmd, id, i+2, j-1)
+				p1.WriteString(cleaned[j-1])
+				i = j
+				continue
+			}
+
+			k := i + 1
+			for k < len(cleaned) && !diag[k] && strings.TrimSpace(cleaned[k]) != "" && tmpl[k] == tmpl[i] {
+				k++
+			}
+			if k-i >= 8 {
+				p1Changed = true
+				p1.WriteString(cleaned[i])
+				p1.WriteString(cleaned[i+1])
+				fmt.Fprintf(&p1, "[hypercompact: omitted %d similar lines, original lines %d-%d; recover: %s %s --lines %d:%d]\n",
+					k-i-4, i+3, k-2, recoverCmd, id, i+3, k-2)
+				p1.WriteString(cleaned[k-2])
+				p1.WriteString(cleaned[k-1])
+				i = k
+				continue
+			}
+		}
+
+		p1.WriteString(cleaned[i])
+		i++
+	}
+
+	best := original
+	if p1Changed && p1.Len() < len(best) {
+		best = p1.String()
+	}
+	if compactEnough(original, best) {
+		return best
+	}
+
+	// Pass 2: head + diagnostics + tail for massive unstructured outputs.
+	if len(original) >= 12288 && len(lines) >= 140 {
+		keep := make([]bool, len(lines))
+		for i := 0; i < 40 && i < len(lines); i++ {
+			keep[i] = true
+		}
+		for i := len(lines) - 40; i < len(lines); i++ {
+			if i >= 0 {
+				keep[i] = true
+			}
+		}
+		for i := 0; i < len(lines); i++ {
+			if diag[i] {
+				keep[i] = true
+				if i > 0 {
+					keep[i-1] = true
+				}
+				if i+1 < len(lines) {
+					keep[i+1] = true
+				}
+			}
+		}
+
+		var p2 strings.Builder
+		for i := 0; i < len(lines); {
+			if keep[i] {
+				p2.WriteString(cleaned[i])
+				i++
+				continue
+			}
+			j := i + 1
+			for j < len(lines) && !keep[j] {
+				j++
+			}
+			if j-i >= 6 {
+				fmt.Fprintf(&p2, "[hypercompact: omitted %d lines (original lines %d-%d); recover: %s %s --lines %d:%d]\n",
+					j-i, i+1, j, recoverCmd, id, i+1, j)
+			} else {
+				for k := i; k < j; k++ {
+					p2.WriteString(cleaned[k])
+				}
+			}
+			i = j
+		}
+		if p2.Len() < len(best) {
+			best = p2.String()
+		}
+	}
+	return best
 }

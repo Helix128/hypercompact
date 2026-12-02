@@ -99,6 +99,34 @@ def make_fixtures():
         + "test module_0::test_fail ... FAILED\n"
         + "test result: FAILED. 130 passed; 1 failed\n"
     )
+    rg_search = "".join(
+        f"internal/very/long/package/path/mod_{i // 12}.go:{i + 1}:func handleItem_{i}() error {{\n"
+        for i in range(140)
+    )
+    find_paths = "".join(
+        f"internal/very/long/package/path/sub_{i % 6}/file_{i:03d}.go\n"
+        for i in range(120)
+    )
+    gh_json = json.dumps(
+        [
+            {"number": 200 + i, "state": "OPEN", "title": f"PR {i:03d}: improve hooks"}
+            for i in range(80)
+        ],
+        indent=2,
+    )
+    generic_log = (
+        "".join(
+            f"[2026-12-01 10:00:{i % 60:02d}] worker={i % 4} addr=0x{i * 4096:08x} processed item {i:03d} ok\n"
+            for i in range(180)
+        )
+        + "warning: generic_log_sentinel\n"
+    )
+    generic_huge = "".join(
+        "warning: middle_unstructured_sentinel\n"
+        if i == 110
+        else f"line_{i:03d} alpha_{i * 3} beta_{'x' * ((i % 13) + 5)} gamma_{i * 7} delta_{'y' * ((i % 11) + 5)} payload_data\n"
+        for i in range(220)
+    )
     return {
         "cargo-progress": cargo_progress,
         "cargo-tests": cargo_tests,
@@ -106,6 +134,11 @@ def make_fixtures():
         "pytest": pytest_out,
         "vitest": vitest_out,
         "build-progress": build_progress,
+        "rg-search": rg_search,
+        "find-paths": find_paths,
+        "gh-json": gh_json,
+        "generic-log": generic_log,
+        "generic-huge": generic_huge,
         "mcp-json": mcp_json,
         "grep-hits": grep_hits,
         "web-boilerplate": web_boilerplate,
@@ -147,6 +180,21 @@ esac
 
     (bindir / "git").write_text(f'#!/bin/sh\ncat "{fixtures_dir / "git-diff"}"\n')
     (bindir / "git").chmod(0o700)
+
+    (bindir / "rg").write_text(f'#!/bin/sh\ncat "{fixtures_dir / "rg-search"}"\n')
+    (bindir / "rg").chmod(0o700)
+
+    (bindir / "find").write_text(f'#!/bin/sh\ncat "{fixtures_dir / "find-paths"}"\n')
+    (bindir / "find").chmod(0o700)
+
+    (bindir / "gh").write_text(f'#!/bin/sh\ncat "{fixtures_dir / "gh-json"}"\n')
+    (bindir / "gh").chmod(0o700)
+
+    (bindir / "make").write_text(f'#!/bin/sh\ncat "{fixtures_dir / "generic-log"}"\n')
+    (bindir / "make").chmod(0o700)
+
+    (bindir / "python3").write_text(f'#!/bin/sh\ncat "{fixtures_dir / "generic-huge"}"\n')
+    (bindir / "python3").chmod(0o700)
 
 
 def extract_claude_output(raw_stdout: str, original: str) -> str:
@@ -327,6 +375,11 @@ def main():
         ("pytest", "pytest -v", 0, True),
         ("vitest", "npx vitest run", 0, True),
         ("build-progress", "docker build .", 0, True),
+        ("rg-search", "rg pattern src/", 0, True),
+        ("find-paths", "find src -type f", 0, True),
+        ("gh-json", "gh issue list --json number,state,title", 0, True),
+        ("generic-log", "make all", 0, True),
+        ("generic-huge", "python3 report.py", 0, True),
         ("literal-control", "cargo test literal-control", 0, False),
         ("git-diff", "git diff", 0, False),
         ("failing-test", "cargo test failing-test", 1, False),

@@ -243,7 +243,7 @@ func Install(agent, scope, projectDir, mode, selfBin string) (string, error) {
 	}
 	addGroup("SessionStart", map[string]any{"hooks": []any{entry}})
 	if agent == "claude" {
-		addGroup("PostToolUse", map[string]any{"matcher": "Bash|Grep|Glob|WebFetch|mcp__.*", "hooks": []any{entry}})
+		addGroup("PostToolUse", map[string]any{"matcher": "Bash|Grep|Glob|WebFetch|WebSearch|mcp__.*", "hooks": []any{entry}})
 		addGroup("PostToolUseFailure", map[string]any{"hooks": []any{entry}})
 	} else {
 		addGroup("PreToolUse", map[string]any{"matcher": "Bash", "hooks": []any{entry}})
@@ -308,7 +308,7 @@ func Uninstall(agent, scope, projectDir string) (string, error) {
 // InspectStatus checks binary availability and hook installation for all 3 agents.
 func InspectStatus(scope, projectDir string) ([]AgentStatus, error) {
 	surfaces := map[string]string{
-		"claude": "SessionStart, PostToolUse (Bash|Grep|Glob|WebFetch|mcp__*), PostCompact",
+		"claude": "SessionStart, PostToolUse (Bash|Grep|Glob|WebFetch|WebSearch|mcp__*), PostCompact",
 		"codex":  "SessionStart, SubagentStart, PreToolUse (Bash updatedInput)",
 		"agy":    "SessionStart, PreToolUse (run_command overwrite), PostInvocation",
 	}

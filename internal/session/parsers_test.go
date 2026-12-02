@@ -91,8 +91,21 @@ func TestStructuredSearchWebAndRecentRefs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(viewGrep) >= len(grepOut.String()) || !strings.Contains(viewGrep, "grouped 150 grep hits") {
-		t.Fatalf("expected grep grouping compaction, got len=%d->%d", len(grepOut.String()), len(viewGrep))
+	if len(viewGrep) >= len(grepOut.String()) || !strings.Contains(viewGrep, "grouped 150 grep hits") || !strings.Contains(viewGrep, "# root: internal/very/long/package/path/") {
+		t.Fatalf("expected grep grouping compaction with root prefix, got len=%d->%d", len(grepOut.String()), len(viewGrep))
+	}
+
+	// Find / Glob path list grouping with common dir prefix
+	var findOut strings.Builder
+	for i := range 120 {
+		fmt.Fprintf(&findOut, "internal/very/long/package/path/sub_%d/file_%03d.go\n", i%6, i)
+	}
+	viewFind, err := s.ProjectSearch("find_1", findOut.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(viewFind) >= len(findOut.String()) || !strings.Contains(viewFind, "# root: internal/very/long/package/path/") {
+		t.Fatalf("expected find path grouping, got len=%d->%d", len(findOut.String()), len(viewFind))
 	}
 
 	// Web boilerplate
@@ -106,12 +119,96 @@ func TestStructuredSearchWebAndRecentRefs(t *testing.T) {
 	}
 
 	refs, err := s.RecentRefs(8)
-	if err != nil || len(refs) != 3 {
-		t.Fatalf("expected 3 recent refs, got %v (err=%v)", refs, err)
+	if err != nil || len(refs) != 4 {
+		t.Fatalf("expected 4 recent refs, got %v (err=%v)", refs, err)
 	}
 	for _, r := range refs {
 		if _, err := s.Show(r); err != nil {
 			t.Fatalf("Show(%s) failed: %v", r, err)
+		}
+	}
+}
+
+func TestFoldAutoGenericAndJSON(t *testing.T) {
+	s, _, err := CreateWithRecover(filepath.Join(t.TempDir(), "st"), t.TempDir(), "codex|compact", "hc-hooks show")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	// 1. Generic repetitive log with varying numbers/hex
+	var logBuf strings.Builder
+	for i := range 180 {
+		fmt.Fprintf(&logBuf, "[12:00:%02d] worker=%d addr=0x%08x processed item %03d ok\n", i%60, i%4, i*4096, i)
+	}
+	logBuf.WriteString("warning: generic_log_sentinel\n")
+	origLog := logBuf.String()
+	viewLog, err := s.ProjectAuto("auto_log", origLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(viewLog)*5 > len(origLog)*4 || !strings.Contains(viewLog, "warning: generic_log_sentinel\n") || !strings.Contains(viewLog, "omitted ") {
+		t.Fatalf("expected generic template fold, got len=%d->%d\n%s", len(origLog), len(viewLog), viewLog)
+	}
+
+	// 2. Massive unstructured output (>12 KB) preserving head, middle warning, and tail
+	var hugeBuf strings.Builder
+	for i := range 220 {
+		if i == 110 {
+			hugeBuf.WriteString("warning: middle_unstructured_sentinel\n")
+			continue
+		}
+		fmt.Fprintf(&hugeBuf, "line_%03d alpha_%d beta_%s gamma_%d delta_%s epsilon_payload_data\n",
+			i, i*3, strings.Repeat("x", (i%13)+5), i*7, strings.Repeat("y", (i%11)+5))
+	}
+	origHuge := hugeBuf.String()
+	viewHuge, err := s.ProjectAuto("auto_huge", origHuge)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(viewHuge)*5 > len(origHuge)*4 || !strings.Contains(viewHuge, "warning: middle_unstructured_sentinel\n") {
+		t.Fatalf("expected huge unstructured fold preserving middle warning, got len=%d->%d", len(origHuge), len(viewHuge))
+	}
+
+	// 3. JSON CLI output via ProjectAuto
+	var jsonBuf strings.Builder
+	jsonBuf.WriteString("[\n")
+	for i := range 80 {
+		comma := ","
+		if i == 79 {
+			comma = ""
+		}
+		fmt.Fprintf(&jsonBuf, "  {\"id\": %d, \"state\": \"open\", \"title\": \"Issue number %03d\"}%s\n", i, i, comma)
+	}
+	jsonBuf.WriteString("]\n")
+	origJSON := jsonBuf.String()
+	viewJSON, err := s.ProjectAuto("auto_json", origJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(viewJSON)*5 > len(origJSON)*4 || !strings.Contains(viewJSON, "80 uniform records") {
+		t.Fatalf("expected JSON auto-detection fold, got len=%d->%d", len(origJSON), len(viewJSON))
+	}
+
+	// Exact recovery for all 3
+	refs, err := s.RecentRefs(8)
+	if err != nil || len(refs) != 3 {
+		t.Fatalf("expected 3 refs, got %v (err=%v)", refs, err)
+	}
+	originals := map[string]bool{origLog: false, origHuge: false, origJSON: false}
+	for _, r := range refs {
+		got, err := s.Show(r)
+		if err != nil {
+			t.Fatalf("Show(%s) error: %v", r, err)
+		}
+		if _, ok := originals[got]; !ok {
+			t.Fatalf("Show(%s) returned unexpected content", r)
+		}
+		originals[got] = true
+	}
+	for _, seen := range originals {
+		if !seen {
+			t.Fatal("missing recovered original")
 		}
 	}
 }
