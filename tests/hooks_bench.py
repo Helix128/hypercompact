@@ -382,7 +382,7 @@ def main():
         ("generic-huge", "python3 report.py", 0, True),
         ("literal-control", "cargo test literal-control", 0, False),
         ("git-diff", "git diff", 0, False),
-        ("failing-test", "cargo test failing-test", 1, False),
+        ("failing-test", "cargo test failing-test", 1, True),
     ]
     claude_tool_cases = [
         ("mcp-json", "mcp__github__list_issues", True),

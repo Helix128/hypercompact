@@ -42,6 +42,10 @@ func Compact(kind, original, id, recoverCmd string) string {
 			return cand
 		}
 		return foldGeneric(original, id, recoverCmd)
+	case "failing-test":
+		return foldFailingTests(original, id, recoverCmd)
+	case "ast":
+		return foldASTSkeleton(original, id, recoverCmd)
 	default:
 		return foldWithRecover(original, id, recoverCmd)
 	}
@@ -72,8 +76,9 @@ var (
 	goOkPkg    = regexp.MustCompile(`^ok\s+\S+`)
 	pytestLine = regexp.MustCompile(`^([^\s]+::[^\s]+) PASSED(?:\s+\[[0-9 %]+\])?\n$`)
 	pytestSum  = regexp.MustCompile(`^=+ .*[1-9][0-9]* passed.* in [0-9.]+s =+\n?$`)
-	jsTestLine = regexp.MustCompile(`^\s*(?:✓|PASS)\s+(.+?)(?:\s+\([0-9]+(?:\.[0-9]+)?\s*(?:ms|s)\))?\n$`)
-	dockerStep = regexp.MustCompile(`^#\d+ \[\d+/\d+\] `)
+	jsTestLine    = regexp.MustCompile(`^\s*(?:✓|PASS)\s+(.+?)(?:\s+\([0-9]+(?:\.[0-9]+)?\s*(?:ms|s)\))?\n$`)
+	cargoPassLine = regexp.MustCompile(`^test [^\s]+ \.\.\. ok\n$`)
+	dockerStep    = regexp.MustCompile(`^#\d+ \[\d+/\d+\] `)
 )
 
 func hasDiagnostic(line string) bool {
@@ -743,4 +748,68 @@ func foldGeneric(original, id, recoverCmd string) string {
 		}
 	}
 	return best
+}
+
+func isPassingTestLine(line string) bool {
+	if hasDiagnostic(line) {
+		return false
+	}
+	return pytestLine.MatchString(line) ||
+		cargoPassLine.MatchString(line) ||
+		jsTestLine.MatchString(line) ||
+		isBenignProgressLine(line)
+}
+
+func goTestPairEnd(lines []string, start int) int {
+	i := start
+	for i+1 < len(lines) {
+		mRun := goRunLine.FindStringSubmatch(lines[i])
+		mPass := goPassLine.FindStringSubmatch(lines[i+1])
+		if mRun == nil || mPass == nil || mRun[1] != mPass[1] || hasDiagnostic(lines[i]) || hasDiagnostic(lines[i+1]) {
+			break
+		}
+		i += 2
+	}
+	return i
+}
+
+func foldFailingTests(original, id, recoverCmd string) string {
+	lines := strings.SplitAfter(original, "\n")
+	if len(lines) > 0 && lines[len(lines)-1] == "" {
+		lines = lines[:len(lines)-1]
+	}
+	var b strings.Builder
+	for i := 0; i < len(lines); {
+		if end := goTestPairEnd(lines, i); end-i >= 8 {
+			b.WriteString(lines[i])
+			b.WriteString(lines[i+1])
+			fmt.Fprintf(&b, "[hypercompact: omitted %d passing test lines (original lines %d-%d); recover: %s %s --lines %d:%d]\n",
+				end-i-4, i+3, end-2, recoverCmd, id, i+3, end-2)
+			b.WriteString(lines[end-2])
+			b.WriteString(lines[end-1])
+			i = end
+			continue
+		}
+		if isPassingTestLine(lines[i]) {
+			j := i + 1
+			for j < len(lines) && isPassingTestLine(lines[j]) {
+				j++
+			}
+			if j-i >= 4 {
+				b.WriteString(lines[i])
+				fmt.Fprintf(&b, "[hypercompact: omitted %d passing test lines (original lines %d-%d); recover: %s %s --lines %d:%d]\n",
+					j-i-2, i+2, j-1, recoverCmd, id, i+2, j-1)
+				b.WriteString(lines[j-1])
+				i = j
+				continue
+			}
+		}
+		b.WriteString(lines[i])
+		i++
+	}
+	view := b.String()
+	if !compactEnough(original, view) {
+		return original
+	}
+	return view
 }

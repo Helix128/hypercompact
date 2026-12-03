@@ -77,12 +77,13 @@ func handleClaudeBash(root, sid, mode, callID string, background bool, command s
 	if json.Unmarshal(rawResp, &r) != nil {
 		return neutral()
 	}
+	kind := ""
 	for k := range r {
 		switch k {
 		case "stdout", "stderr", "interrupted", "isImage":
 		case "exitCode":
 			if string(r[k]) != "0" {
-				return neutral()
+				kind = "failing-test"
 			}
 		case "noOutputExpected":
 			if string(r[k]) != "false" {
@@ -98,7 +99,7 @@ func handleClaudeBash(root, sid, mode, callID string, background bool, command s
 		string(r["interrupted"]) != "false" || (r["isImage"] != nil && string(r["isImage"]) != "false") {
 		return neutral()
 	}
-	result, err := app.Project(hookenv.OpenSession(root, ".", sid, "claude|"+mode, true), mode, callID, "", stdout, false)
+	result, err := app.Project(hookenv.OpenSession(root, ".", sid, "claude|"+mode, true), mode, callID, kind, stdout, false)
 	if err != nil {
 		return neutral()
 	}

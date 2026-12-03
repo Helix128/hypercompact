@@ -103,21 +103,24 @@ func Exec(args []string, stdout, stderr io.Writer) error {
 	}
 
 	original := capOut.buf.String()
+	kind := ""
 	if exitCode != 0 {
-		if _, err := io.WriteString(stdout, original); err != nil {
-			return err
-		}
-		return &ExitError{Code: exitCode, Err: runErr}
+		kind = "failing-test"
 	}
 
 	// Best-effort persistence: fail-open to literal output in read-only sandboxes.
 	presented := original
 	if root, err := hookenv.StateRootForAgent(*agent); err == nil {
-		if view, err := app.Project(hookenv.OpenSession(root, ".", *sessionID, strings.Join([]string{*agent, *mode}, "|"), true), *mode, *callID, "", original, true); err == nil {
+		if view, err := app.Project(hookenv.OpenSession(root, ".", *sessionID, strings.Join([]string{*agent, *mode}, "|"), true), *mode, *callID, kind, original, true); err == nil {
 			presented = view
 		}
 	}
 
-	_, err := io.WriteString(stdout, presented)
-	return err
+	if _, err := io.WriteString(stdout, presented); err != nil {
+		return err
+	}
+	if exitCode != 0 {
+		return &ExitError{Code: exitCode, Err: runErr}
+	}
+	return nil
 }

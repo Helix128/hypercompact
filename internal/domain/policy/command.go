@@ -116,6 +116,45 @@ func baseCmdName(tok string) string {
 	return tok
 }
 
+func isTestOrBuildCommand(bin, sub string, fields []string) bool {
+	switch bin {
+	case "cargo", "go", "npm", "pnpm", "yarn", "bun", "npx", "vitest", "jest", "mocha", "ava",
+		"pytest", "py.test", "tsc", "eslint", "make", "cmake", "ninja", "gradle", "mvn", "ctest":
+		return true
+	case "python", "python3":
+		for i := 1; i+1 < len(fields); i++ {
+			if fields[i] == "-m" && (fields[i+1] == "pytest" || fields[i+1] == "unittest") {
+				return true
+			}
+		}
+	case "docker":
+		return sub == "build" || sub == "compose"
+	}
+	return false
+}
+
+func hasRawOutputFlag(bin, sub string, fields []string) bool {
+	if !isTestOrBuildCommand(bin, sub, fields) {
+		return false
+	}
+	isPytest := bin == "pytest" || bin == "py.test" || (bin == "python" || bin == "python3")
+	for _, raw := range fields[1:] {
+		tok := strings.Trim(raw, `"'`)
+		switch tok {
+		case "--nocapture", "--show-output", "--verbose", "--capture=no":
+			return true
+		case "-s":
+			if isPytest {
+				return true
+			}
+		}
+		if len(tok) >= 3 && tok[0] == '-' && strings.Trim(tok[1:], "v") == "" {
+			return true
+		}
+	}
+	return false
+}
+
 // CanCompactBashCommand reports whether a shell command is safe to wrap or compact generically.
 func CanCompactBashCommand(cmd string) bool {
 	trimmed := strings.TrimSpace(cmd)
@@ -147,6 +186,9 @@ func CanCompactBashCommand(cmd string) bool {
 		if bin == "git" && (sub == "diff" || sub == "show" || sub == "format-patch" || sub == "apply" || sub == "patch") {
 			return false
 		}
+		if hasRawOutputFlag(bin, sub, fields[idx:]) {
+			return false
+		}
 		switch bin {
 		case "vi", "vim", "nvim", "nano", "emacs", "less", "more", "top", "htop", "watch",
 			"tmux", "screen", "ssh", "scp", "sftp", "ftp", "telnet", "sudo", "su", "passwd",
@@ -164,13 +206,13 @@ func CanCompactBashCommand(cmd string) bool {
 
 // ShouldWrapCommand returns either direct-exec argv or shell-wrapped command for PreToolUse hooks.
 func ShouldWrapCommand(cmd string) (argv []string, mergeStderr bool, useShell bool, ok bool) {
+	if !CanCompactBashCommand(cmd) {
+		return nil, false, false, false
+	}
 	if argv, mergeStderr, ok = ParseEligibleCommand(cmd); ok {
 		return argv, mergeStderr, false, true
 	}
-	if CanCompactBashCommand(cmd) {
-		return []string{cmd}, false, true, true
-	}
-	return nil, false, false, false
+	return []string{cmd}, false, true, true
 }
 
 // BuildWrappedCommand builds a POSIX shell-safe command line invoking hc-hooks exec.
