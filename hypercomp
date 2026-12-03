@@ -1,6 +1,8 @@
 #!/bin/sh
 set -eu
 
+VERSION="dev"
+
 usage() {
     cat <<'HELP'
 Usage: hypercomp <command> [options] [--] [arguments]
@@ -12,6 +14,7 @@ Usage: hypercomp <command> [options] [--] [arguments]
   status     Show hook installation status and paths.
   update     Update hypercomp, hc-hooks, and hc-proxy from GitHub Releases.
              Options: --version TAG  --dir PATH  --dry-run
+  version    Show the currently installed Hypercompact version (-v, --version).
   claude     Launch Claude Code directly, or inject ephemeral hc-hooks settings.
              Options: --model MODEL
                       --mode observe|compact
@@ -44,6 +47,20 @@ HELP
 
 case ${1:-} in
     ''|-h|--help|help) usage ;;
+    version|-v|--version)
+        resolved_version=$VERSION
+        if [ "$resolved_version" = "dev" ] && command -v git >/dev/null 2>&1; then
+            launcher=$(command -v "$0" 2>/dev/null || printf '%s' "$0")
+            launcher_dir=$(CDPATH= cd -- "$(dirname -- "$launcher")" 2>/dev/null && pwd || true)
+            if [ -n "$launcher_dir" ]; then
+                git_ver=$(git -C "$launcher_dir" describe --tags --always --dirty 2>/dev/null || true)
+                if [ -n "$git_ver" ]; then
+                    resolved_version=$git_ver
+                fi
+            fi
+        fi
+        printf 'hypercomp %s\n' "$resolved_version"
+        ;;
     install|uninstall|status)
         subcmd=$1
         shift

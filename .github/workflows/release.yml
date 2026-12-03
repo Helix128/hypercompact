@@ -47,7 +47,13 @@ jobs:
           mkdir -p "$stage" dist
           go build -trimpath -ldflags="-s -w" -o "$stage/hc-hooks" ./cmd/hc-hooks
           go build -trimpath -ldflags="-s -w" -o "$stage/hc-proxy" ./cmd/hc-proxy
-          cp hypercomp LICENSE README.md "$stage/"
+          if [ "${GITHUB_REF_TYPE:-}" = "tag" ] && [ -n "${GITHUB_REF_NAME:-}" ]; then
+            version="${GITHUB_REF_NAME}"
+          else
+            version="$(git describe --tags --always --dirty 2>/dev/null || printf 'dev')"
+          fi
+          awk -v v="$version" 'BEGIN{done=0} !done && /^VERSION=/{print "VERSION=\"" v "\""; done=1; next} {print}' hypercomp > "$stage/hypercomp"
+          cp LICENSE README.md "$stage/"
           chmod +x "$stage/hypercomp" "$stage/hc-hooks" "$stage/hc-proxy"
           tar -C "$stage" -czf "dist/${stage}.tar.gz" .
 

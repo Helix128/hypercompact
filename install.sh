@@ -27,7 +27,9 @@ trap 'exit 1' HUP INT TERM
     go build -trimpath -o "$staging/hc-proxy" ./cmd/hc-proxy
     go build -trimpath -o "$staging/hc-hooks" ./cmd/hc-hooks
 )
-install -m 755 "$source_dir/hypercomp" "$staging/hypercomp"
+version=$(git -C "$source_dir" describe --tags --always --dirty 2>/dev/null || printf 'dev')
+awk -v v="$version" 'BEGIN{done=0} !done && /^VERSION=/{print "VERSION=\"" v "\""; done=1; next} {print}' "$source_dir/hypercomp" > "$staging/hypercomp"
+chmod 755 "$staging/hypercomp"
 mv -fT -- "$staging/hc-proxy" "$bin_dir/hc-proxy"
 mv -fT -- "$staging/hc-hooks" "$bin_dir/hc-hooks"
 mv -fT -- "$staging/hypercomp" "$bin_dir/hypercomp"

@@ -301,6 +301,46 @@ class HypercompUpdateTests(unittest.TestCase):
             for name in ("hypercomp", "hc-hooks", "hc-proxy"):
                 self.assertFalse((bin_dir / name).exists(), name)
 
+    def test_version_command(self):
+        install_sh = REPO_ROOT / "install.sh"
+        syntax = subprocess.run(["sh", "-n", str(install_sh)], capture_output=True, text=True)
+        self.assertEqual(syntax.returncode, 0, syntax.stderr)
+
+        help_res = subprocess.run([str(self.LAUNCHER_PATH), "--help"], capture_output=True, text=True)
+        self.assertEqual(help_res.returncode, 0, help_res.stderr)
+        self.assertIn("version", help_res.stdout)
+        self.assertIn("-v", help_res.stdout)
+
+        expected_git_ver = subprocess.run(
+            ["git", "-C", str(REPO_ROOT), "describe", "--tags", "--always", "--dirty"],
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+        self.assertTrue(expected_git_ver)
+        for arg in ("version", "-v", "--version"):
+            res = subprocess.run([str(self.LAUNCHER_PATH), arg], capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertEqual(res.stdout.strip(), f"hypercomp {expected_git_ver}")
+
+        launcher_src = self.LAUNCHER_PATH.read_text(encoding="utf-8")
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+
+            stamped = tmp_path / "hypercomp-stamped"
+            stamped.write_text(launcher_src.replace('VERSION="dev"', 'VERSION="v1.2.3"', 1), encoding="utf-8")
+            stamped.chmod(0o755)
+            for arg in ("version", "-v", "--version"):
+                res = subprocess.run([str(stamped), arg], capture_output=True, text=True)
+                self.assertEqual(res.returncode, 0, res.stderr)
+                self.assertEqual(res.stdout.strip(), "hypercomp v1.2.3")
+
+            unstamped = tmp_path / "hypercomp-dev"
+            unstamped.write_text(launcher_src, encoding="utf-8")
+            unstamped.chmod(0o755)
+            res = subprocess.run([str(unstamped), "version"], capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertEqual(res.stdout.strip(), "hypercomp dev")
+
 
 if __name__ == "__main__":
     unittest.main()
