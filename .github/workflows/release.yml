@@ -1,86 +1,179 @@
-name: Release
+name: CI and releases
 
 on:
+  pull_request:
   push:
-    tags:
-      - 'v*'
+    branches: [main]
+    tags: ['v*']
+  schedule:
+    - cron: '23 6 * * *'
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.ref_type == 'branch' && github.event_name == 'push' }}
 
 jobs:
+  prepare:
+    name: Select release channel
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      channel: ${{ steps.version.outputs.channel }}
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          channel=ci
+          version="ci-${GITHUB_SHA}"
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_TYPE" == tag ]]; then
+            if [[ ! "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+              echo "::error::Stable releases require a vX.Y.Z tag"
+              exit 1
+            fi
+            channel=stable
+            version="$GITHUB_REF_NAME"
+          elif [[ "$GITHUB_EVENT_NAME" == schedule || "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            if [[ "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]]; then
+              echo "::error::Nightly releases must run from the default branch"
+              exit 1
+            fi
+            channel=nightly
+            version="nightly-${GITHUB_SHA}"
+            if [[ "$(gh release view "$version" --json isDraft --jq .isDraft 2>/dev/null)" == false ]]; then
+              echo "Nightly $version is already published."
+              channel=skip
+            elif stable_tag="$(gh release view --json tagName --jq .tagName 2>/dev/null)" &&
+              [[ "$(gh api "repos/$GH_REPO/commits/$stable_tag" --jq .sha)" == "$GITHUB_SHA" ]]; then
+              echo "Commit $GITHUB_SHA is already published as stable $stable_tag."
+              channel=skip
+            fi
+          fi
+          printf 'channel=%s\nversion=%s\n' "$channel" "$version" >> "$GITHUB_OUTPUT"
+
   build:
+    name: Test and package (${{ matrix.goos }}-${{ matrix.goarch }})
+    needs: prepare
+    if: needs.prepare.outputs.channel != 'skip'
     strategy:
       fail-fast: false
       matrix:
         include:
-          - goos: linux
-            goarch: amd64
-          - goos: linux
-            goarch: arm64
-          - goos: darwin
-            goarch: amd64
-          - goos: darwin
-            goarch: arm64
-    runs-on: ubuntu-latest
+          - {runner: ubuntu-24.04, goos: linux, goarch: amd64}
+          - {runner: ubuntu-24.04-arm, goos: linux, goarch: arm64}
+          - {runner: macos-15-intel, goos: darwin, goarch: amd64}
+          - {runner: macos-15, goos: darwin, goarch: arm64}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
     steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
-      - name: Set up Go
-        uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
+          cache-dependency-path: go.mod
 
-      - name: Run Go tests
-        if: matrix.goos == 'linux' && matrix.goarch == 'amd64'
-        run: go test ./...
+      - name: Run tests
+        run: |
+          go test -race ./...
+          python3 -m unittest discover -s tests
 
-      - name: Build release archive
+      - name: Build and smoke-test release archive
         env:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
           CGO_ENABLED: '0'
+          VERSION: ${{ needs.prepare.outputs.version }}
         run: |
-          stage="hypercompact_${GOOS}_${GOARCH}"
-          mkdir -p "$stage" dist
+          set -euo pipefail
+          archive="dist/hypercompact_${GOOS}_${GOARCH}.tar.gz"
+          scratch="$(mktemp -d)"
+          trap 'rm -rf -- "$scratch"' EXIT
+          stage="$scratch/stage"
+          unpacked="$scratch/unpacked"
+          mkdir -p "$stage" "$unpacked" dist
           go build -trimpath -ldflags="-s -w" -o "$stage/hc-hooks" ./cmd/hc-hooks
           go build -trimpath -ldflags="-s -w" -o "$stage/hc-proxy" ./cmd/hc-proxy
-          if [ "${GITHUB_REF_TYPE:-}" = "tag" ] && [ -n "${GITHUB_REF_NAME:-}" ]; then
-            version="${GITHUB_REF_NAME}"
-          else
-            version="$(git describe --tags --always --dirty 2>/dev/null || printf 'dev')"
-          fi
-          awk -v v="$version" 'BEGIN{done=0} !done && /^VERSION=/{print "VERSION=\"" v "\""; done=1; next} {print}' hypercomp > "$stage/hypercomp"
+          awk -v v="$VERSION" '/^VERSION="dev"$/ {print "VERSION=\"" v "\""; next} {print}' hypercomp > "$stage/hypercomp"
           cp LICENSE README.md "$stage/"
-          chmod +x "$stage/hypercomp" "$stage/hc-hooks" "$stage/hc-proxy"
-          tar -C "$stage" -czf "dist/${stage}.tar.gz" .
+          chmod +x "$stage/hypercomp"
+          tar -C "$stage" -czf "$archive" .
 
-      - name: Upload archive artifact
-        uses: actions/upload-artifact@v4
+          tar -xzf "$archive" -C "$unpacked"
+          test "$("$unpacked/hypercomp" --version)" = "hypercomp $VERSION"
+          "$unpacked/hypercomp" hooks --help
+          "$unpacked/hc-proxy" --help
+          "$unpacked/hypercomp" update channel stable --dry-run
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: needs.prepare.outputs.channel != 'ci'
         with:
           name: dist-${{ matrix.goos }}-${{ matrix.goarch }}
           path: dist/*.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
 
-  release:
-    needs: build
-    if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
+  publish:
+    name: Publish GitHub Release
+    needs: [prepare, build]
+    if: needs.prepare.outputs.channel == 'stable' || needs.prepare.outputs.channel == 'nightly'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: publish-${{ needs.prepare.outputs.version }}
+      cancel-in-progress: false
     steps:
-      - name: Download build artifacts
-        uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
+          pattern: dist-*
           path: dist
           merge-multiple: true
 
-      - name: Generate checksums
+      - name: Verify release bundle and generate checksums
         working-directory: dist
-        run: sha256sum *.tar.gz > checksums.txt
+        run: |
+          set -euo pipefail
+          archives=(hypercompact_{darwin,linux}_{amd64,arm64}.tar.gz)
+          sha256sum "${archives[@]}" > checksums.txt
 
-      - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            dist/*.tar.gz
-            dist/checksums.txt
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          CHANNEL: ${{ needs.prepare.outputs.channel }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          assets=(dist/hypercompact_{darwin,linux}_{amd64,arm64}.tar.gz dist/checksums.txt)
+          if [[ "$CHANNEL" == nightly ]]; then
+            if [[ "$(gh release view "$VERSION" --json isDraft --jq .isDraft 2>/dev/null)" == false ]]; then
+              exit 0
+            fi
+            gh release create "$VERSION" "${assets[@]}" --target "$GITHUB_SHA" \
+              --prerelease --latest=false --title "Nightly ${GITHUB_SHA:0:12}" \
+              --notes "Built from commit \`$GITHUB_SHA\`."
+          else
+            tag_commit="$(gh api "repos/$GH_REPO/commits/$VERSION" --jq .sha)"
+            if [[ "$tag_commit" != "$GITHUB_SHA" ]]; then
+              echo "::error::Tag $VERSION no longer points to the tested commit"
+              exit 1
+            fi
+            notes=(--generate-notes)
+            if previous_stable="$(gh release view --json tagName --jq .tagName)"; then
+              notes+=(--notes-start-tag "$previous_stable")
+            fi
+            gh release create "$VERSION" "${assets[@]}" --verify-tag --latest "${notes[@]}"
+          fi

@@ -40,6 +40,7 @@ Usage:
   hc-hooks handle <claude|codex|agy> [--mode observe|compact] [--router]
   hc-hooks exec --agent <codex|agy> --session ID --call-id ID [--mode observe|compact] [--merge-stderr] [--router] -- CMD [ARGS...]
   hc-hooks skills <sync|list|search|tree|open|mcp|vault|unvault> ...
+  hc-hooks update [--version TAG | channel stable|nightly] [--dir PATH] [--dry-run]
 `
 
 func Run(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer) error {
@@ -71,6 +72,8 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer
 		return sessionsCmd(rest, out)
 	case "skills":
 		return skillsCmd(ctx, rest, in, out)
+	case "update":
+		return updateCmd(ctx, rest, out, errOut)
 	default:
 		return fmt.Errorf("unknown command %q; see hc-hooks --help", verb)
 	}

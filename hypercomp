@@ -13,6 +13,7 @@ Usage: hypercomp <command> [options] [--] [arguments]
              also deletes the hypercomp, hc-hooks, and hc-proxy binaries.
   status     Show hook installation status and paths.
   update     Update hypercomp, hc-hooks, and hc-proxy from GitHub Releases.
+             Select a channel with: hypercomp update channel stable|nightly
              Options: --version TAG  --dir PATH  --dry-run
   version    Show the currently installed Hypercompact version (-v, --version).
   claude     Launch Claude Code directly, or inject ephemeral hc-hooks settings.
@@ -286,171 +287,15 @@ case ${1:-} in
         ;;
     update)
         shift
-        update_usage() {
-            printf '%s\n' 'Usage: hypercomp update [--version TAG] [--dir PATH] [--dry-run] [--help]'
-        }
-        version=${HYPERCOMPACT_VERSION:-latest}
-        install_dir=${HYPERCOMPACT_INSTALL_DIR:-}
-        base_url=${HYPERCOMPACT_BASE_URL:-https://github.com/Helix128/hypercompact/releases}
-        base_url=${base_url%/}
-        dry_run=0
-        while [ "$#" -gt 0 ]; do
-            case "$1" in
-                --version)
-                    if [ "$#" -lt 2 ]; then
-                        printf 'hypercomp: %s requires a value\n' "$1" >&2
-                        exit 2
-                    fi
-                    version=$2
-                    shift 2
-                    ;;
-                --dir)
-                    if [ "$#" -lt 2 ]; then
-                        printf 'hypercomp: %s requires a value\n' "$1" >&2
-                        exit 2
-                    fi
-                    install_dir=$2
-                    shift 2
-                    ;;
-                --dry-run)
-                    dry_run=1
-                    shift
-                    ;;
-                -h|--help|help)
-                    update_usage
-                    exit 0
-                    ;;
-                *)
-                    update_usage >&2
-                    exit 2
-                    ;;
-            esac
-        done
-
-        if [ -z "$install_dir" ]; then
-            launcher=$(command -v "$0" 2>/dev/null || printf '%s' "$0")
-            install_dir=$(CDPATH= cd -- "$(dirname -- "$launcher")" && pwd)
-        fi
-
-        case "$(uname -s)" in
-            Linux) os=linux ;;
-            Darwin) os=darwin ;;
-            *)
-                printf 'hypercomp: unsupported OS: %s\n' "$(uname -s)" >&2
-                exit 1
-                ;;
+        launcher=$(command -v "$0")
+        case "$launcher" in
+            /*|*/*) launcher_dir=${launcher%/*}/ ;;
+            *) launcher_dir=. ;;
         esac
-        case "$(uname -m)" in
-            x86_64|amd64) arch=amd64 ;;
-            aarch64|arm64) arch=arm64 ;;
-            *)
-                printf 'hypercomp: unsupported architecture: %s\n' "$(uname -m)" >&2
-                exit 1
-                ;;
-        esac
-
-        archive="hypercompact_${os}_${arch}.tar.gz"
-        if [ "$version" = "latest" ]; then
-            download_prefix="$base_url/latest/download"
-        else
-            download_prefix="$base_url/download/$version"
-        fi
-        archive_url="$download_prefix/$archive"
-        checksums_url="$download_prefix/checksums.txt"
-
-        if [ "$dry_run" -eq 1 ]; then
-            printf 'OS: %s\n' "$os"
-            printf 'Arch: %s\n' "$arch"
-            printf 'Version: %s\n' "$version"
-            printf 'Archive URL: %s\n' "$archive_url"
-            printf 'Checksums URL: %s\n' "$checksums_url"
-            printf 'Install dir: %s\n' "$install_dir"
-            exit 0
-        fi
-
-        download_file() {
-            if command -v curl >/dev/null 2>&1; then
-                curl -fsSL -o "$2" "$1"
-            elif command -v wget >/dev/null 2>&1; then
-                wget -qO "$2" "$1"
-            else
-                printf '%s\n' 'hypercomp: curl or wget is required to download release artifacts.' >&2
-                return 1
-            fi
-        }
-
-        sha256_file() {
-            if command -v sha256sum >/dev/null 2>&1; then
-                sha256sum "$1" | awk '{print $1}'
-            elif command -v shasum >/dev/null 2>&1; then
-                shasum -a 256 "$1" | awk '{print $1}'
-            else
-                printf '%s\n' 'hypercomp: sha256sum or shasum is required to verify checksums.' >&2
-                return 1
-            fi
-        }
-
-        staging=$(mktemp -d "${TMPDIR:-/tmp}/hypercompact-update.XXXXXXXX")
-        trap 'rm -rf -- "$staging"' EXIT
-        trap 'exit 1' HUP INT TERM
-
-        archive_path="$staging/$archive"
-        checksums_path="$staging/checksums.txt"
-
-        download_file "$archive_url" "$archive_path"
-        download_file "$checksums_url" "$checksums_path"
-
-        expected_sum=$(awk -v name="$archive" '
-            NF >= 2 {
-                file = $2
-                sub(/^\*/, "", file)
-                sub(/^\.\//, "", file)
-                if (file == name) {
-                    print tolower($1)
-                    exit 0
-                }
-            }
-        ' "$checksums_path")
-
-        if [ -z "$expected_sum" ]; then
-            printf 'hypercomp: %s not found in checksums.txt\n' "$archive" >&2
-            exit 1
-        fi
-
-        actual_sum=$(sha256_file "$archive_path" | tr '[:upper:]' '[:lower:]')
-        if [ "$actual_sum" != "$expected_sum" ]; then
-            printf 'hypercomp: checksum mismatch for %s (expected %s, got %s)\n' "$archive" "$expected_sum" "$actual_sum" >&2
-            exit 1
-        fi
-
-        extract_dir="$staging/extract"
-        mkdir -p -- "$extract_dir"
-        tar -xzf "$archive_path" -C "$extract_dir"
-
-        find_binary() {
-            if [ -f "$extract_dir/$1" ]; then
-                printf '%s\n' "$extract_dir/$1"
-                return 0
-            fi
-            found=$(find "$extract_dir" -maxdepth 2 -type f -name "$1" | head -n 1)
-            if [ -n "$found" ]; then
-                printf '%s\n' "$found"
-                return 0
-            fi
-            printf 'hypercomp: %s missing from archive %s\n' "$1" "$archive" >&2
-            return 1
-        }
-
-        mkdir -p -- "$install_dir"
-        for bin in hypercomp hc-hooks hc-proxy; do
-            src=$(find_binary "$bin")
-            chmod 755 "$src"
-            cp "$src" "$install_dir/$bin.tmp.$$"
-            chmod 755 "$install_dir/$bin.tmp.$$"
-            mv -f "$install_dir/$bin.tmp.$$" "$install_dir/$bin"
-        done
-
-        printf 'Updated hypercomp, hc-hooks, and hc-proxy in %s (%s)\n' "$install_dir" "$version"
+        launcher_dir=$(CDPATH= cd -- "$launcher_dir" && pwd)
+        hooks_bin="$launcher_dir/hc-hooks"
+        [ -x "$hooks_bin" ] || { printf '%s\n' 'hypercomp: hc-hooks is missing beside the launcher. Run ./install.sh from the repository.' >&2; exit 127; }
+        HYPERCOMPACT_INSTALL_DIR=${HYPERCOMPACT_INSTALL_DIR:-"$launcher_dir"} exec "$hooks_bin" update "$@"
         ;;
     *)
         printf 'hypercomp: unsupported agent %s\n' "$1" >&2

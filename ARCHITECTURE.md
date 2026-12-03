@@ -20,6 +20,7 @@ The filesystem, agent protocols and HTTP relay live in adapters at the edge, so 
 | | [`internal/domain/trajectory`](internal/domain/trajectory/pressure.go) | Capacity pressure planning, anchored `Checkpoint` manifests (`PlanPressureAndCheckpoint`), and `ProviderPrefixMetrics` vs `LocalStoreMetrics` separation |
 | Application | [`internal/application/hooks`](internal/application/hooks/hooks.go) | Command wrapping, output projection, events, recovery lookup and statistics |
 | | [`internal/application/proxy`](internal/application/proxy/coordinator.go) | Request and response handling through its codec and store interfaces |
+| | [`internal/application/update`](internal/application/update/update.go) | Resolves the requested release, verifies the SHA-256 and validates the bundle before handing it to the installer |
 | Adapters | [`internal/adapters/storage/fs`](internal/adapters/storage/fs/store.go) | Persists session data and implements session storage |
 | | [`protocol/claude`](internal/adapters/protocol/claude/hooks.go), [`codex`](internal/adapters/protocol/codex/hooks.go), [`agy`](internal/adapters/protocol/agy/hooks.go) | Parse each hook format and shape its response |
 | | [`protocol/responses`](internal/adapters/protocol/responses/codec.go) | Inspects and patches Responses API JSON |
@@ -27,6 +28,7 @@ The filesystem, agent protocols and HTTP relay live in adapters at the edge, so 
 | | [`hookenv`](internal/adapters/hookenv/hooks.go) | Opens and locates hook sessions |
 | | [`runner`](internal/adapters/runner/exec.go) | Executes wrapped commands |
 | | [`installer`](internal/adapters/installer/install.go) | Installs hook configuration |
+| | [`release`](internal/adapters/release) | Reads release metadata and assets from GitHub and replaces installed binaries |
 | | [`httpproxy`](internal/adapters/httpproxy/relay.go) | Local HTTP and upstream transport |
 | | [`cli/hookscli`](internal/adapters/cli/hookscli/cli.go), [`cli/proxycli`](internal/adapters/cli/proxycli/cli.go) | Command line interfaces |
 | Entry points | [`cmd/hc-hooks`](cmd/hc-hooks/main.go), [`cmd/hc-proxy`](cmd/hc-proxy/main.go) | Composition roots |

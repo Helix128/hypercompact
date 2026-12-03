@@ -2,6 +2,7 @@ import functools
 import hashlib
 import http.server
 import io
+import json
 import os
 import platform
 import shutil
@@ -103,7 +104,9 @@ class InstallReleaseTests(unittest.TestCase):
         )
         self.assertIn("Install dir: /tmp/custom-bin", custom.stdout)
 
-    def _run_with_server(self, binaries: dict[str, bytes], tamper_checksum: bool = False):
+    def _run_with_server(
+        self, binaries: dict[str, bytes], tamper_checksum: bool = False, version: str = "latest"
+    ):
         if not (shutil.which("curl") or shutil.which("wget")):
             self.skipTest("curl or wget required")
 
@@ -113,7 +116,8 @@ class InstallReleaseTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             serve_dir = tmp_path / "www"
-            dl_dir = serve_dir / "latest" / "download"
+            download_path = "latest/download" if version == "latest" else f"download/{version}"
+            dl_dir = serve_dir / download_path
             dl_dir.mkdir(parents=True)
             install_dir = tmp_path / "install-bin"
 
@@ -140,6 +144,7 @@ class InstallReleaseTests(unittest.TestCase):
                         "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
                         "HOME": str(tmp_path),
                         "HYPERCOMPACT_BASE_URL": f"http://127.0.0.1:{port}",
+                        "HYPERCOMPACT_VERSION": version,
                         "HYPERCOMPACT_INSTALL_DIR": str(install_dir),
                     },
                 )
@@ -168,14 +173,16 @@ class InstallReleaseTests(unittest.TestCase):
             "hc-hooks": b"#!/bin/sh\necho hc-hooks\n",
             "hc-proxy": b"#!/bin/sh\necho hc-proxy\n",
         }
-        res, install_dir, _, installed_files = self._run_with_server(binaries)
-        self.assertEqual(res.returncode, 0, res.stderr)
-        self.assertIn(str(install_dir), res.stdout)
-        for name, content in binaries.items():
-            is_file, is_exec, actual_bytes = installed_files[name]
-            self.assertTrue(is_file, f"{name} not installed")
-            self.assertTrue(is_exec, f"{name} not executable")
-            self.assertEqual(actual_bytes, content)
+        for version in ("latest", f"nightly-{'a' * 40}"):
+            with self.subTest(version=version):
+                res, install_dir, _, installed_files = self._run_with_server(binaries, version=version)
+                self.assertEqual(res.returncode, 0, res.stderr)
+                self.assertIn(str(install_dir), res.stdout)
+                for name, content in binaries.items():
+                    is_file, is_exec, actual_bytes = installed_files[name]
+                    self.assertTrue(is_file, f"{name} not installed")
+                    self.assertTrue(is_exec, f"{name} not executable")
+                    self.assertEqual(actual_bytes, content)
 
     def test_checksum_mismatch_aborts_before_install(self):
         binaries = {
@@ -192,21 +199,38 @@ class InstallReleaseTests(unittest.TestCase):
 class HypercompUpdateTests(unittest.TestCase):
     LAUNCHER_PATH = REPO_ROOT / "hypercomp"
 
+    @classmethod
+    def setUpClass(cls):
+        cls.updater = None
+        if shutil.which("go"):
+            staging = tempfile.TemporaryDirectory()
+            cls.addClassCleanup(staging.cleanup)
+            cls.updater = Path(staging.name) / "hc-hooks"
+            subprocess.run(["go", "build", "-o", cls.updater, "./cmd/hc-hooks"], cwd=REPO_ROOT, check=True)
+            cls.launcher = Path(staging.name) / "hypercomp"
+            shutil.copy2(cls.LAUNCHER_PATH, cls.launcher)
+
+    def require_updater(self):
+        if self.updater is None:
+            self.skipTest("go binary not available")
+
     def test_syntax_and_help(self):
         self.assertTrue(self.LAUNCHER_PATH.is_file(), f"Missing {self.LAUNCHER_PATH}")
         self.assertTrue(os.access(self.LAUNCHER_PATH, os.X_OK), "hypercomp must be executable")
         syntax = subprocess.run(["sh", "-n", str(self.LAUNCHER_PATH)], capture_output=True, text=True)
         self.assertEqual(syntax.returncode, 0, syntax.stderr)
 
-        help_res = subprocess.run([str(self.LAUNCHER_PATH), "update", "--help"], capture_output=True, text=True)
+        self.require_updater()
+        help_res = subprocess.run([str(self.launcher), "update", "--help"], capture_output=True, text=True)
         self.assertEqual(help_res.returncode, 0, help_res.stderr)
         self.assertIn("hypercomp update", help_res.stdout)
 
     def test_update_dry_run(self):
+        self.require_updater()
         os_name, arch = expected_os_arch()
         archive = f"hypercompact_{os_name}_{arch}.tar.gz"
         res = subprocess.run(
-            [str(self.LAUNCHER_PATH), "update", "--dry-run", "--version", "v0.1.0", "--dir", "/tmp/hc-upd"],
+            [str(self.launcher), "update", "--dry-run", "--version", "v0.1.0", "--dir", "/tmp/hc-upd"],
             capture_output=True,
             text=True,
         )
@@ -216,8 +240,23 @@ class HypercompUpdateTests(unittest.TestCase):
         self.assertIn("Install dir: /tmp/hc-upd", res.stdout)
 
     def test_end_to_end_self_update(self):
-        if not (shutil.which("curl") or shutil.which("wget")):
-            self.skipTest("curl or wget required")
+        for channel in (None, "stable", "nightly"):
+            with self.subTest(channel=channel):
+                self._check_self_update(channel)
+
+    def test_update_rejects_bad_checksum(self):
+        for channel in ("stable", "nightly"):
+            with self.subTest(channel=channel):
+                self._check_self_update(channel, failure="checksum mismatch")
+
+    def test_update_rejects_incomplete_archive(self):
+        self._check_self_update("nightly", failure="hc-proxy missing")
+
+    def test_update_rejects_unsafe_archive_path(self):
+        self._check_self_update("nightly", failure="invalid archive entry")
+
+    def _check_self_update(self, channel, failure=None):
+        self.require_updater()
 
         os_name, arch = expected_os_arch()
         archive = f"hypercompact_{os_name}_{arch}.tar.gz"
@@ -225,15 +264,20 @@ class HypercompUpdateTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             serve_dir = tmp_path / "www"
-            dl_dir = serve_dir / "latest" / "download"
+            nightly = f"nightly-{'a' * 40}"
+            dl_dir = serve_dir / (f"download/{nightly}" if channel == "nightly" else "latest/download")
             dl_dir.mkdir(parents=True)
+            (serve_dir / "releases.json").write_text(json.dumps([
+                {"tag_name": "v1.0.0", "prerelease": False, "draft": False},
+                {"tag_name": f"nightly-{'b' * 40}", "prerelease": True, "draft": True},
+                {"tag_name": nightly, "prerelease": True, "draft": False},
+            ]), encoding="utf-8")
             install_dir = tmp_path / "bin"
             install_dir.mkdir()
 
-            # Install current hypercomp launcher + dummy old binaries
             installed_launcher = install_dir / "hypercomp"
             shutil.copy2(self.LAUNCHER_PATH, installed_launcher)
-            (install_dir / "hc-hooks").write_bytes(b"old-hooks")
+            shutil.copy2(self.updater, install_dir / "hc-hooks")
             (install_dir / "hc-proxy").write_bytes(b"old-proxy")
 
             new_binaries = {
@@ -241,7 +285,13 @@ class HypercompUpdateTests(unittest.TestCase):
                 "hc-hooks": b"#!/bin/sh\necho hc-hooks-v2\n",
                 "hc-proxy": b"#!/bin/sh\necho hc-proxy-v2\n",
             }
+            if failure == "hc-proxy missing":
+                del new_binaries["hc-proxy"]
+            if failure == "invalid archive entry":
+                new_binaries["../hc-proxy"] = new_binaries.pop("hc-proxy")
             digest = make_tarball(dl_dir / archive, new_binaries)
+            if failure == "checksum mismatch":
+                digest = "0" * 64
             (dl_dir / "checksums.txt").write_text(f"{digest}  {archive}\n", encoding="utf-8")
 
             handler = functools.partial(QuietHandler, directory=str(serve_dir))
@@ -250,14 +300,18 @@ class HypercompUpdateTests(unittest.TestCase):
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:
+                args = [str(installed_launcher), "update"]
+                if channel:
+                    args += ["channel", channel]
                 res = subprocess.run(
-                    [str(installed_launcher), "update"],
+                    args,
                     capture_output=True,
                     text=True,
                     env={
-                        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                        "PATH": str(tmp_path / "empty-path"),
                         "HOME": str(tmp_path),
                         "HYPERCOMPACT_BASE_URL": f"http://127.0.0.1:{port}",
+                        "HYPERCOMPACT_RELEASES_API_URL": f"http://127.0.0.1:{port}/releases.json",
                     },
                 )
             finally:
@@ -265,6 +319,13 @@ class HypercompUpdateTests(unittest.TestCase):
                 server.server_close()
                 thread.join(timeout=2)
 
+            if failure:
+                self.assertNotEqual(res.returncode, 0)
+                self.assertIn(failure, res.stderr)
+                self.assertEqual(installed_launcher.read_bytes(), self.LAUNCHER_PATH.read_bytes())
+                self.assertEqual((install_dir / "hc-hooks").read_bytes(), self.updater.read_bytes())
+                self.assertEqual((install_dir / "hc-proxy").read_bytes(), b"old-proxy")
+                return
             self.assertEqual(res.returncode, 0, res.stderr)
             self.assertIn(str(install_dir), res.stdout)
             for name, expected in new_binaries.items():

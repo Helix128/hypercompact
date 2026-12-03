@@ -8,11 +8,20 @@ Test runs, build logs, search hits, and web pages are mostly noise. Hypercompact
 
 <h2 id="install-and-launch"><img alt="Install and launch" src="docs/assets/headings/h2-install-and-launch.svg" height="44"></h2>
 
-Download the prebuilt binaries from [GitHub Releases](https://github.com/Helix128/hypercompact/releases):
+Install the latest stable build from [GitHub Releases](https://github.com/Helix128/hypercompact/releases):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/Helix128/hypercompact/main/scripts/install-release.sh | sh
 ```
+
+Choose a release channel when updating an existing installation:
+
+```sh
+hypercomp update channel stable
+hypercomp update channel nightly
+```
+
+`hypercomp update` defaults to stable. Both channels use the bundled Go updater to verify the archive's SHA-256 against the selected release's `checksums.txt` before installing. To install a specific release, use `hypercomp update --version <tag>` or pass `HYPERCOMPACT_VERSION` to the installer.
 
 Register the hooks across your installed clients:
 

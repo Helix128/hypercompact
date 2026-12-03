@@ -1,0 +1,102 @@
+package release
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"syscall"
+
+	"hypercompact/internal/application/update"
+)
+
+func Install(dir string, bundle update.Bundle) error {
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return err
+	}
+	lock, err := os.OpenFile(filepath.Join(dir, ".hypercompact-update.lock"), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		return fmt.Errorf("lock installation directory: %w", err)
+	}
+
+	stage, err := os.MkdirTemp(dir, ".hypercompact-update-")
+	if err != nil {
+		return err
+	}
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.RemoveAll(stage)
+		}
+	}()
+
+	files := []struct {
+		name     string
+		contents []byte
+		existed  bool
+	}{
+		{name: "hc-proxy", contents: bundle.Proxy},
+		{name: "hc-hooks", contents: bundle.Hooks},
+		{name: "hypercomp", contents: bundle.Launcher},
+	}
+	for i := range files {
+		file := &files[i]
+		staged := filepath.Join(stage, file.name)
+		if err := os.WriteFile(staged, file.contents, 0755); err != nil {
+			return err
+		}
+		if err := os.Chmod(staged, 0755); err != nil {
+			return err
+		}
+		dest := filepath.Join(dir, file.name)
+		info, err := os.Lstat(dest)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() && info.Mode()&os.ModeSymlink == 0 {
+			return fmt.Errorf("cannot replace %s: expected a file or symbolic link", dest)
+		}
+		backup := filepath.Join(stage, file.name+".old")
+		if info.Mode()&os.ModeSymlink != 0 {
+			target, err := os.Readlink(dest)
+			if err != nil {
+				return err
+			}
+			err = os.Symlink(target, backup)
+			if err != nil {
+				return err
+			}
+		} else if err := os.Link(dest, backup); err != nil {
+			return err
+		}
+		file.existed = true
+	}
+
+	for i, file := range files {
+		dest := filepath.Join(dir, file.name)
+		if err := os.Rename(filepath.Join(stage, file.name), dest); err != nil {
+			for _, replaced := range files[:i] {
+				dest := filepath.Join(dir, replaced.name)
+				var rollbackErr error
+				if replaced.existed {
+					rollbackErr = os.Rename(filepath.Join(stage, replaced.name+".old"), dest)
+				} else {
+					rollbackErr = os.Remove(dest)
+				}
+				if rollbackErr != nil {
+					cleanup = false
+					err = errors.Join(err, fmt.Errorf("rollback failed for %s; recovery files in %s: %w", dest, stage, rollbackErr))
+				}
+			}
+			return err
+		}
+	}
+	return nil
+}
