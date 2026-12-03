@@ -2,6 +2,11 @@
 
 `hc-proxy` runs a loopback HTTP relay for Codex sessions that use an API key. Use the API profile when you want to measure provider token usage or compact eligible Cargo output in a Responses API request. For everyday Codex sessions with installed hooks, start `codex` normally. [Codex setup](codex-usage.md)
 
+> [!NOTE]
+> The "Evaluation" and "Remaining verification" sections below are a plan. The release gates are proposed criteria, not results.
+
+---
+
 ## Commands
 
 | Command | Purpose |
@@ -15,9 +20,13 @@
 
 `hypercomp codex --profile api` invokes the same launcher. The `show`, `stats`, `report`, and `doctor` subcommands are also available under `hypercomp codex`.
 
+---
+
 ## Transport
 
 The relay binds to `127.0.0.1` on an ephemeral port. Codex authenticates to it with a random local bearer token. The relay uses the upstream API key and strips hop-by-hop headers. It defaults to `https://api.openai.com/v1` and permits plain HTTP for loopback fixtures. It accepts HTTP and SSE on `POST /v1/responses` and `POST /v1/responses/compact`. [Boundary and state protections](../SECURITY.md) · [Transport smoke test](codex-compaction.md#transport-smoke-test)
+
+---
 
 ## Compaction and recovery
 
@@ -27,9 +36,18 @@ The relay saves each decision and any changed original before forwarding. Retrie
 
 Run `hc-proxy show ID --session SESSION_ID` in the same workspace to recover a result. Use the output ID from the marker and the session ID printed when the relay starts.
 
+---
+
 ## Evaluation
 
-Start with 24 reproducible tasks across six groups: logs, structured data, code search, tools and skills, long sessions, and controls with no eligible content. Hold out at least one task per group. Use three repetitions per pair. Compare baseline, passthrough, compaction and equivalent tool-output approaches. Evaluate response skills separately and include combined configurations where relevant. Separate cold and warm caches and fix the model, effort, permissions and budget. [Benchmark protocol](compaction-evaluation.md)
+Start with 24 reproducible tasks across six groups: logs, structured data, code search, tools and skills, long sessions, and controls with no eligible content.
+
+- Hold out at least one task per group, and use three repetitions per pair.
+- Compare baseline, passthrough, compaction and equivalent tool-output approaches.
+- Evaluate response skills separately, and add combined configurations where they matter.
+- Separate cold and warm caches, and fix the model, effort, permissions and budget.
+
+[Benchmark protocol](compaction-evaluation.md)
 
 | Gate | Proposed release criterion |
 | --- | --- |
@@ -40,6 +58,8 @@ Start with 24 reproducible tasks across six groups: logs, structured data, code 
 | Latency | Plan for replay overhead at p95 of at most 25 ms for gateway and 75 ms for hook. Target at most 5% median slowdown on eligible live tasks. |
 | Isolation | Verify protection against cross-session access, untrusted requests, repeated upstream attempts, exposed keys and sandbox changes. |
 | Caveman | Claim improvement only in a matched client, version, mode and corpus. Report any incremental effect of combining them. |
+
+---
 
 ## Remaining verification
 

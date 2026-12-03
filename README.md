@@ -1,25 +1,45 @@
 ![Hypercompact with its mint HC monogram and a pattern of text lines shrinking from left to right](docs/assets/hc-hero.png)
 
-**Hypercompact** cuts token waste for AI coding agents (**Claude Code**, **Codex CLI**, and **Antigravity**) without throwing away information. It folds noisy test runs, build logs, search hits, and web output before the model pays to read them—saving the exact original on disk so the agent can pull back any omitted line on demand—and loads only the specific skill sections needed for the current task via CLI and MCP.
+**Hypercompact** cuts token waste for AI coding agents (**Claude Code**, **Codex CLI** and **Antigravity**) without throwing information away.
+
+Test runs, build logs, search hits and web pages are mostly noise. Hypercompact folds that noise before the model pays to read it, and saves the exact original on disk. If the agent needs a skipped line later, it asks for just that range. Skills load the same way: only the sections a task needs, through the CLI and MCP.
 
 [Install](#install-and-launch) · [See an example](#example) · [Benchmarks](#benchmarks) · [Documentation](#documentation)
 
 <h2 id="install-and-launch"><img alt="Install and launch" src="docs/assets/headings/h2-install-and-launch.svg" height="44"></h2>
 
-Install prebuilt binaries from [GitHub Releases](https://github.com/Helix128/hypercompact/releases) and enable hooks for **Claude Code**, **Codex CLI**, and **Antigravity** in two commands (no Go required):
+Install the prebuilt binaries from [GitHub Releases](https://github.com/Helix128/hypercompact/releases) and turn on the hooks. No Go toolchain needed.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/Helix128/hypercompact/main/scripts/install-release.sh | sh
 hypercomp install
 ```
 
-Add `$HOME/.local/bin` to `PATH` if needed, then open `claude`, `codex`, or Antigravity as usual. Pass a client name (`hypercomp install claude|codex|agy`) to configure one client, `--scope project` for a single repo, or `--mode observe` to measure without compacting. Run `hypercomp update` anytime to update to the latest release. To build from source instead (Go 1.24+): `git clone https://github.com/Helix128/hypercompact.git && cd hypercompact && ./install.sh`. [Hook setup and commands](docs/hooks-cli.md) · [Claude Code](docs/claude-usage.md) · [Codex CLI](docs/codex-usage.md)
+Add `$HOME/.local/bin` to your `PATH` if it isn't there yet, then open `claude`, `codex` or Antigravity as usual.
+
+| To do this | Run |
+| --- | --- |
+| Configure a single client | `hypercomp install claude`, `codex` or `agy` |
+| Install for one repository only | `hypercomp install --scope project` |
+| Measure without compacting | `hypercomp install --mode observe` |
+| Update to the latest release | `hypercomp update` |
+
+To build from source instead, you need Go 1.24 or later:
+
+```sh
+git clone https://github.com/Helix128/hypercompact.git
+cd hypercompact && ./install.sh
+```
+
+> **Next:** [Hook setup and commands](docs/hooks-cli.md) · [Claude Code](docs/claude-usage.md) · [Codex CLI](docs/codex-usage.md)
+
+---
 
 <h2 id="example"><img alt="Example" src="docs/assets/headings/h2-example.svg" height="44"></h2>
 
-Suppose `pytest -v` prints 250 passing tests before 1 failure.
+Say `pytest -v` prints 250 passing tests before one failure.
 
-**Before** (what the tool prints):
+**Before**, what the tool prints:
 
 ```text
 tests/test_calc.py::test_regular_000 PASSED
@@ -29,7 +49,7 @@ tests/test_calc.py::test_regular_249 PASSED
 FAILED tests/test_calc.py::test_vip_discount_exact - AssertionError: expected 80 got 100
 ```
 
-**After** (what your agent sees):
+**After**, what your agent sees:
 
 ```text
 tests/test_calc.py::test_regular_000 PASSED
@@ -38,36 +58,66 @@ tests/test_calc.py::test_regular_249 PASSED
 FAILED tests/test_calc.py::test_vip_discount_exact - AssertionError: expected 80 got 100
 ```
 
+The failure stays intact. Only the passing noise is folded.
+
 <h3 id="how-recovery-works"><img alt="How recovery works" src="docs/assets/headings/h3-how-recovery-works.svg" height="32"></h3>
 
-You never have to memorize or type the hash. Hypercompact saves the exact original output on disk and puts that `hc-hooks show <id> --lines A:B` pointer directly inside the output the model reads. If the agent ever needs an omitted line on a later turn, it calls `hc-hooks show` for just that range instead of re-running the entire test suite.
+You never have to memorize or type the hash. The `hc-hooks show <id> --lines A:B` pointer sits inside the output the model reads, so on a later turn the agent can fetch just the omitted range instead of re-running the whole suite.
 
-Run `hypercomp status` or `hypercomp hooks stats` to see how many tool outputs were compacted and how many bytes were saved.
+To see how much was compacted and how many bytes it saved, run `hypercomp hooks stats`.
 
 <h3 id="what-gets-compacted"><img alt="What gets compacted" src="docs/assets/headings/h3-what-gets-compacted.svg" height="32"></h3>
 
-The hooks shorten repetitive build logs, passing test runs (even inside a failing test suite, while keeping every failure and stack trace intact), search results, JSON, and web output. A view must save at least 512 bytes and 20%. Non-test failures, diffs, file readers such as `cat` and `sed`, raw-output flags (`--nocapture`, `--verbose`), and interactive commands keep their original output. [Compaction pipeline](docs/compaction-pipeline.md)
+| Folded | Left untouched |
+| --- | --- |
+| Repetitive build logs | Non-test failures |
+| Passing tests, even inside a failing suite (every failure and stack trace stays) | Diffs |
+| Search results | File readers such as `cat` and `sed` |
+| JSON and web output | Raw-output flags (`--nocapture`, `--verbose`) and interactive commands |
+
+A folded view must save at least 512 bytes and 20%, or the original goes through as is. [Compaction pipeline](docs/compaction-pipeline.md)
+
+---
 
 <h2 id="benchmarks"><img alt="Benchmarks" src="docs/assets/headings/h2-benchmarks.svg" height="44"></h2>
 
-In local tests, Hypercompact reduced compacted tool output by **63.86%** and recovered every original exactly. In single-command Claude comparisons, all tasks passed (`8/8`) and Hypercompact used **21.1% fewer input tokens** with Opus 5.5 and **21.5% fewer** with Sonnet 5.5. In 4–6 turn long sessions on Sonnet 5.5, Hypercompact cut total estimated API cost by **40.7%** (`$0.1980` hooks + skill vs. `$0.3339` native, and **29.4% less** than Caveman full) and up to **53.6%** on 6-turn multi-tool triage. [See the results and trade-offs](docs/benchmark-costs.md).
+| Test | Result |
+| --- | --- |
+| Local recovery | Compacted tool output shrank by **63.86%**, and every original came back exactly |
+| Single commands, Claude | 8/8 tasks passed, with **21.1% fewer input tokens** on Opus 5.5 and **21.5% fewer** on Sonnet 5.5 |
+| Long sessions, Sonnet 5.5 (4–6 turns) | Estimated API cost down **40.7%** (`$0.1980` hooks + skill vs. `$0.3339` native) and **29.4%** below Caveman full |
+| 6-turn multi-tool triage | Cost down by up to **53.6%** |
+
+[Results and trade-offs](docs/benchmark-costs.md)
 
 ![Matched tool-output comparisons with task passes, input tokens and estimated API cost.](docs/assets/benchmark-tools.png)
 
+---
+
 <h2 id="optional-response-skill"><img alt="Optional response skill" src="docs/assets/headings/h2-optional-response-skill.svg" height="44"></h2>
 
-The [Hypercompact skill](skills/hypercompact/SKILL.md) guides concise, complete responses and complements the tool-output hooks. In matched skill evaluations, it passed **8/8** on Opus 5.5 (**60.5% fewer output tokens** vs native) and Sonnet 5.5 (**38.6% fewer**), and combining hooks + skill achieved the lowest cost on 6-turn multi-tool triage. [See the response skill results](docs/benchmark-costs.md#response-skills). It uses model-specific prompting guidance when the model is known and a general approach otherwise.
+The [Hypercompact skill](skills/hypercompact/SKILL.md) works on the other side of the conversation. The hooks shorten what the model reads, and the skill keeps what it writes concise and complete.
 
-To make the skill available in a project, copy `skills/hypercompact` into `.agents/skills/` for Codex or `.claude/skills/` for Claude Code. Start a new agent session and ask it to use the Hypercompact skill. [Skill installation](https://developers.openai.com/api/reference/cli)
+In matched skill evaluations it passed 8/8 on both models, with **60.5% fewer output tokens** than native on Opus 5.5 and **38.6% fewer** on Sonnet 5.5. Combined with the hooks, it gave the lowest cost on 6-turn multi-tool triage. It uses model-specific prompting guidance when it knows the model, and a general approach otherwise. [Skill results](docs/benchmark-costs.md#response-skills)
+
+To enable it in a project, copy `skills/hypercompact` into `.agents/skills/` for Codex or `.claude/skills/` for Claude Code. Start a new session and ask the agent to use the Hypercompact skill.
+
+---
 
 <h2 id="optional-launch-modes"><img alt="Optional launch modes" src="docs/assets/headings/h2-optional-launch-modes.svg" height="44"></h2>
 
 - **Claude hooks for one run.** `hypercomp claude --mode compact` supplies temporary hook settings. Use `--mode observe` to collect counters while Claude receives the original output. [Claude Code guide](docs/claude-usage.md#try-the-hooks-for-one-run)
-- **Codex API relay.** `hypercomp codex --profile api --mode compact -- exec "Run the tests"` starts a local Responses API relay for an API-key session. The relay measures provider usage and can compact eligible Cargo output. [Relay reference](docs/proxy.md)
+- **Codex API relay.** `hypercomp codex --profile api --mode compact -- exec "Run the tests"` starts a local Responses API relay for an API-key session. It measures provider usage and can compact eligible Cargo output. [Relay reference](docs/proxy.md)
+
+---
 
 <h2 id="documentation"><img alt="Documentation" src="docs/assets/headings/h2-documentation.svg" height="44"></h2>
 
-- [Hooks and plugins](docs/hooks-cli.md) for setup, recovery, and local state.
-- [Architecture](ARCHITECTURE.md) and the [compaction pipeline](docs/compaction-pipeline.md) for how tool results move through Hypercompact.
-- [Benchmarks](docs/benchmark-costs.md) for results, examples and cost estimates. [Evaluation](docs/compaction-evaluation.md) covers future testing and related research.
-- [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [GPL 3.0](LICENSE)
+| Read | For |
+| --- | --- |
+| [Hooks and plugins](docs/hooks-cli.md) | Setup, recovery and local state |
+| [Architecture](ARCHITECTURE.md) and [compaction pipeline](docs/compaction-pipeline.md) | How a tool result moves through Hypercompact |
+| [Benchmarks](docs/benchmark-costs.md) | Results, examples and cost estimates |
+| [Evaluation](docs/compaction-evaluation.md) | Future testing and related research |
+
+[Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [GPL 3.0](LICENSE)

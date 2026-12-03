@@ -1,5 +1,10 @@
 # Codex transport and compaction
 
+> [!NOTE]
+> This page mixes what has been tested (the transport smoke test) with what is planned (request policy, candidate techniques). Anything described as proposed or planned is not shipped yet.
+
+---
+
 ## Transport smoke test
 
 ```sh
@@ -8,9 +13,13 @@ python3 tests/codex_transport_smoke.py
 
 Under Codex CLI 0.172.0 on Linux x86-64, the CLI made three unmodified `POST /v1/responses` requests through a local relay to a simulated provider. It consumed SSE, ran two shell calls, and replayed the earlier tool result as a string in the last request. The fixture used fake credentials and synthetic usage. Live coverage of the official API and production compaction are planned. [Smoke fixture](../tests/codex_transport_smoke.py) · [Responses API](https://developers.openai.com/api/reference/resources/responses/methods/create)
 
+---
+
 ## Profile and cache behavior
 
 The proposed gateway uses an explicitly configured provider in a supported API-key flow. Native subscription sessions retain their original connection and authentication. Pin CLI version and transport in tests. GPT-5.4 and earlier have model-specific cache minimums and lifetime options. GPT-5.6 and later support the documented newer cache interface, including a 1,024-token minimum and 30-minute or 12-hour writes where available. GPT-6.2 Astra and Sol can append request-scoped `instructions` after input and have a documented 0.05× cache-read rate. Compare each model at the same effort and provider configuration. [Prompt caching](https://developers.openai.com/api/docs/guides/prompt-caching) · [Prefix continuity](https://developers.openai.com/api/docs/guides/keep-prefix-unchanged) · [Astra](https://developers.openai.com/api/docs/models/gpt-6.2-astra) · [Sol](https://developers.openai.com/api/docs/models/gpt-6.2-sol)
+
+---
 
 ## Request policy
 
@@ -26,7 +35,11 @@ The proposed gateway uses an explicitly configured provider in a supported API-k
 
 Keep opaque reasoning and signatures intact. Rewriting old results can invalidate both cached input and later reasoning. A divergent session fails locally before it forwards. [Prefix continuity](https://developers.openai.com/api/docs/guides/keep-prefix-unchanged) · [Native compaction](https://developers.openai.com/api/docs/guides/compaction) · [Codex tool context code](https://github.com/openai/codex/blob/main/codex-rs/core/src/tools/context.rs)
 
+---
+
 ## Candidate techniques
+
+These techniques are under consideration and research. None of them is implemented yet, and each needs validation before it ships.
 
 | Technique | Candidate and validation |
 | --- | --- |
@@ -40,6 +53,8 @@ Keep opaque reasoning and signatures intact. Rewriting old results can invalidat
 | Skills, Tool Search and output style | Run as source-side opt-in experiments. Skills retain required dependencies. Keep tool permissions and the literal output format of machine-readable calls. [SkillSeek](https://arxiv.org/abs/2609.38822) · [OpenAI Tool Search](https://developers.openai.com/api/docs/guides/tools-tool-search) · [ReWOO](https://arxiv.org/abs/2305.18323) |
 
 A view of 42 identical progress lines retains the first and last line, reports the 40 omitted lines and supplies the original ID and range. Recovery returns the exact bytes within the available original. Previously exposed results retain their original representations. The engine starts from strict parsing, tests offsets and invariants, compares alternatives from the same source, and persists decisions transactionally. Repository-provided command rules cross a trust boundary. [RTK advisory](https://github.com/rtk-ai/rtk/security/advisories/GHSA-fvvm-949w-qj4w)
+
+---
 
 ## Related evidence
 

@@ -2,6 +2,8 @@
 
 `hc-hooks` compacts eligible tool output as Claude Code, Codex CLI, and Antigravity run their installed hooks. `hc-proxy` applies the same recovery model to eligible tool results in Codex Responses API requests. The entry points differ, but both save the original before presenting a compact view. The clients and providers keep their own permission and history rules. [Hook setup](hooks-cli.md) · [Relay reference](proxy.md)
 
+---
+
 ## Process a tool result
 
 1. Pin the client, version, model, effort, catalog, writer and native compaction policy. Start a new model or unknown schema in observe mode.
@@ -11,6 +13,8 @@
 5. Commit originals and the exact views before showing an omission marker. Handle parallel results as a batch. Preserve the prior representation on replays and permit literal recovery through the client’s normal permissions.
 6. Continue with the provider’s native history and caching rules. Recognize only tested compaction boundaries. Keep a clean session as the recovery path when persisted state is lost.
 7. Record coverage, usage, retries, recoveries and task results. Disable a family when the agent cannot recover its evidence. Keep previously committed representations available.
+
+---
 
 ## Pick a view by purpose
 
@@ -23,6 +27,8 @@
 | Long auxiliary prose | Compare extractive evidence with summaries that cite recoverable originals. Preserve units, negations, requirements and unresolved facts. |
 | Live control, partial streams, signatures, unknown shapes | Preserve the native representation. |
 | History near its effective context limit | Use the provider’s native compaction. Evaluate explicit checkpoints at closed task boundaries while preserving open tool groups. |
+
+---
 
 ## Cache, history and cost
 

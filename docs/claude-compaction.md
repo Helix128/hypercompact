@@ -1,14 +1,18 @@
 # Claude integration design
 
-Hypercompact compacts eligible Claude Code hook output through `hc-hooks`; it does not provide a Messages API client. The [reference](claude-reference.md) documents the implemented hook contract. The [usage guide](claude-usage.md) covers installation, recovery and the local smoke test.
+Hypercompact compacts eligible Claude Code hook output through `hc-hooks`; it does not provide a Messages API client. The [reference](claude-reference.md) documents the implemented hook contract, and the [usage guide](claude-usage.md) covers installation, recovery and the local smoke test.
+
+---
 
 ## Surfaces and thinking
 
 | Surface | Treatment |
 | --- | --- |
-| Claude Code | Use the native `PostToolUse` hook and return `updatedToolOutput` in the tool’s original shape. `additionalContext` adds text and `updatedMCPToolOutput` applies to MCP. Native authentication and managed settings apply. Native telemetry may have already observed the original. [Hook contract](https://code.claude.com/docs/en/hooks#posttooluse) |
+| Claude Code | Use the native `PostToolUse` hook and return `updatedToolOutput` in the tool’s original shape. `additionalContext` adds text. For MCP tools, Hypercompact also returns `updatedToolOutput`, not `updatedMCPToolOutput`. Native authentication and managed settings apply. Native telemetry may have already observed the original. [Hook contract](https://code.claude.com/docs/en/hooks#posttooluse) |
 | First-party Messages | Project the first successful string `tool_result` for an attributed local call before sending it to `/v1/messages`. Keep result order and IDs. The caller owns tool execution and the full transcript. [Handling tool calls](https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls) |
 | Thinking | Echo assistant blocks as received, including empty signed thinking, redacted thinking and tool calls. Model families with preserved thinking bind blocks to their original prefix. [Thinking and tools](https://platform.claude.com/docs/en/build-with-claude/thinking-tool-workflows) · [Prefix checks](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks) |
+
+---
 
 ## Model profiles
 
@@ -22,6 +26,8 @@ These documented first-party cache limits and rates use the December 1, 2026 sna
 | Opus 4.6 | 4,096 tokens | Adaptive thinking. Manual thinking budgets are deprecated. |
 | Sonnet 4.6 | 1,024 tokens | Adaptive thinking. A stable 2,000-token prefix offers a useful contrast with Opus 4.6. |
 | Haiku 4.5 | 4,096 tokens | Manual thinking when configured. Use the dated model ID for attribution. |
+
+---
 
 ## Caching and long sessions
 

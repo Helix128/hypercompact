@@ -1,25 +1,61 @@
 # Security
 
-Hypercompact stores original tool output locally so it can be recovered after compaction. Treat that state as potentially sensitive: it may contain source code, command output, paths, or other data printed by tools.
+Hypercompact stores the original tool output on your machine so it can be recovered after compaction.
 
-## Local state protections
+> [!WARNING]
+> Treat that local state as sensitive. It can contain source code, command output, paths and anything else a tool printed.
 
-Hook state uses `$HC_HOOKS_STATE_DIR` when set, or `$XDG_STATE_HOME/hypercompact/hooks`. Codex relay state uses `$HC_CODEX_STATE_DIR` when set, or `$XDG_STATE_HOME/hypercompact/codex` (with the usual `$HOME/.local/state` fallback when `XDG_STATE_HOME` is unset).
+---
 
-The store creates private directories with mode `0700` and files with mode `0600`, checks ownership and permissions, opens state and lock files without following symlinks, and uses a nonblocking file lock to prevent concurrent session writers. It enforces a 64 MiB quota per session and removes closed sessions after 24 hours. State is scoped to a canonical workspace path and includes saved originals and replay decisions.
+## Local state
 
-To remove saved originals immediately, stop processes using Hypercompact and delete the relevant session directory under the configured state root. Session IDs are 32 lowercase hexadecimal characters. Deleting state prevents recovery of its saved output. The normal expiry cleanup removes old sessions.
+| Setting | Value |
+| --- | --- |
+| Hook state directory | `$HC_HOOKS_STATE_DIR`, or `$XDG_STATE_HOME/hypercompact/hooks` |
+| Codex relay state directory | `$HC_CODEX_STATE_DIR`, or `$XDG_STATE_HOME/hypercompact/codex` |
+| Fallback when `XDG_STATE_HOME` is unset | `$HOME/.local/state` |
+| Permissions | Directories `0700`, files `0600` |
+| Quota | 64 MiB per session |
+| Retention | Closed sessions are removed after 24 hours |
+
+The store also checks ownership and permissions, opens state and lock files without following symlinks, and takes a nonblocking file lock so two writers can't touch a session at once. State is scoped to a canonical workspace path and includes the saved originals and replay decisions.
+
+### Deleting saved output
+
+Stop any process that uses Hypercompact, then delete the session directory under the state root. Session IDs are 32 lowercase hexadecimal characters. Once deleted, that output can no longer be recovered. Normal expiry removes old sessions on its own.
+
+---
 
 ## Compaction and failure behavior
 
-Hook output is considered for compaction only when it is valid UTF-8 and between 4 KiB and 1 MiB, and the deterministic view saves at least 512 bytes and 20 percent. The command policy excludes nonzero exits, interactive commands and TTY tools, heredocs, background commands, multiline commands, sensitive inspection commands such as `git diff` and `git show`, direct file display commands such as `cat`, `head`, `tail`, and `sed`, and commands mentioning `hc-hooks`, `hypercomp`, or `hc-proxy`.
+Hook output is a candidate for compaction only when all of these hold:
 
-When `hc-hooks exec` cannot persist state, it fails open and returns the literal output. In API relay mode, loss or mismatch of transformed session state fails closed with HTTP 409 before the request is forwarded.
+- It is valid UTF-8 and between 4 KiB and 1 MiB.
+- The deterministic view saves at least 512 bytes and 20 percent.
+- The command policy allows it.
+
+The policy excludes:
+
+- interactive commands and TTY tools;
+- heredocs, background commands and multiline commands;
+- sensitive inspection commands such as `git diff` and `git show`;
+- direct file display commands such as `cat`, `head`, `tail` and `sed`;
+- commands that mention `hc-hooks`, `hypercomp` or `hc-proxy`.
+
+A command that exits nonzero is not excluded outright. It gets the failing-test view, which folds only passing test lines and keeps every failure and stack trace.
+
+If `hc-hooks exec` can't persist state, it fails open and returns the literal output. In API relay mode the opposite applies: if the transformed session state is lost or doesn't match, the relay fails closed with HTTP 409 before anything is forwarded.
+
+---
 
 ## API relay boundary
 
-`hc-proxy` defaults to `https://api.openai.com/v1`. Its upstream URL validation permits HTTPS only for `api.openai.com` and HTTP only for loopback hosts. The local relay binds to `127.0.0.1` on an operating-system assigned port and uses a random bearer token for local requests. Do not expose the relay or its token to untrusted processes.
+`hc-proxy` defaults to `https://api.openai.com/v1`. Upstream URL validation allows HTTPS only for `api.openai.com` and HTTP only for loopback hosts.
+
+The local relay binds to `127.0.0.1` on a port the operating system picks, and uses a random bearer token for local requests. Don't expose the relay or its token to untrusted processes.
+
+---
 
 ## Reporting a vulnerability
 
-This repository does not currently document a private vulnerability reporting channel or a security response policy. Avoid posting exploit details or sensitive data in a public issue. Contact the repository maintainer privately to arrange a reporting channel before sharing those details.
+This repository doesn't document a private reporting channel or a security response policy yet. Please don't post exploit details or sensitive data in a public issue. Contact the maintainer privately first to agree on a channel.

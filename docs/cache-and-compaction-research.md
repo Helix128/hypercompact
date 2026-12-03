@@ -1,43 +1,57 @@
-# Prompt Compaction & Provider Cache Research
+# Prompt compaction and provider cache research
 
-Long-running coding agents pay twice for context: once in raw input tokens and again when history edits invalidate a provider's prefix/KV cache. This note summarizes provider-specific caching rules and recent (2025–2026) research on cache-aware compaction.
+Long-running coding agents pay for context twice: once as raw input tokens, and again when an edit to the history breaks the provider's prefix cache. This note collects each provider's caching rules and the recent (2025–2026) research on cache-aware compaction.
 
-## Provider Caching Mechanics
+---
 
-| Provider | Trigger & Granularity | Minimum Floor | Write vs. Read Economics | Primary Cache-Busters |
+## How providers cache
+
+| Provider | Trigger and granularity | Minimum | Write vs. read cost | What breaks the cache |
 | --- | --- | --- | --- | --- |
-| **Anthropic Claude** | Explicit breakpoints (up to 4) + automatic top-level `cache_control` | 512 tokens (Claude 5.5) | 5m TTL: `1.25x` write, `0.05x–0.1x` read (breaks even on read #1); 1h TTL: `2x` write (breaks even in ~2 reads) | Mutating `tools` -> `system` -> `messages` prefix; toggling 5m/1h TTL mid-session; timestamps/whitespace before breakpoints |
-| **OpenAI GPT / Codex** | Automatic prefix caching | 1,024 tokens (+128-token blocks on block-aligned models) | ~50%+ read discount; 5–10m inactivity TTL (up to 1h off-peak) | Reordering tool JSON schemas; dynamic metadata near Token 0; static prefix hovering near 1,024 tokens |
-| **Google Gemini** | Implicit prefix caching + explicit `caches.create()` | 2,048 (2.5) to 4,096 (Gemini 4) tokens | Up to 95% read discount; rolling in-memory TTL up to 24h | Changing `thinking_level` / thinking budget; toggling `response_schema` (JSON mode); reordering non-deferred tools |
+| Anthropic Claude | Up to 4 explicit breakpoints, plus automatic top-level `cache_control` | 512 tokens (Claude 5.5) | 5m TTL: `1.25x` write, `0.05x–0.1x` read, so it pays off on the first read. 1h TTL: `2x` write, pays off in about 2 reads. | Changing the `tools` → `system` → `messages` prefix, switching between 5m and 1h TTL mid-session, timestamps or whitespace before a breakpoint |
+| OpenAI GPT / Codex | Automatic prefix caching | 1,024 tokens (plus 128-token blocks on block-aligned models) | Roughly 50% or more off reads. Inactivity TTL of 5–10m, up to 1h off-peak. | Reordering tool JSON schemas, dynamic metadata near token 0, a static prefix sitting close to 1,024 tokens |
+| Google Gemini | Implicit prefix caching, plus explicit `caches.create()` | 2,048 (2.5) to 4,096 (Gemini 4) tokens | Up to 95% off reads. Rolling in-memory TTL of up to 24h. | Changing `thinking_level` or the thinking budget, toggling `response_schema` (JSON mode), reordering non-deferred tools |
 
-### Provider-Specific Optimization Rules
+### Rules for each provider
 
-1. **Anthropic Claude:**
-   - Keep the strict prefix hierarchy immutable: `tools` → `system` → append-only `messages`.
-   - Pick one TTL (`5m` for interactive loops, `1h` for sparse/background tasks) and never toggle it mid-session.
-   - Monitor `cache_read_input_tokens` vs. `cache_creation_input_tokens` on every turn; a sudden `0` read indicates a mutated prefix.
-2. **OpenAI / Codex:**
-   - Pad static instructions + tool schemas safely past **1,152–1,280 tokens** so minor variations never drop below the 1,024-token floor.
-   - Freeze tool array ordering and JSON key serialization across turns.
-   - Push all volatile fields (timestamps, turn counters, user query) to the tail of the prompt.
-3. **Google Gemini:**
-   - Use deferred tool loading (`defer_loading: true` / `tool_search`) for large tool catalogs so the static prefix stays small and stable.
-   - Keep `system_instruction`, `generation_config`, `thinking_level`, and `response_schema` constant within a cached session.
-   - Cluster requests sharing a prefix close together in time to avoid rolling in-memory eviction.
+**Anthropic Claude**
 
-## Key Research Papers (2025–2026)
+- Keep the prefix order fixed: `tools`, then `system`, then append-only `messages`.
+- Pick one TTL and stick with it: `5m` for interactive loops, `1h` for sparse or background work.
+- Watch `cache_read_input_tokens` against `cache_creation_input_tokens` every turn. A sudden read of `0` means the prefix changed.
 
-- **Cache-Aware Prompt Compression (CAPC)** — *Song, Jul 2026* ([arXiv](https://arxiv.org/abs/2607.12161v5) / two-tier API cost model): Proves that query-aware text compressors invalidate prefix caches on every turn, often *increasing* total API bills. Proposes query-agnostic compression combined with explicit cache-control breakpoints and tier-preserving compression ratios.
-- **Cache Engineering for Agents (AKV)** — *Fu et al., Oct 2026*: Shows that rewriting text history forces expensive server-side re-prefills, and introduces explicit KV operations (`drop`, `repos`) in a stateful serving engine to preserve cache reuse across tool loops.
-- **Practical Online KV Cache Compaction for LLM Agents** — *Liu et al., Aug 2026*: Demonstrates the *delayed-utility* problem—evicting tokens immediately after a tool call harms later turns that need an overlooked detail. Boundary/proxy compaction shrinks KV footprint by ~80% while retaining accuracy.
-- **StepKV: Step-Aware KV Cache Compression** — *Aug 2026*: Replaces flat token pruning with step-level retention units so early tool observations remain intact for downstream reasoning continuity.
-- **ReCAP: Persistent Context Graphs** — *Yang et al., Sep 2026*: Replaces costly LLM-based summarization with a persistent dependency graph of message importance, cutting compaction latency by ~95%.
-- **SealKV & Contexture** — *Nov–Dec 2026*: Co-designs low-bit trellis-coded KV quantization (`SealKV`, up to 6.6× memory reduction) and multi-tenant runtime eviction (`Contexture`) at the serving layer.
-- **Foundations already tracked:** *Token Reduction Is Not Cost Reduction*, *Context Has a Price*, *CompactionBench*, *The Complexity Trap*, and *LLMLingua* (see [Evaluating compaction](compaction-evaluation.md#related-research)).
+**OpenAI / Codex**
 
-## Design Implications for Hypercompact
+- Pad static instructions and tool schemas past **1,152–1,280 tokens**, so small variations never drop below the 1,024-token floor.
+- Freeze the tool array order and the JSON key serialization across turns.
+- Push volatile fields (timestamps, turn counters, the user query) to the end of the prompt.
 
-1. **Ingestion-time folding beats retroactive rewriting:** Compacting tool output *before* it enters the message array (via `hc-hooks`) keeps every prior turn byte-identical, preserving Token-0 prefix caches across Anthropic, OpenAI, and Gemini.
-2. **Lossless recovery solves delayed utility:** Saving the exact original on disk (`hc-hooks show --lines`) eliminates the failure mode identified by Liu et al. and *StepKV*—the model never loses an early observation permanently, and only pays to inspect lines it later needs.
-3. **Selective failing-test compaction:** Folding `PASSED` / `... ok` lines even when a test suite exits non-zero cuts noise without hiding failures or stacktraces, closing the gap on debug loops while staying deterministic.
-4. **Next-stage `hc-proxy` cache optimizations:** Canonicalize tool-definition JSON key order, avoid mutating `thinking_level` / `response_schema` / TTL markers mid-session, ensure static prefixes clear each provider's minimum token floor, and surface `cache_read / total_input` hit ratios in `hc-hooks stats`.
+**Google Gemini**
+
+- Load large tool catalogs lazily (`defer_loading: true` or `tool_search`) so the static prefix stays small and stable.
+- Keep `system_instruction`, `generation_config`, `thinking_level` and `response_schema` constant within a cached session.
+- Group requests that share a prefix close together in time, to avoid rolling in-memory eviction.
+
+---
+
+## Key papers (2025–2026)
+
+| Paper | What it found |
+| --- | --- |
+| *Cache-Aware Prompt Compression (CAPC)*, Song, Jul 2026 ([arXiv](https://arxiv.org/abs/2607.12161v5)) | Query-aware compressors invalidate prefix caches on every turn and can raise the total bill. Proposes query-agnostic compression with explicit cache-control breakpoints. |
+| *Cache Engineering for Agents (AKV)*, Fu et al., Oct 2026 | Rewriting text history forces expensive server-side re-prefills. Adds explicit KV operations (`drop`, `repos`) to a stateful serving engine so tool loops keep their cache. |
+| *Practical Online KV Cache Compaction for LLM Agents*, Liu et al., Aug 2026 | Names the delayed-utility problem: evicting tokens right after a tool call hurts later turns that need an overlooked detail. Boundary and proxy compaction cut KV footprint by about 80% with accuracy intact. |
+| *StepKV*, Aug 2026 | Replaces flat token pruning with step-level retention units, so early tool observations survive for later reasoning. |
+| *ReCAP*, Yang et al., Sep 2026 | Swaps LLM-based summarization for a persistent graph of message importance, cutting compaction latency by about 95%. |
+| *SealKV* and *Contexture*, Nov–Dec 2026 | Low-bit trellis-coded KV quantization (`SealKV`, up to 6.6× less memory) paired with multi-tenant runtime eviction (`Contexture`) at the serving layer. |
+
+Earlier work we already track: *Token Reduction Is Not Cost Reduction*, *Context Has a Price*, *CompactionBench*, *The Complexity Trap* and *LLMLingua*. [Related research](compaction-evaluation.md#related-research)
+
+---
+
+## What this means for Hypercompact
+
+1. **Fold at ingestion, not afterwards.** Compacting tool output before it enters the message array (through `hc-hooks`) leaves every earlier turn byte-identical, so prefix caches survive on Anthropic, OpenAI and Gemini.
+2. **Lossless recovery answers delayed utility.** Because the exact original stays on disk (`hc-hooks show --lines`), the model never permanently loses an early observation. It pays only for the lines it later needs. That is the failure Liu et al. and *StepKV* describe.
+3. **Fold passing tests even when the suite fails.** Folding `PASSED` and `... ok` lines in a non-zero run trims noise without hiding failures or stack traces, which helps debug loops and stays deterministic.
+4. **Next for `hc-proxy`.** Canonicalize tool-definition JSON key order, avoid changing `thinking_level`, `response_schema` or TTL markers mid-session, make sure static prefixes clear each provider's minimum, and show `cache_read / total_input` hit ratios in `hc-hooks stats`.

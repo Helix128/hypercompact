@@ -1,19 +1,37 @@
 # Architecture
 
-Installed hooks call `hc-hooks` when the client emits a lifecycle event. For Codex API-key sessions, `hc-proxy` can instead compact eligible output in the outgoing Responses API request. Both paths use the same compaction and session rules. The filesystem, agent protocols, and HTTP relay sit in adapters at the edge. [Client setup](README.md#install-and-launch)
+Hypercompact has two entry points that share the same compaction and session rules:
+
+- **Hooks.** The client calls `hc-hooks` whenever it emits a lifecycle event.
+- **Relay.** For Codex API-key sessions, `hc-proxy` compacts eligible output inside the outgoing Responses API request.
+
+The filesystem, agent protocols and HTTP relay live in adapters at the edge, so the core stays free of I/O. [Client setup](README.md#install-and-launch)
+
+---
 
 ## Package layout
 
-- [`internal/domain/compact`](internal/domain/compact/fold.go) folds recognized output into deterministic, reversible views.
-- [`internal/domain/policy`](internal/domain/policy/command.go) decides which commands may be compacted or wrapped.
-- [`internal/domain/session`](internal/domain/session/state.go) defines session identity, state, projection decisions, history, and statistics.
-- [`internal/application/hooks`](internal/application/hooks/hooks.go) coordinates command wrapping, output projection, events, recovery lookup, and statistics.
-- [`internal/application/proxy`](internal/application/proxy/coordinator.go) coordinates request and response handling through its codec and store interfaces.
-- [`internal/adapters/storage/fs`](internal/adapters/storage/fs/store.go) persists session data and implements session storage.
-- [`internal/adapters/protocol/claude`](internal/adapters/protocol/claude/hooks.go), [`codex`](internal/adapters/protocol/codex/hooks.go), and [`agy`](internal/adapters/protocol/agy/hooks.go) parse each hook format and shape its response. [`internal/adapters/protocol/responses`](internal/adapters/protocol/responses/codec.go) inspects and patches Responses API JSON. `internal/adapters/protocol/strictjson` provides strict JSON support.
-- [`internal/adapters/hookenv`](internal/adapters/hookenv/hooks.go) opens and locates hook sessions. [`internal/adapters/runner`](internal/adapters/runner/exec.go) executes wrapped commands. [`internal/adapters/installer`](internal/adapters/installer/install.go) installs hook configuration.
-- [`internal/adapters/httpproxy`](internal/adapters/httpproxy/relay.go) handles local HTTP and upstream transport. [`internal/adapters/cli/hookscli`](internal/adapters/cli/hookscli/cli.go) and [`proxycli`](internal/adapters/cli/proxycli/cli.go) provide the command line interfaces.
-- [`cmd/hc-hooks`](cmd/hc-hooks/main.go) and [`cmd/hc-proxy`](cmd/hc-proxy/main.go) are composition roots.
+| Layer | Package | Role |
+| --- | --- | --- |
+| Domain | [`internal/domain/compact`](internal/domain/compact/fold.go) | Folds recognized output into deterministic, reversible views |
+| | [`internal/domain/policy`](internal/domain/policy/command.go) | Decides which commands may be compacted or wrapped |
+| | [`internal/domain/session`](internal/domain/session/state.go) | Session identity, state, projection decisions, history and statistics |
+| Application | [`internal/application/hooks`](internal/application/hooks/hooks.go) | Command wrapping, output projection, events, recovery lookup and statistics |
+| | [`internal/application/proxy`](internal/application/proxy/coordinator.go) | Request and response handling through its codec and store interfaces |
+| Adapters | [`internal/adapters/storage/fs`](internal/adapters/storage/fs/store.go) | Persists session data and implements session storage |
+| | [`protocol/claude`](internal/adapters/protocol/claude/hooks.go), [`codex`](internal/adapters/protocol/codex/hooks.go), [`agy`](internal/adapters/protocol/agy/hooks.go) | Parse each hook format and shape its response |
+| | [`protocol/responses`](internal/adapters/protocol/responses/codec.go) | Inspects and patches Responses API JSON |
+| | `protocol/strictjson` | Strict JSON support |
+| | [`hookenv`](internal/adapters/hookenv/hooks.go) | Opens and locates hook sessions |
+| | [`runner`](internal/adapters/runner/exec.go) | Executes wrapped commands |
+| | [`installer`](internal/adapters/installer/install.go) | Installs hook configuration |
+| | [`httpproxy`](internal/adapters/httpproxy/relay.go) | Local HTTP and upstream transport |
+| | [`cli/hookscli`](internal/adapters/cli/hookscli/cli.go), [`cli/proxycli`](internal/adapters/cli/proxycli/cli.go) | Command line interfaces |
+| Entry points | [`cmd/hc-hooks`](cmd/hc-hooks/main.go), [`cmd/hc-proxy`](cmd/hc-proxy/main.go) | Composition roots |
+
+All adapter paths above are under `internal/adapters/`.
+
+---
 
 ## Dependency direction
 
@@ -45,11 +63,13 @@ flowchart TD
     cli --> apphooks
 ```
 
-Within the project, domain packages import other domain packages, and application packages import from the domain and application layers. The import test enforces those rules and rejects direct imports of `os`, `os/exec`, `syscall`, and `net/http` in both layers. Adapters implement the ports that application use cases consume. [Import test](internal/arch_test.go)
+Domain packages import only other domain packages. Application packages import from the domain and application layers. An import test enforces both rules and rejects direct imports of `os`, `os/exec`, `syscall` and `net/http` in those layers. Adapters implement the ports that application use cases consume. [Import test](internal/arch_test.go)
+
+---
 
 ## Claude Code PostToolUse
 
-The diagram shows a successful Bash tool result. Other recognized tools follow the same projection path after their protocol-specific output is extracted.
+The diagram follows a successful Bash result. Other recognized tools take the same projection path once their protocol-specific output has been extracted.
 
 ```mermaid
 sequenceDiagram
@@ -68,9 +88,11 @@ sequenceDiagram
     Adapter-->>Claude: updatedToolOutput
 ```
 
+---
+
 ## Codex or AGY PreToolUse wrapper
 
-Codex and AGY expose different JSON shapes and response fields. Each adapter checks the event, then both use the shared policy and command runner format. The `agy` path uses the event working directory when identifying its session.
+Codex and AGY use different JSON shapes and response fields. Each adapter checks the event, then both share the same policy and command runner format. The `agy` path identifies its session from the event working directory.
 
 ```mermaid
 sequenceDiagram
@@ -99,9 +121,11 @@ sequenceDiagram
     end
 ```
 
+---
+
 ## hc-proxy relay
 
-The local relay authenticates the client, asks the application coordinator to validate and prepare request JSON, forwards it upstream, then records a completed response. In compact mode, lost transformed state produces a conflict response.
+The local relay authenticates the client, asks the application coordinator to validate and prepare the request JSON, forwards it upstream, then records the completed response. In compact mode, losing the transformed state produces a conflict response.
 
 ```mermaid
 sequenceDiagram
@@ -131,4 +155,4 @@ sequenceDiagram
     end
 ```
 
-The filesystem store preserves the session JSON format. Recovery verifies saved views against the original output, and relay replay preserves bytes outside the projected fields. [Session model](internal/domain/session/state.go) · [Responses codec](internal/adapters/protocol/responses/request.go)
+The filesystem store keeps the session JSON format stable. Recovery checks saved views against the original output, and relay replay preserves every byte outside the projected fields. [Session model](internal/domain/session/state.go) · [Responses codec](internal/adapters/protocol/responses/request.go)

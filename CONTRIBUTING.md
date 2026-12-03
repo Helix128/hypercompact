@@ -1,10 +1,15 @@
 # Contributing
 
-Hypercompact's two main paths are installed hooks and the optional Codex API relay. Use the tests for the path you changed, and include the user-visible behavior in your pull request. [Architecture](ARCHITECTURE.md)
+Hypercompact has two main paths: the installed hooks and the optional Codex API relay. Run the tests for the path you changed, and describe the user-visible behavior in your pull request. [Architecture](ARCHITECTURE.md)
+
+> [!IMPORTANT]
+> Read [AGENTS.md](AGENTS.md) before working. Never use or invoke Antigravity from Codex or Claude, whether through a shell, a tool, an intermediary or its credentials. The first `hc-proxy` phase covers Codex CLI and the Responses API, so run `python3 tests/codex_transport_smoke.py` before changing proxy transport.
+
+---
 
 ## Build and verify
 
-Run the following from the repository root with Go 1.24 or later.
+From the repository root, with Go 1.24 or later:
 
 ```sh
 go build ./...
@@ -13,7 +18,7 @@ go vet ./...
 ./install.sh /tmp/hypercompact-bin
 ```
 
-The installer puts all three commands in the selected directory. The Codex and Claude smoke tests need the respective CLI on `PATH`. They use loopback fixtures.
+The installer puts all three commands in the directory you choose. The smoke tests run against loopback fixtures. They take the matching binary as an argument, except `codex_transport_smoke.py`, which needs the Codex CLI on `PATH`:
 
 ```sh
 python3 tests/claude_code_smoke.py /tmp/hypercompact-bin/hypercomp
@@ -22,21 +27,27 @@ python3 tests/hooks_smoke.py /tmp/hypercompact-bin/hypercomp
 python3 tests/codex_transport_smoke.py
 ```
 
-For local hook measurements, run `python3 tests/hooks_bench.py /tmp/hypercompact-bin/hc-hooks`. This benchmark uses synthetic hook events. Both the benchmark and the hook smoke test exercise the Antigravity adapter using local fixtures.
+For local hook measurements, run `python3 tests/hooks_bench.py /tmp/hypercompact-bin/hc-hooks`. It feeds synthetic hook events, and both the benchmark and the hook smoke test exercise the Antigravity adapter through local fixtures.
+
+---
 
 ## Adding a compactor
 
-Compaction must preserve the original output for recovery. Keep transformations deterministic: recovery verifies the saved decision by recomputing its view. Add or update focused tests in the package that owns the compaction logic, including unchanged or ineligible input cases. Preserve the existing eligibility gates and fail-open behavior of `hc-hooks exec`.
+Every compactor must keep the original output recoverable. Recovery recomputes the saved decision to verify it, so transformations have to be deterministic.
+
+- Add or update focused tests in the package that owns the logic, including unchanged and ineligible inputs.
+- Keep the existing eligibility gates.
+- Keep the fail-open behavior of `hc-hooks exec`.
+
+---
 
 ## Pull request checklist
 
-- Explain the problem and the smallest behavior change that solves it.
-- Add tests for new non-trivial behavior and update affected documentation.
-- Run the relevant Go checks and smoke tests available in your environment.
-- Do not include secrets, session state, or generated benchmark output unless the change specifically requires it.
+- [ ] Explain the problem and the smallest behavior change that solves it.
+- [ ] Add tests for new non-trivial behavior and update the affected documentation.
+- [ ] Run the relevant Go checks and the smoke tests available in your environment.
+- [ ] Leave out secrets, session state and generated benchmark output, unless the change needs them.
 
-## Repository instructions
+---
 
-Read [AGENTS.md](AGENTS.md) before working. Never use or invoke Antigravity from Codex or Claude, including through a shell, tool, intermediary, or its credentials. The first `hc-proxy` phase covers Codex CLI and the Responses API. Run `python3 tests/codex_transport_smoke.py` before changing proxy transport.
-
-See [Architecture](ARCHITECTURE.md) for the package boundaries and [GPL 3.0](LICENSE) for the project license.
+See [Architecture](ARCHITECTURE.md) for package boundaries and [GPL 3.0](LICENSE) for the license.

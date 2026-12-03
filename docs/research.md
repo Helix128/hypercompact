@@ -1,10 +1,14 @@
 # Research notes
 
-Start with a tracked fixture and one question. Record the revision, test conditions, results, and next decision so another contributor can reproduce the run. The existing hook and relay benchmarks cover tool-output compaction. Skill retrieval and long-session checkpoints are separate experiments with open questions. [Existing measurements and protocol](compaction-evaluation.md)
+Start with a tracked fixture and one question. Record the revision, test conditions, results and next decision, so another contributor can reproduce the run.
+
+The existing hook and relay benchmarks cover tool-output compaction. Skill retrieval and long-session checkpoints are separate experiments, and both are still open. [Existing measurements and protocol](compaction-evaluation.md)
+
+---
 
 ## Skills and retrieval
 
-Can an on-demand selector surface the skills a task needs without increasing the cost of solving it? Test lexical search first. Then check whether expanding explicit dependencies helps when the task needs a skill whose description has little overlap with the prompt. The command interface is a proposal. [Agent Skills specification](https://agentskills.io/specification) · [Proposed `hc-skills` design](hc-skills.md)
+Can an on-demand selector surface the skills a task needs without increasing the cost of solving it? The MCP server already provides lexical (BM25) search with `skill_search` and on-demand loading with `skill_open`. The open question is whether expanding explicit dependencies on top of it helps when a task needs a skill whose description has little overlap with the prompt. Dependency expansion is not implemented yet. [Agent Skills specification](https://agentskills.io/specification)
 
 ### Prepare the fixtures
 
@@ -32,6 +36,8 @@ Report task passes, required skills retrieved, irrelevant skills exposed, correc
 
 Retain dependency expansion for a larger trial if it finds more required dependencies on held-out tasks within the same budget and preserves task success. If lexical search misses relevant skills, inspect those failures before adding embeddings or a reranker. The small pilot helps choose what to test next. Use a larger corpus before making a general performance claim.
 
+---
+
 ## Context techniques
 
 ### Deferred tool definitions
@@ -42,9 +48,13 @@ Test whether deferred discovery reduces input while still finding rare tools. Gi
 
 Test a scripted multi-turn task with known facts that the final step needs. Compare native history management with a checkpoint at a closed task boundary. Check whether the agent retains the relevant file revisions, exact commands, constraints, and unresolved work. Count the summary, rereads, lost cache reuse, and time to resume. Use deterministic tool-output folding as a reference when evaluating learned compression. [Compaction pipeline](compaction-pipeline.md#cache-history-and-cost) · [CompactionBench](https://www.microsoft.com/en-us/research/publication/benchmarking-long-horizon-agent-context-compaction-with-compactionbench/) · [LLMLingua](https://arxiv.org/abs/2310.05736)
 
+---
+
 ## Caveman comparison
 
 Start with the [published benchmark results](benchmark-costs.md) and their per-attempt data. For a new run, pin the client, model, effort, workspace, verifier, and versions of both projects. Compare native execution and equivalent tool-output integrations. When evaluating response skills, compare them separately and also measure any combined setup. Verify that the intended wrapper and recovery path were active and report the observed transformation counts. Compare input, output, cache usage, latency, and retries per task, alongside exact passes and failures. [Benchmark overview](benchmark-costs.md) · [Benchmark protocol](compaction-evaluation.md#benchmark-protocol)
+
+---
 
 ## Record a run
 

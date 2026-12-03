@@ -1,7 +1,7 @@
 # Hypercompact and Caveman
 
-The benchmark results now live in one place. See [tool-output compaction](benchmark-costs.md#tool-output-compaction) and [response skills](benchmark-costs.md#response-skills) in the [benchmark overview](benchmark-costs.md) for current matched comparisons.
+The Caveman comparison now lives in the main benchmark page, so there is one set of numbers to keep current.
 
-## Where each approach led
-
-See the [benchmark overview](benchmark-costs.md) for per-model passes, token counts, and estimated API costs across hooks and response skills.
+- [Tool-output compaction](benchmark-costs.md#tool-output-compaction): matched hook comparisons.
+- [Response skills](benchmark-costs.md#response-skills): matched skill comparisons.
+- [Where each approach wins](benchmark-costs.md#where-each-approach-wins): per-model passes, token counts and estimated API cost, with the cases where Caveman comes out ahead.

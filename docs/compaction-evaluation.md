@@ -2,6 +2,8 @@
 
 A useful benchmark checks whether an assistant can finish its task as well as how much it reads and writes. For the tests already run, see the [benchmark results](benchmark-costs.md).
 
+---
+
 ## What to test next
 
 The current live tests use short, repeatable tasks. Longer coding sessions can reveal different problems, such as an assistant needing a detail that appeared much earlier. Future tests should include real coding work, long sessions, structured data and tasks where output should stay unchanged.
@@ -12,6 +14,8 @@ Record input and output tokens, cache use, time, extra calls and recovery. Inclu
 
 Cache state also matters. A model can reuse text it has already read, often at a different rate. Compare runs with similar cache conditions and explain when that information is unavailable. The [results guide](benchmark-costs.md#how-to-read-the-results) explains the estimates used in our results.
 
+---
+
 ## Related research
 
 These studies explore different approaches and workloads. Their results provide ideas for future tests rather than direct measurements of Hypercompact.
@@ -20,6 +24,8 @@ These studies explore different approaches and workloads. Their results provide 
 - **Caveman benchmarks.** Caveman's authors report results for their own tasks and configurations. [CaveBench](https://docs.caveman.so/caveman/benchmarks) · [Trim-2](https://github.com/JuliusBrussee/caveman/blob/main/benchmarks/trim2-bench/results/claude-REPORT.md)
 - **Long sessions.** Some compression approaches work differently as a conversation grows. [CompactionBench](https://www.microsoft.com/en-us/research/publication/benchmarking-long-horizon-agent-context-compaction-with-compactionbench/) · [The Complexity Trap](https://arxiv.org/abs/2508.21433) · [What Does Context Compression Cost an Agent?](https://arxiv.org/abs/2608.16370)
 - **Finding the right information.** An assistant needs to locate and use the right tools and context after compression. [Anthropic Tool Search](https://www.anthropic.com/research/advanced-tool-use) · [Factory's evaluation](https://factory.com/news/evaluating-compression) · [ContextBench](https://arxiv.org/abs/2602.05892)
+
+---
 
 ## Benchmark protocol
 
