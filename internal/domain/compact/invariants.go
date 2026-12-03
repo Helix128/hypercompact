@@ -67,7 +67,7 @@ func VerifyProtectedInvariants(original, view string) InvariantReport {
 	checkAll("exit-status", invExitCode.FindAllString(normOriginal, -1))
 	checkAll("errors", extractMatchingLines(normOriginal, invErrorLine))
 	checkAll("warnings", extractMatchingLines(normOriginal, invWarningLine))
-	checkAll("file-paths", extractGroup1(normOriginal, invFilePath))
+	checkAll("file-paths", withoutRatios(extractGroup1(normOriginal, invFilePath)))
 	checkAll("line-col", invLineCol.FindAllString(normOriginal, -1))
 	checkAll("symbols", invSymbol.FindAllString(normOriginal, -1))
 	checkAll("ids", invID.FindAllString(normOriginal, -1))
@@ -96,6 +96,20 @@ func extractMatchingLines(text string, re *regexp.Regexp) []string {
 		line = strings.TrimRight(line, "\r")
 		if line != "" && re.MatchString(line) {
 			out = append(out, strings.TrimSpace(line))
+		}
+	}
+	return out
+}
+
+var invRatio = regexp.MustCompile(`^[0-9]+(?:/[0-9]+)+$`)
+
+// withoutRatios drops all-digit matches such as progress counters ("3/120"),
+// which the path pattern captures but are not file paths.
+func withoutRatios(paths []string) []string {
+	out := paths[:0:0]
+	for _, p := range paths {
+		if !invRatio.MatchString(p) {
+			out = append(out, p)
 		}
 	}
 	return out

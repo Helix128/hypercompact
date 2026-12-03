@@ -1,6 +1,7 @@
 package compact
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -105,5 +106,22 @@ func TestExistingFoldOnlyWhenNoCodec(t *testing.T) {
 	unverified.Verified = false
 	if got := Select([]Candidate{lit, fold, unverified}, 1, approved, cost); got.Kind != ExistingFold {
 		t.Fatalf("unverified codec should not block fold, got %q", got.Kind)
+	}
+}
+
+func TestProgressCountersAreNotProtectedPaths(t *testing.T) {
+	var b strings.Builder
+	for i := 1; i <= 120; i++ {
+		fmt.Fprintf(&b, "[%d/120] Compiling module_%d\n", i, i)
+	}
+	original := b.String()
+	view := "[1/120] Compiling module_1\n[hypercompact: omitted 118 lines]\n[120/120] Compiling module_120\n"
+	for _, v := range VerifyProtectedInvariants(original, view).Violations {
+		if v.Class == "file-paths" {
+			t.Fatalf("progress counter treated as a path: %+v", v)
+		}
+	}
+	if VerifyProtectedInvariants("see src/main.go\n", "see\n").Passed {
+		t.Fatal("real paths must stay protected")
 	}
 }
