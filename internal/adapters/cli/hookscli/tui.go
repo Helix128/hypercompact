@@ -250,13 +250,11 @@ func (m *installTUIModel) render() string {
 	bot := ansiDim + "╰" + strings.Repeat("─", innerWidth+2) + "╯" + ansiReset
 
 	b.WriteString(top + "\n")
-	header := ansiMintB + "◆ Hypercompact" + ansiReset + "  " + ansiWhiteB + "Interactive Installer" + ansiReset
+	header := ansiMintB + "◆ hypercompact" + ansiReset
 	b.WriteString(boxLine(header, innerWidth) + "\n")
-	sub := ansiDim + "Reversible tool-output compaction, MCP skills & lifecycle hooks" + ansiReset
-	b.WriteString(boxLine(sub, innerWidth) + "\n")
 	b.WriteString(sep + "\n")
 
-	b.WriteString(boxLine(ansiWhiteB+"Agents (hooks + MCP)"+ansiReset, innerWidth) + "\n")
+	b.WriteString(boxLine(ansiWhiteB+"Agents"+ansiReset, innerWidth) + "\n")
 	for i, a := range m.agents {
 		pointer := "  "
 		if i == m.cursor {
@@ -287,7 +285,6 @@ func (m *installTUIModel) render() string {
 	}
 
 	b.WriteString(boxLine("", innerWidth) + "\n")
-	b.WriteString(boxLine(ansiWhiteB+"Options"+ansiReset, innerWidth) + "\n")
 
 	// Skill row
 	skillIdx := len(m.agents)
@@ -299,7 +296,7 @@ func (m *installTUIModel) render() string {
 	if m.installSkill {
 		skillBox = ansiMintB + "[x]" + ansiReset
 	}
-	b.WriteString(boxLine(fmt.Sprintf("%s%s %sInstall Hypercompact skill%s %s(SKILL.md)%s", skillPtr, skillBox, ansiWhiteB, ansiReset, ansiDim, ansiReset), innerWidth) + "\n")
+	b.WriteString(boxLine(fmt.Sprintf("%s%s %sSkill%s %s(SKILL.md)%s", skillPtr, skillBox, ansiWhiteB, ansiReset, ansiDim, ansiReset), innerWidth) + "\n")
 
 	// Mode row
 	modeIdx := len(m.agents) + 1
@@ -307,7 +304,7 @@ func (m *installTUIModel) render() string {
 	if m.cursor == modeIdx {
 		modePtr = ansiMintB + "▸ " + ansiReset
 	}
-	b.WriteString(boxLine(fmt.Sprintf("%s%sMode:%s  %s%s%s %s(Space to toggle compact/observe)%s", modePtr, ansiWhiteB, ansiReset, ansiMintB, m.mode, ansiReset, ansiDim, ansiReset), innerWidth) + "\n")
+	b.WriteString(boxLine(fmt.Sprintf("%s%sMode:%s  %s%s%s", modePtr, ansiWhiteB, ansiReset, ansiMintB, m.mode, ansiReset), innerWidth) + "\n")
 
 	// Scope row
 	scopeIdx := len(m.agents) + 2
@@ -315,10 +312,127 @@ func (m *installTUIModel) render() string {
 	if m.cursor == scopeIdx {
 		scopePtr = ansiMintB + "▸ " + ansiReset
 	}
-	b.WriteString(boxLine(fmt.Sprintf("%s%sScope:%s %s%s%s %s(Space to toggle user/project)%s", scopePtr, ansiWhiteB, ansiReset, ansiMintB, m.scope, ansiReset, ansiDim, ansiReset), innerWidth) + "\n")
+	b.WriteString(boxLine(fmt.Sprintf("%s%sScope:%s %s%s%s", scopePtr, ansiWhiteB, ansiReset, ansiMintB, m.scope, ansiReset), innerWidth) + "\n")
+
+	if !m.hasAvailableAgent() {
+			m.cancelled = true
+			return true
+		}
+		if len(m.selectedAgents()) == 0 {
+			m.warning = "Select at least one installed agent (or press q to cancel)."
+			return false
+		}
+		m.confirmed = true
+		return true
+	case "q", "esc", "ctrl+c":
+		m.cancelled = true
+		return true
+	}
+	return false
+}
+
+func visibleLen(s string) int {
+	n := 0
+	inEsc := false
+	for _, r := range s {
+		if inEsc {
+			if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') {
+				inEsc = false
+			}
+			continue
+		}
+		if r == '\033' {
+			inEsc = true
+			continue
+		}
+		n++
+	}
+	return n
+}
+
+func boxLine(content string, width int) string {
+	pad := width - visibleLen(content)
+	if pad < 0 {
+		pad = 0
+	}
+	return ansiDim + "│" + ansiReset + " " + content + strings.Repeat(" ", pad) + " " + ansiDim + "│" + ansiReset
+}
+
+func (m *installTUIModel) render() string {
+	const innerWidth = 64
+	var b strings.Builder
+
+	top := ansiDim + "╭" + strings.Repeat("─", innerWidth+2) + "╮" + ansiReset
+	sep := ansiDim + "├" + strings.Repeat("─", innerWidth+2) + "┤" + ansiReset
+	bot := ansiDim + "╰" + strings.Repeat("─", innerWidth+2) + "╯" + ansiReset
+
+	b.WriteString(top + "\n")
+	header := ansiMintB + "◆ hypercompact" + ansiReset
+	b.WriteString(boxLine(header, innerWidth) + "\n")
+	b.WriteString(sep + "\n")
+
+	b.WriteString(boxLine(ansiWhiteB+"Agents"+ansiReset, innerWidth) + "\n")
+	for i, a := range m.agents {
+		pointer := "  "
+		if i == m.cursor {
+			pointer = ansiMintB + "▸ " + ansiReset
+		}
+		if !a.status.BinaryFound {
+			line := fmt.Sprintf("%s%s[—] %-12s (%s not in PATH)%s", pointer, ansiDim, a.label, a.status.Agent, ansiReset)
+			b.WriteString(boxLine(line, innerWidth) + "\n")
+			continue
+		}
+		box := ansiDim + "[ ]" + ansiReset
+		if a.selected {
+			box = ansiMintB + "[x]" + ansiReset
+		}
+		meta := a.status.Version
+		if meta == "" {
+			meta = a.status.Agent + " found"
+		}
+		if len(meta) > 22 {
+			meta = meta[:22]
+		}
+		badge := ""
+		if a.status.Installed {
+			badge = " " + ansiCyan + "· active (" + a.status.Mode + ")" + ansiReset
+		}
+		line := fmt.Sprintf("%s%s %s%-12s%s %s(%s)%s%s", pointer, box, ansiWhiteB, a.label, ansiReset, ansiDim, meta, ansiReset, badge)
+		b.WriteString(boxLine(line, innerWidth) + "\n")
+	}
+
+	b.WriteString(boxLine("", innerWidth) + "\n")
+
+	// Skill row
+	skillIdx := len(m.agents)
+	skillPtr := "  "
+	if m.cursor == skillIdx {
+		skillPtr = ansiMintB + "▸ " + ansiReset
+	}
+	skillBox := ansiDim + "[ ]" + ansiReset
+	if m.installSkill {
+		skillBox = ansiMintB + "[x]" + ansiReset
+	}
+	b.WriteString(boxLine(fmt.Sprintf("%s%s %sSkill%s %s(SKILL.md)%s", skillPtr, skillBox, ansiWhiteB, ansiReset, ansiDim, ansiReset), innerWidth) + "\n")
+
+	// Mode row
+	modeIdx := len(m.agents) + 1
+	modePtr := "  "
+	if m.cursor == modeIdx {
+		modePtr = ansiMintB + "▸ " + ansiReset
+	}
+	b.WriteString(boxLine(fmt.Sprintf("%s%sMode:%s  %s%s%s", modePtr, ansiWhiteB, ansiReset, ansiMintB, m.mode, ansiReset), innerWidth) + "\n")
+
+	// Scope row
+	scopeIdx := len(m.agents) + 2
+	scopePtr := "  "
+	if m.cursor == scopeIdx {
+		scopePtr = ansiMintB + "▸ " + ansiReset
+	}
+	b.WriteString(boxLine(fmt.Sprintf("%s%sScope:%s %s%s%s", scopePtr, ansiWhiteB, ansiReset, ansiMintB, m.scope, ansiReset), innerWidth) + "\n")
 
 	// MCP always-on row
-	mcpLine := fmt.Sprintf("  %s[✓]%s %sMCP server (hypercompact-skills)%s %s· always included%s", ansiMint, ansiReset, ansiWhiteB, ansiReset, ansiDim, ansiReset)
+	mcpLine := fmt.Sprintf("  %s[✓]%s %sMCP server%s %s· always on%s", ansiMint, ansiReset, ansiWhiteB, ansiReset, ansiDim, ansiReset)
 	b.WriteString(boxLine(mcpLine, innerWidth) + "\n")
 
 	if !m.hasAvailableAgent() {
@@ -330,7 +444,7 @@ func (m *installTUIModel) render() string {
 	}
 
 	b.WriteString(sep + "\n")
-	footer := ansiDim + "↑/↓ move  Space toggle  a all  Enter install  q cancel" + ansiReset
+	footer := ansiDim + "↑↓ move · space toggle · a all · enter install · q quit" + ansiReset
 	b.WriteString(boxLine(footer, innerWidth) + "\n")
 	b.WriteString(bot + "\n")
 	return b.String()

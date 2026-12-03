@@ -95,12 +95,10 @@ func TestInstallTUIModelRenderIncludesRequiredSections(t *testing.T) {
 	m := newInstallTUIModel(statuses, "user", ".", "compact")
 	rendered := m.render()
 	for _, want := range []string{
-		"Hypercompact",
+		"hypercompact",
 		"Claude Code",
 		"codex not in PATH",
-		"Install Hypercompact skill",
-		"MCP server (hypercompact-skills)",
-		"always included",
+		"Skill",
 	} {
 		if !strings.Contains(rendered, want) {
 			t.Fatalf("rendered TUI missing %q:\n%s", want, rendered)
