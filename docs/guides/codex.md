@@ -10,15 +10,11 @@ codex
 
 If `hypercomp` is missing, run [the installer](../../README.md#install-and-launch) first. The default is user scope and compact mode. Use `--scope project` to write to the current checkout's `.codex/hooks.json`. [Hook setup and commands](../reference/hooks-cli.md)
 
----
-
 ## How the hook works
 
 The `PreToolUse` hook rewrites the command input of eligible shell calls so that `hc-hooks exec` can capture their output. The wrapper runs the command and returns a shorter view when the command succeeds and the view clears the savings threshold. If the Codex sandbox stops the wrapper from saving the original, it prints the literal output instead.
 
 Compacted results include an `hc-hooks show` command. Run it from the same workspace. For hook counters, use `hypercomp hooks stats --agent codex`. [Recovery and local state](../reference/hooks-cli.md#local-state-and-verification)
-
----
 
 ## Optional API relay
 
@@ -29,23 +25,19 @@ hypercomp codex --profile api --mode observe -- exec "Run cargo test"
 hypercomp codex --profile api --mode compact -- exec "Run cargo test"
 ```
 
-| Mode | What it does |
-| --- | --- |
-| `observe` | Records eligible output and provider usage without changing the request body |
-| `compact` | Shortens attributed, successful `cargo build`, `cargo check` or `cargo test` output |
+In `observe` mode, the relay records eligible output and provider usage without touching the request body. In `compact` mode, it shortens attributed, successful `cargo build`, `cargo check`, or `cargo test` output, saves the originals before forwarding, and reuses the exact same bytes when Codex replays the history. Plain `hypercomp codex` takes the native path and launches Codex as usual. [Relay commands, state and replay rules](../reference/proxy.md)
 
-In compact mode the relay saves the originals before forwarding a compacted result, and reuses the same bytes when Codex replays it. Plain `hypercomp codex` takes the native path and launches Codex as usual. [Relay commands, state and replay rules](../reference/proxy.md)
+Hooks and the API relay keep separate artifact stores, so they use different recovery and stats commands:
 
-Hooks and the relay use different recovery commands:
+```sh
+# Hook sessions
+hc-hooks show ID
+hypercomp hooks stats --agent codex
 
-| What you need | Hook sessions | API relay sessions |
-| --- | --- | --- |
-| Recover output | `hc-hooks show ID` | `hc-proxy show ID --session SESSION_ID` |
-| Read counters | `hypercomp hooks stats --agent codex` | `hc-proxy stats --session SESSION_ID` |
-
-Use the ID from the recovery marker. The relay prints its session ID to stderr at launch.
-
----
+# API relay sessions (session ID is printed to stderr at launch)
+hc-proxy show ID --session SESSION_ID
+hc-proxy stats --session SESSION_ID
+```
 
 ## Verify locally
 
@@ -57,8 +49,6 @@ python3 tests/codex_transport_smoke.py
 python3 tests/codex_proxy_smoke.py /tmp/hypercompact-bin/hypercomp
 python3 tests/hooks_smoke.py /tmp/hypercompact-bin/hypercomp
 ```
-
----
 
 ## Benchmarks
 

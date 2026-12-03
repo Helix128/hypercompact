@@ -8,22 +8,11 @@ hypercomp hooks status
 claude
 ```
 
-If `hypercomp` is missing, run [the installer](../../README.md#install-and-launch) first. The hook installer keeps your existing settings and only adds Hypercompact's entries.
-
-| Option | Effect |
-| --- | --- |
-| `--scope project` | Installs into the current project's `.claude/settings.json` |
-| `--mode observe` | Counts eligible results but keeps them literal |
-
-[Scope and commands](../reference/hooks-cli.md)
-
----
+If `hypercomp` is missing, run [the installer](../../README.md#install-and-launch) first. The hook installer keeps your existing settings and only adds Hypercompact's entries. Pass `--scope project` to write into the current project's `.claude/settings.json` instead of user settings, or `--mode observe` to count eligible results while keeping them literal. See [scope and commands](../reference/hooks-cli.md).
 
 ## What Claude sees
 
 After a tool runs, the `PostToolUse` hook can swap eligible output for a shorter view. For Bash it changes the recognized stdout field and leaves stderr alone. The hook also handles supported search, web and MCP output. Claude Code still runs the tools and applies its own permissions. [Hook contract](../reference/claude-hooks.md)
-
----
 
 ## Try the hooks for one run
 
@@ -35,8 +24,6 @@ hypercomp claude --mode observe
 ```
 
 The launcher passes temporary `PreToolUse`, `PostToolUse`, `PreCompact` and `PostCompact` settings through Claude Code's `--settings` flag. It's handy for testing the hook or comparing modes. Plain `hypercomp claude` opens Claude Code as usual.
-
----
 
 ## Recover output
 
@@ -50,8 +37,6 @@ hypercomp hooks stats --agent claude
 ```
 
 Use the reference from your own result. Line ranges start at 1 and include both endpoints. [Local state and verification](../reference/hooks-cli.md#local-state-and-verification)
-
----
 
 ## Verification and measurement
 
