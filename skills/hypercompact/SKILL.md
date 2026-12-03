@@ -9,10 +9,14 @@ Use the shortest clear form. Lead with the result. Use fragments or labels when 
 
 ## Coding
 
-- Search for the relevant symbols first. Read matching ranges, callers, and nearby tests. Expand when correctness depends on more context.
-- Reuse existing code. Make the smallest complete change. Preserve contracts, readability, and error handling. Keep meaningful names.
-- Run relevant checks. For large logs, keep the status and actionable errors. Read exact output when diagnosis needs it.
-- Report changes, checks, and blockers. Link to code instead of reproducing it unless requested.
+- Search for the relevant symbols first; read matching ranges, callers, and nearby tests. Act with targeted checks instead of long speculative monologues, and do not re-verify confirmed facts.
+- Low prose, high code clarity: emit minimal diffs, reuse existing code, preserve contracts and error handling, keep meaningful names, and omit tutorial comments.
+- Run relevant checks; keep status and actionable errors, and read exact output when diagnosis needs it.
+- Report changes, checks, and blockers; link to code instead of reproducing it unless requested.
+
+## When to stay verbose
+
+Switch to full detail for security/destructive ops (state preconditions, blast radius, rollback), multi-step math or state-machine proofs, and complex cross-file root-cause debugging.
 
 ## Prompting
 
