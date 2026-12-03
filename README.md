@@ -2,31 +2,68 @@
 
 **Hypercompact** cuts token waste for **Claude Code**, **Codex CLI**, and **Antigravity** without throwing information away.
 
-Test runs, build logs, search hits, and web pages are mostly noise. Hypercompact folds that noise before the model pays to read it and saves the exact original on disk. When the agent needs something that was skipped, it asks for just that slice. Skills load the same way: only the sections a task needs, through the CLI and MCP.
+Test runs, build logs, search hits, and web pages are mostly noise. Hypercompact folds that noise before the model pays to read it and saves the exact original on disk. When the agent needs something that was skipped, it asks for just that slice instead of running the command again. Skills load the same way: only the sections a task needs, through the CLI and MCP.
 
 [Install](#install-and-launch) · [See an example](#example) · [Benchmarks](#benchmarks) · [Documentation](#documentation)
 
 <h2 id="install-and-launch"><img alt="Install and launch" src="docs/assets/headings/h2-install-and-launch.svg" height="44"></h2>
 
-Install the prebuilt binaries from [GitHub Releases](https://github.com/Helix128/hypercompact/releases) and register the hooks:
+Download the prebuilt binaries from [GitHub Releases](https://github.com/Helix128/hypercompact/releases):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/Helix128/hypercompact/main/scripts/install-release.sh | sh
+```
+
+Register the hooks across your installed clients:
+
+```sh
 hypercomp install
 ```
 
 Add `$HOME/.local/bin` to your `PATH` if it isn't there yet, then open `claude`, `codex`, or Antigravity as usual.
 
-If you only want one client configured, pass `claude`, `codex`, or `agy` to `hypercomp install`. Add `--scope project` to write hooks only into the current repository, or `--mode observe` to measure savings without changing what the agent sees. Later, `hypercomp update` pulls the latest release.
+If you only want one client configured, pass its name (`claude`, `codex`, or `agy`):
 
-To build from source instead, you need Go 1.24 or later:
+```sh
+hypercomp install claude
+```
+
+To keep the hook config inside the current repository instead of your home directory, add `--scope project`:
+
+```sh
+hypercomp install --scope project
+```
+
+To measure how much output would be compacted without changing what the agent sees, use `--mode observe`:
+
+```sh
+hypercomp install --mode observe
+```
+
+When a new release ships, pull it with:
+
+```sh
+hypercomp update
+```
+
+<details>
+<summary>Build from source instead (requires Go 1.24+)</summary>
+
+Clone the repository:
 
 ```sh
 git clone https://github.com/Helix128/hypercompact.git
+```
+
+Build and install the binaries into your local bin directory:
+
+```sh
 cd hypercompact && ./install.sh
 ```
 
-For client-specific details, see the [Claude Code guide](docs/guides/claude.md), the [Codex CLI guide](docs/guides/codex.md), and the [Hooks CLI reference](docs/reference/hooks-cli.md).
+</details>
+
+For client-specific setup, see the [Claude Code guide](docs/guides/claude.md), the [Codex CLI guide](docs/guides/codex.md), and the [Hooks CLI reference](docs/reference/hooks-cli.md).
 
 <h2 id="example"><img alt="Example" src="docs/assets/headings/h2-example.svg" height="44"></h2>
 
@@ -55,9 +92,22 @@ The failure stays intact. Only the passing noise is folded.
 
 <h3 id="how-recovery-works"><img alt="How recovery works" src="docs/assets/headings/h3-how-recovery-works.svg" height="32"></h3>
 
+```mermaid
+flowchart LR
+    Out["Tool output"] --> Check{"Eligible & saves\n>= 512 B and 20%?"}
+    Check -- "No" --> Lit["Send original as-is"]
+    Check -- "Yes" --> Save["Save exact original\non disk (0600)"]
+    Save --> Fold["Send folded view +\nrecovery pointer"]
+    Fold -. "If agent needs more" .-> Rec["facts / search / around / show\nor MCP artifact_evidence"]
+```
+
 You never have to memorize or type the hash. The `hc-hooks show <id> --lines A:B` pointer sits right inside the output the model reads. On a later turn, the agent can fetch that exact range, or inspect the saved artifact progressively with `hc-hooks facts`, `search`, `around`, and the opt-in read-only MCP evidence tool instead of re-running the suite.
 
-To see how much was compacted and how many bytes it saved, run `hypercomp hooks stats`.
+To see how much was compacted and how many bytes it saved in your workspace, run:
+
+```sh
+hypercomp hooks stats
+```
 
 <h3 id="what-gets-compacted"><img alt="What gets compacted" src="docs/assets/headings/h3-what-gets-compacted.svg" height="32"></h3>
 
@@ -67,9 +117,11 @@ It leaves non-test failures, diffs, file readers such as `cat` and `sed`, raw-ou
 
 <h2 id="benchmarks"><img alt="Benchmarks" src="docs/assets/headings/h2-benchmarks.svg" height="44"></h2>
 
-In local recovery checks, compacted tool output shrank by **63.86%** and every original came back byte for byte. On single-command Claude evaluations, all setups passed 8/8 tasks with **21.1% fewer input tokens** on Opus 5.5 and **21.5% fewer** on Sonnet 5.5. Across 4–6 turn Sonnet 5.5 sessions, estimated API cost dropped **40.7%** (`$0.1980` with hooks and skill vs. `$0.3339` native, and **29.4%** below Caveman full), reaching up to **53.6%** lower cost on 6-turn multi-tool triage.
+In local `v0.2.0` recovery checks, compacted tool output shrank by **63.86%** (`221,952` to `80,211` bytes) with **100%** exact recovery and **9.30 ms** median latency. In the local 7-arm `v0.2.0` matrix (`o200k_base`, zero paid API calls), the opt-in router cut input tokens from `105,053` (`native`) down to `2,867` (`token-router`) and `3,712` (`full-router`).
 
-See [results and trade-offs](docs/benchmarks/results.md) for per-attempt traces and methodology.
+On live Claude runs (December 2, 2026), single-command setups passed 8/8 tasks with **21.1% fewer input tokens** on Opus 5.5 and **21.5% fewer** on Sonnet 5.5. Across 4–6 turn Sonnet 5.5 sessions, estimated API cost dropped **40.7%** (`$0.1980` with hooks and skill vs. `$0.3339` native, and **29.4%** below Caveman full), reaching up to **53.6%** lower cost on 6-turn multi-tool triage.
+
+See [results and trade-offs](docs/benchmarks/results.md) for all tables, per-attempt traces, and which live suites still await paid provider runs.
 
 ![Matched tool-output comparisons with task passes, input tokens and estimated API cost.](docs/assets/benchmark-tools.png)
 
@@ -79,13 +131,21 @@ The [Hypercompact skill](skills/hypercompact/SKILL.md) works on the other side o
 
 In matched skill evaluations it passed 8/8 on both models, with **60.5% fewer output tokens** than native on Opus 5.5 and **38.6% fewer** on Sonnet 5.5. Combined with the hooks, it gave the lowest cost on 6-turn multi-tool triage. It uses model-specific prompting guidance when it knows the model, and a general approach otherwise. More details in [skill results](docs/benchmarks/results.md#response-skills).
 
-To enable it in a project, copy `skills/hypercompact` into `.agents/skills/` for Codex or `.claude/skills/` for Claude Code. Start a new session and ask the agent to use the Hypercompact skill.
+To enable it in a project, copy `skills/hypercompact` into `.agents/skills/` for Codex or `.claude/skills/` for Claude Code, then ask the agent to use the Hypercompact skill.
 
 <h2 id="optional-launch-modes"><img alt="Optional launch modes" src="docs/assets/headings/h2-optional-launch-modes.svg" height="44"></h2>
 
-You can test Claude hooks for a single session with `hypercomp claude --mode compact` (or `--mode observe` to collect counters while Claude sees the original output); see the [Claude Code guide](docs/guides/claude.md#try-the-hooks-for-one-run).
+To test Claude hooks for a single session without changing persistent settings (see the [Claude Code guide](docs/guides/claude.md#try-the-hooks-for-one-run)):
 
-For API-key Codex sessions, `hypercomp codex --profile api --mode compact -- exec "Run the tests"` starts a loopback Responses API relay that records provider usage and compacts eligible Cargo output. Details live in the [relay reference](docs/reference/proxy.md).
+```sh
+hypercomp claude --mode compact
+```
+
+To run Codex against a loopback Responses API relay for an API-key session (see the [relay reference](docs/reference/proxy.md)):
+
+```sh
+hypercomp codex --profile api --mode compact -- exec "Run the tests"
+```
 
 Both `hc-hooks` and `hc-proxy` also support an opt-in cost-aware router (`--router` or `HC_ROUTER=1`, off by default) that scores versioned `codec/v1/*` representations against protected-invariant checks and anchored compaction checkpoints. See [context router status](docs/architecture/context-router.md).
 

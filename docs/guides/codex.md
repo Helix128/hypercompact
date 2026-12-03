@@ -2,54 +2,103 @@
 
 Install the hooks once, then run `codex` as usual. Codex keeps its own authentication and provider connection.
 
+Register the Codex hooks for your user account:
+
 ```sh
 hypercomp hooks install codex
+```
+
+Check that the hooks are active:
+
+```sh
 hypercomp hooks status
+```
+
+Launch Codex normally:
+
+```sh
 codex
 ```
 
-If `hypercomp` is missing, run [the installer](../../README.md#install-and-launch) first. The default is user scope and compact mode. Use `--scope project` to write to the current checkout's `.codex/hooks.json`. [Hook setup and commands](../reference/hooks-cli.md)
+If `hypercomp` is missing, run [the installer](../../README.md#install-and-launch) first. The default is user scope and compact mode. Use `--scope project` to write to the current checkout's `.codex/hooks.json`. See [hook setup and commands](../reference/hooks-cli.md).
 
 ## How the hook works
 
-The `PreToolUse` hook rewrites the command input of eligible shell calls so that `hc-hooks exec` can capture their output. The wrapper runs the command and returns a shorter view when the command succeeds and the view clears the savings threshold. If the Codex sandbox stops the wrapper from saving the original, it prints the literal output instead.
+Because Codex CLI hooks cannot directly rewrite a shell tool's output after it runs, Hypercompact's `PreToolUse` hook wraps eligible shell commands with `hc-hooks exec`. The wrapper runs the command, saves the original output to disk, and returns a shorter view when the command succeeds and clears the savings threshold. If Codex's read-only sandbox blocks the wrapper from saving the original, it falls back open and prints the literal output instead.
 
-Compacted results include an `hc-hooks show` command. Run it from the same workspace. For hook counters, use `hypercomp hooks stats --agent codex`. [Recovery and local state](../reference/hooks-cli.md#local-state-and-verification)
+Compacted results include an `hc-hooks show` command. Run it from the same workspace:
+
+```sh
+hc-hooks show 0123456789abcdef0123456789abcdef
+```
+
+To see hook counters for Codex:
+
+```sh
+hypercomp hooks stats --agent codex
+```
+
+See [recovery and local state](../reference/hooks-cli.md#local-state-and-verification) for state paths and permissions.
 
 ## Optional API relay
 
-Use the relay when you want provider usage counters, or want to test compaction inside the Responses API request. The launcher starts `hc-proxy` on loopback and points Codex at it for that session. Set `OPENAI_API_KEY`, or pass `--api-key-env VAR` to use another variable.
+Use the relay when you want provider token usage counters, or want to test compaction inside the Responses API request itself. The launcher starts `hc-proxy` on loopback and points Codex at it for that session. Set `OPENAI_API_KEY`, or pass `--api-key-env VAR` to use another variable.
+
+Run in `observe` mode to record eligible output and provider usage without changing the request body:
 
 ```sh
 hypercomp codex --profile api --mode observe -- exec "Run cargo test"
+```
+
+Run in `compact` mode to shorten attributed, successful `cargo build`, `cargo check`, or `cargo test` output (and save originals before forwarding so Codex replays stay byte-identical):
+
+```sh
 hypercomp codex --profile api --mode compact -- exec "Run cargo test"
 ```
 
-In `observe` mode, the relay records eligible output and provider usage without touching the request body. In `compact` mode, it shortens attributed, successful `cargo build`, `cargo check`, or `cargo test` output, saves the originals before forwarding, and reuses the exact same bytes when Codex replays the history. Plain `hypercomp codex` takes the native path and launches Codex as usual. [Relay commands, state and replay rules](../reference/proxy.md)
+Plain `hypercomp codex` takes the native path and launches Codex as usual. See [relay commands, state and replay rules](../reference/proxy.md).
 
-Hooks and the API relay keep separate artifact stores, so they use different recovery and stats commands:
+> [!NOTE]
+> Hooks and the API relay keep separate artifact stores. For relay sessions, use the `SESSION_ID` printed to stderr when the relay starts.
+
+Recover an artifact from an API relay session:
 
 ```sh
-# Hook sessions
-hc-hooks show ID
-hypercomp hooks stats --agent codex
-
-# API relay sessions (session ID is printed to stderr at launch)
 hc-proxy show ID --session SESSION_ID
+```
+
+Read counters for an API relay session:
+
+```sh
 hc-proxy stats --session SESSION_ID
 ```
 
 ## Verify locally
 
-The transport and proxy smoke tests run the real Codex CLI against loopback fixtures. The proxy test covers observe and compact modes, exact recovery, byte-identical replay, HTTP 429, cancellation and the guard for missing transformed state. The hooks smoke test covers command wrapping and the fallback to literal output under the read-only sandbox.
+The transport and proxy smoke tests run the real Codex CLI against loopback fixtures. First build the binaries into a temporary folder:
 
 ```sh
 ./install.sh /tmp/hypercompact-bin
+```
+
+Run the transport smoke test:
+
+```sh
 python3 tests/codex_transport_smoke.py
+```
+
+Run the proxy smoke test (observe, compact, recovery, replay, HTTP 429, cancellation, and state guards):
+
+```sh
 python3 tests/codex_proxy_smoke.py /tmp/hypercompact-bin/hypercomp
+```
+
+Run the hooks smoke test (command wrapping and read-only sandbox fallback):
+
+```sh
 python3 tests/hooks_smoke.py /tmp/hypercompact-bin/hypercomp
 ```
 
 ## Benchmarks
 
-See the [benchmark results](../benchmarks/results.md) for the Codex comparison, examples and estimated costs.
+See [benchmark results](../benchmarks/results.md) for the Codex comparison, examples, and estimated costs.
