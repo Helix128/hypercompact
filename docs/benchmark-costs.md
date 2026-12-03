@@ -79,16 +79,16 @@ Token prices are standard Claude API equivalents as of December 2, 2026. These r
 | Setup | Passed | Input tokens | Output tokens | Estimated API USD | Tool calls |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Native | 4/4 | 694,269 | 3,061 | $0.333923 | 8 |
-| Hypercompact hooks | 4/4 | 561,448 | 3,468 | $0.223916 | 8 |
+| Hypercompact hooks | 4/4 | 532,085 | 3,421 | $0.201399 | 8 |
 | Caveman shrink hook | 4/4 | 583,964 | 3,173 | $0.243587 | 8 |
-| Hypercompact hooks + skill | 4/4 | 573,763 | 2,501 | $0.220017 | 8 |
+| Hypercompact hooks + skill | 4/4 | 544,466 | 2,491 | $0.197971 | 8 |
 | Caveman hooks + skill | 4/4 | 650,980 | 2,673 | $0.280279 | 8 |
 
 ### Estimated API USD by scenario
 
 | Scenario | Native | Hypercompact hooks | Caveman shrink hook | Hypercompact hooks + skill | Caveman hooks + skill |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `debug-fix-retest` (4 turns) | $0.098614 | $0.080339 | **$0.056216** | $0.075143 | $0.065846 |
+| `debug-fix-retest` (4 turns) | $0.098614 | $0.057822 | $0.056216 | **$0.053097** | $0.065846 |
 | `omitted-line-recovery` (5 turns) | $0.073327 | **$0.044171** | $0.045631 | $0.046288 | $0.054104 |
 | `multi-tool-triage` (6 turns) | $0.121046 | $0.057348 | $0.100505 | **$0.056170** | $0.109511 |
 | `non-regression-control` (4 turns) | **$0.040936** | $0.042058 | $0.041235 | $0.042416 | $0.050818 |
@@ -101,10 +101,10 @@ The local suite feeds synthetic tool events to the Claude and Codex hooks and ve
 
 ## Where each approach wins
 
-- **Multi-tool long sessions and overall session cost (Hypercompact):** In the 4-scenario Sonnet 5.5 suite, Hypercompact cut total estimated cost by **34.1%** (`$0.2200` hooks + skill / `$0.2239` hooks vs. `$0.3339` native), outperforming Caveman (`$0.2436` hooks / `$0.2803` hooks + skill) and emitting the fewest output tokens overall (`2,501` vs. `2,673` for `caveman-full`). The widest gap appeared in `multi-tool-triage` (`$0.0562` vs. `$0.1005`), where Hypercompact compacted `cargo`, `rg`, and large JSON outputs together (`35,556` to `3,102` bytes) and amortized its concise skill prompt across 6 turns.
+- **Long multi-turn sessions across every workload (Hypercompact):** With `PreToolUse` failing-test folding enabled on Claude Code, Hypercompact won all three noisy multi-turn scenarios (`debug-fix-retest` `$0.0531`, `omitted-line-recovery` `$0.0442`, `multi-tool-triage` `$0.0562`), cutting total estimated cost by **40.7%** (`$0.1980` hooks + skill / `$0.2014` hooks vs. `$0.3339` native) and outperforming Caveman (`$0.2436` hooks / `$0.2803` hooks + skill) while emitting the fewest output tokens overall (`2,491` vs. `2,673` for `caveman-full`).
 - **Standalone response skills (Hypercompact):** Hypercompact's skill passed **8/8** on both Opus 5.5 and Sonnet 5.5 (vs. **7/8** for Caveman's skill), cut output tokens by **60.5%** on Opus and **38.6%** on Sonnet vs. native, and kept total cost below native on both models because its shorter instructions added far less input-token overhead.
 - **Lossless recovery and strict controls (Hypercompact):** In `omitted-line-recovery`, Hypercompact shrank a 21.7 KB log to 641 bytes and recovered line 210 via `hc-hooks show` without re-running `cargo`, while leaving `git diff`, short failures, and short outputs untouched in `non-regression-control`.
-- **Single-command fixtures and failing-test debugging (Caveman):** Caveman's shrink hook achieved lower cost on single-command Claude benchmarks (`$0.1057` vs. `$0.1790` on Opus; `$0.0499` vs. `$0.0787` on Sonnet) and in `debug-fix-retest` (`$0.0562` vs. `$0.0751` hooks + skill). On Claude Code, `PreToolUse` command rewrites apply before execution regardless of exit code, whereas `PostToolUse` hooks only run when a command exits `0` (failing commands fire `PostToolUseFailure`), so Caveman's `shrink` wrapper compressed Turn 1's failing `pytest -v` output while Hypercompact's `PostToolUse` hook only saw Turn 2's passing run.
+- **Single-command tool-output fixtures (Caveman):** On single-command Claude benchmarks (`tools-opus` `$0.1057` vs. `$0.1790`; `tools-sonnet` `$0.0499` vs. `$0.0787`), Caveman's shrink hook achieved lower cost on isolated 1-command runs where `caveman shrink` trimmed short/medium fixtures more aggressively without storing a recovery artifact.
 
 ## Reproduce
 

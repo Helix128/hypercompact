@@ -6,27 +6,14 @@ Hypercompact folds repetitive tool output for coding agents and saves the exact 
 
 ## Install and launch
 
-You need Go 1.24 or later and the client you want to use.
+Install prebuilt binaries from [GitHub Releases](https://github.com/Helix128/hypercompact/releases) and enable hooks for **Claude Code**, **Codex CLI**, and **Antigravity** in two commands (no Go required):
 
 ```sh
-git clone https://github.com/Helix128/hypercompact.git
-cd hypercompact
-./install.sh
-export PATH="$HOME/.local/bin:$PATH"
+curl -fsSL https://raw.githubusercontent.com/Helix128/hypercompact/main/scripts/install-release.sh | sh
+hypercomp install
 ```
 
-Or install prebuilt binaries from [GitHub Releases](https://github.com/Helix128/hypercompact/releases) without Go using [scripts/install-release.sh](scripts/install-release.sh):
-`./scripts/install-release.sh` (supports `--dry-run`, `HYPERCOMPACT_VERSION`, and `HYPERCOMPACT_INSTALL_DIR`).
-
-Install the hooks once, then open your client as usual.
-
-| Client | Set up once | Start a session |
-| --- | --- | --- |
-| [Claude Code](docs/claude-usage.md) | `hypercomp hooks install claude` | `claude` |
-| [Codex CLI](docs/codex-usage.md) | `hypercomp hooks install codex` | `codex` |
-| Antigravity | `hypercomp hooks install agy` | Open Antigravity in its official client. |
-
-The installer puts `hypercomp`, `hc-hooks`, and `hc-proxy` in `~/.local/bin`. Pass a directory to `./install.sh` to install elsewhere. The hooks default to user scope and compact mode. Use `--scope project` for one checkout or `--mode observe` to count eligible output while keeping it literal. [Hook setup and commands](docs/hooks-cli.md)
+Add `$HOME/.local/bin` to `PATH` if needed, then open `claude`, `codex`, or Antigravity as usual. Pass a client name (`hypercomp install claude|codex|agy`) to configure one client, `--scope project` for a single repo, or `--mode observe` to measure without compacting. To build from source instead (Go 1.24+): `git clone https://github.com/Helix128/hypercompact.git && cd hypercompact && ./install.sh`. [Hook setup and commands](docs/hooks-cli.md) · [Claude Code](docs/claude-usage.md) · [Codex CLI](docs/codex-usage.md)
 
 ## Example
 
@@ -55,7 +42,7 @@ The hooks can shorten repetitive build output, passing test logs, search results
 
 ## Benchmarks
 
-In local tests, Hypercompact reduced compacted tool output by **63.86%** and recovered every original exactly. In single-command Claude comparisons, all tasks passed (`8/8`) and Hypercompact used **21.1% fewer input tokens** with Opus 5.5 and **21.5% fewer** with Sonnet 5.5. In 4–6 turn long sessions on Sonnet 5.5, Hypercompact cut total estimated API cost by **34.1%** (`$0.2200` hooks + skill vs. `$0.3339` native) and up to **53.6%** on 6-turn multi-tool triage. [See the results and trade-offs](docs/benchmark-costs.md).
+In local tests, Hypercompact reduced compacted tool output by **63.86%** and recovered every original exactly. In single-command Claude comparisons, all tasks passed (`8/8`) and Hypercompact used **21.1% fewer input tokens** with Opus 5.5 and **21.5% fewer** with Sonnet 5.5. In 4–6 turn long sessions on Sonnet 5.5, Hypercompact cut total estimated API cost by **40.7%** (`$0.1980` hooks + skill vs. `$0.3339` native, and **29.4% less** than Caveman full) and up to **53.6%** on 6-turn multi-tool triage. [See the results and trade-offs](docs/benchmark-costs.md).
 
 ![Matched tool-output comparisons with task passes, input tokens and estimated API cost.](docs/assets/benchmark-tools.png)
 
