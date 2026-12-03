@@ -241,3 +241,115 @@ func BuildWrappedCommand(selfBin, agent, sessionID, callID, mode string, mergeSt
 func ValidAgent(a string) bool { return a == "claude" || a == "codex" || a == "agy" }
 
 func ValidMode(mode string) bool { return mode == "observe" || mode == "compact" }
+
+// persistentSubcommands lists invocations whose effect stays on disk after a
+// successful run, so their output can shrink to a status line plus a pointer.
+// An empty entry means the bare tool name qualifies.
+var persistentSubcommands = map[string][]string{
+	"npm":    {"install", "i", "ci", "add", "run build"},
+	"pnpm":   {"install", "i", "add", "run build", "build"},
+	"yarn":   {"", "install", "add", "build", "run build"},
+	"bun":    {"install", "i", "add", "run build"},
+	"pip":    {"install"},
+	"pip3":   {"install"},
+	"uv":     {"sync", "add", "pip install"},
+	"poetry": {"install", "add"},
+	"bundle": {"install"},
+	"cargo":  {"build", "fetch", "install"},
+	"go":     {"build", "install", "get", "mod download", "mod tidy"},
+	"make":   {"", "all", "build"},
+	"docker": {"build"},
+	"git":    {"add", "commit", "stash", "fetch", "pull", "push", "clone", "checkout", "switch"},
+}
+
+// PersistentEffect reports whether cmd is one simple invocation whose successful
+// effect persists on disk (dependency install, build, git add/commit). Verbose,
+// dry-run, piped or chained commands never qualify, nor does anything
+// CanCompactBashCommand rejects (diffs, cat/sed, raw test output).
+func PersistentEffect(cmd string) bool {
+	if !CanCompactBashCommand(cmd) || strings.ContainsAny(cmd, "<>`$") {
+		return false
+	}
+	segs := splitShellSegments(strings.TrimSpace(cmd))
+	if len(segs) != 1 {
+		return false
+	}
+	fields := strings.Fields(segs[0])
+	for len(fields) > 0 && isEnvAssign(fields[0]) {
+		fields = fields[1:]
+	}
+	if len(fields) == 0 {
+		return false
+	}
+	bin := baseCmdName(fields[0])
+	args := fields[1:]
+	if (bin == "python" || bin == "python3") && len(args) >= 2 && args[0] == "-m" && args[1] == "pip" {
+		bin, args = "pip", args[2:]
+	}
+	var words []string
+	for _, a := range args {
+		switch a {
+		case "-v", "-vv", "-vvv", "--verbose", "--dry-run", "-n":
+			return false
+		}
+		if !strings.HasPrefix(a, "-") {
+			words = append(words, a)
+		}
+	}
+	for _, sub := range persistentSubcommands[bin] {
+		want := strings.Fields(sub)
+		if len(want) == 0 {
+			if len(words) == 0 {
+				return true
+			}
+			continue
+		}
+		if len(words) >= len(want) && strings.Join(words[:len(want)], " ") == sub {
+			return true
+		}
+	}
+	return false
+}
+
+// UnwrapCommand returns the user's command from a BuildWrappedCommand line, or
+// cmd unchanged when it is not an hc-hooks exec wrapper.
+func UnwrapCommand(cmd string) string {
+	_, tail, ok := strings.Cut(cmd, " -- ")
+	if !ok || !strings.Contains(cmd, " exec --agent ") {
+		return cmd
+	}
+	var out, word strings.Builder
+	inSingle, inDouble, started := false, false, false
+	flush := func() {
+		if started {
+			if out.Len() > 0 {
+				out.WriteByte(' ')
+			}
+			out.WriteString(word.String())
+		}
+		word.Reset()
+		started = false
+	}
+	for i := 0; i < len(tail); i++ {
+		c := tail[i]
+		switch {
+		case inSingle && c == '\'':
+			inSingle = false
+		case inDouble && c == '"':
+			inDouble = false
+		case inSingle || inDouble:
+			word.WriteByte(c)
+		case c == '\'':
+			inSingle, started = true, true
+		case c == '"':
+			inDouble, started = true, true
+		case c == ' ':
+			flush()
+		default:
+			word.WriteByte(c)
+			started = true
+		}
+	}
+	flush()
+	return out.String()
+}

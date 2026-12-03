@@ -28,7 +28,16 @@ ARMS = (
     "caveman-hooks",
     "hypercompact-full",
     "caveman-full",
+    "hc-installed",
+    "native-noop-sessionstart",
 )
+# Closer to a real install than the --mode compact arms: plain `claude` with the project settings that
+# `hypercomp install claude --scope project` writes (SessionStart hook included).
+INSTALLED_ARM = "hc-installed"
+# Native Claude with a SessionStart hook that runs and injects nothing; isolates hook-launch overhead.
+NOOP_SESSIONSTART_ARM = "native-noop-sessionstart"
+CLAUDE_ONLY_ARMS = (INSTALLED_ARM, NOOP_SESSIONSTART_ARM)
+MIN_REPETITIONS = 5
 EVIDENCE_ARM = "hypercompact-evidence-mcp"
 HC_ARMS = ("hypercompact-hooks", "hypercompact-full", EVIDENCE_ARM)
 MCP_SERVER = "hypercompact-evidence"
@@ -508,6 +517,77 @@ def claude_evidence_calls(records: list[dict]) -> int:
     )
 
 
+def install_hc_project(work: Path, env: dict) -> None:
+    """Install Hypercompact hooks for Claude into the project directory (offline, no model call)."""
+    subprocess.run(["hypercomp", "install", "claude", "--scope", "project", "--dir", str(work)],
+                   cwd=work, env=env, check=True, capture_output=True, text=True)
+
+
+def write_noop_sessionstart(work: Path) -> Path:
+    path = work / "noop-sessionstart.json"
+    path.write_text(json.dumps({"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "true"}]}]}}))
+    return path
+
+
+def claude_version(records=()) -> str | None:
+    """Version from the stream-json init record if present, else `claude --version`; None when unavailable."""
+    for r in records:
+        if r.get("type") == "system" and r.get("claude_code_version"):
+            return r["claude_code_version"]
+    return _cli_version()
+
+
+_VERSION_CACHE = []
+
+
+def _cli_version() -> str | None:
+    if not _VERSION_CACHE:
+        try:
+            out = subprocess.run(["claude", "--version"], capture_output=True, text=True, timeout=20, stdin=subprocess.DEVNULL)
+            _VERSION_CACHE.append(out.stdout.strip() or None if out.returncode == 0 else None)
+        except (OSError, subprocess.TimeoutExpired):
+            _VERSION_CACHE.append(None)
+    return _VERSION_CACHE[0]
+
+
+def thinking_tokens(usage: dict):
+    """Thinking tokens only when usage reports them explicitly; never estimated (None otherwise)."""
+    details = usage.get("output_tokens_details") or {}
+    for value in (usage.get("thinking_tokens"), usage.get("reasoning_tokens"),
+                  details.get("thinking_tokens"), details.get("reasoning_tokens")):
+        if type(value) is int and value >= 0:
+            return value
+    return None
+
+
+def build_claude_command(arm: str, model: str, effort: str, prompt: str, idx: int, session_id: str,
+                         work: Path, caveman_prompt_file: Path, evidence_opts=()) -> list[str]:
+    launch = ["claude", "--model", model]
+    if arm in HC_ARMS:
+        launch = ["hypercomp", "claude", "--mode", "compact", "--model", model, "--"]
+    if arm == "hypercompact-full":
+        launch += ["--append-system-prompt-file", str(HYPERCOMPACT_SKILL)]
+    elif arm == "caveman-full":
+        launch += ["--append-system-prompt-file", str(caveman_prompt_file)]
+
+    # Isolation is unchanged except hc-installed, which loads only the project settings written by the install.
+    sources = "project" if arm == INSTALLED_ARM else ""
+    flags = [
+        "--setting-sources", sources, "--strict-mcp-config",
+        "--permission-mode", "bypassPermissions",
+        "--output-format", "stream-json", "--verbose",
+        "--effort", effort, "--max-turns", "6",
+        "--allowedTools", "Bash", "Read", "Edit",
+    ]
+    flags += evidence_opts
+    if arm in ("caveman-hooks", "caveman-full"):
+        flags += ["--settings", str(work / "caveman-hooks.json")]
+    elif arm == NOOP_SESSIONSTART_ARM:
+        flags += ["--settings", str(work / "noop-sessionstart.json")]
+    flags += ["--session-id", session_id] if idx == 1 else ["--resume", session_id]
+    return launch + flags + ["-p", prompt]
+
+
 def run_claude_session(arm: str, scenario_name: str, model: str, effort: str, rep: int,
                        caveman_skill_path: Path, caveman_hook_cmd: str, tokens: dict) -> dict:
     """Run one multi-turn Claude Code session using --session-id / --resume."""
@@ -533,39 +613,23 @@ def run_claude_session(arm: str, scenario_name: str, model: str, effort: str, re
         if arm == "caveman-full":
             caveman_prompt_file.write_text(_strip_frontmatter(caveman_skill_path) + "\n")
 
+        if arm == INSTALLED_ARM:
+            install_hc_project(work, env)
+        elif arm == NOOP_SESSIONSTART_ARM:
+            write_noop_sessionstart(work)
+
         evidence_opts = evidence_claude_options(evidence_server(work, env)) if arm == EVIDENCE_ARM else []
         session_id = str(uuid.uuid4())
         turn_rows = []
         replies = []
 
         for idx, turn in enumerate(scenario["turns"], start=1):
-            launch = ["claude", "--model", model]
-            if arm in HC_ARMS:
-                launch = ["hypercomp", "claude", "--mode", "compact", "--model", model, "--"]
-            if arm == "hypercompact-full":
-                launch += ["--append-system-prompt-file", str(HYPERCOMPACT_SKILL)]
-            elif arm == "caveman-full":
-                launch += ["--append-system-prompt-file", str(caveman_prompt_file)]
-
-            flags = [
-                "--setting-sources", "", "--strict-mcp-config",
-                "--permission-mode", "bypassPermissions",
-                "--output-format", "stream-json", "--verbose",
-                "--effort", effort, "--max-turns", "6",
-                "--allowedTools", "Bash", "Read", "Edit",
-            ]
-            flags += evidence_opts
-            if arm in ("caveman-hooks", "caveman-full"):
-                flags += ["--settings", str(work / "caveman-hooks.json")]
-            if idx == 1:
-                flags += ["--session-id", session_id]
-            else:
-                flags += ["--resume", session_id]
-            flags += ["-p", turn["prompt"]]
+            cmd = build_claude_command(arm, model, effort, turn["prompt"], idx, session_id,
+                                       work, caveman_prompt_file, evidence_opts)
 
             t0 = time.monotonic()
             try:
-                proc = subprocess.run(launch + flags, cwd=work, env=env, stdin=subprocess.DEVNULL,
+                proc = subprocess.run(cmd, cwd=work, env=env, stdin=subprocess.DEVNULL,
                                       capture_output=True, text=True, timeout=120)
             except subprocess.TimeoutExpired:
                 replies.append("")
@@ -596,6 +660,8 @@ def run_claude_session(arm: str, scenario_name: str, model: str, effort: str, re
                 "output_tokens": usage.get("output_tokens"),
                 "ephemeral_5m_input_tokens": cache_creation.get("ephemeral_5m_input_tokens"),
                 "ephemeral_1h_input_tokens": cache_creation.get("ephemeral_1h_input_tokens"),
+                "thinking_tokens": thinking_tokens(usage),
+                "claude_version": claude_version(records),
                 "passed": proc.returncode == 0 and not reply.get("is_error") and turn["check"](answer),
             }
             if all(isinstance(trow[k], int) for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")):
@@ -611,7 +677,7 @@ def run_claude_session(arm: str, scenario_name: str, model: str, effort: str, re
 
         sum_keys = (
             "input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens",
-            "output_tokens", "ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens", "total_input",
+            "output_tokens", "ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens", "total_input", "thinking_tokens",
         )
         totals = {
             k: sum(t[k] for t in turn_rows) if all(isinstance(t.get(k), int) for t in turn_rows) else None
@@ -632,7 +698,8 @@ def run_claude_session(arm: str, scenario_name: str, model: str, effort: str, re
             **totals,
             **details,
         }
-        if arm in HC_ARMS:
+        row["claude_version"] = next((t["claude_version"] for t in turn_rows if t.get("claude_version")), None)
+        if arm in HC_ARMS or arm == INSTALLED_ARM:
             row["hook_stats"] = _read_hc_stats("claude", work, env)
         if arm in ("caveman-hooks", "caveman-full"):
             row["caveman_replacement_emitted"] = caveman_evidence.exists()
@@ -679,6 +746,8 @@ def _parse_codex_turn(stdout_text: str) -> dict:
 def run_codex_session(arm: str, scenario_name: str, model: str, effort: str, rep: int,
                       caveman_skill_path: Path, caveman_hook_cmd: str, tokens: dict) -> dict:
     """Run one multi-turn Codex CLI session using exec + exec resume."""
+    if arm in CLAUDE_ONLY_ARMS:
+        raise SystemExit(f"arm {arm} is Claude-only")
     auth_src = Path.home() / ".codex" / "auth.json"
     if not auth_src.exists():
         raise SystemExit(f"missing {auth_src}; cannot run live Codex benchmark")
@@ -880,8 +949,10 @@ def main() -> int:
     parser.add_argument("--client", choices=("claude", "codex"), default="claude")
     parser.add_argument("--model")
     parser.add_argument("--effort", default="low")
-    parser.add_argument("--repetitions", type=int, default=1)
-    parser.add_argument("--arms", nargs="+", choices=(*ARMS, EVIDENCE_ARM), default=list(ARMS))
+    parser.add_argument("--repetitions", type=int, default=MIN_REPETITIONS,
+                        help=f"Repetitions per scenario/arm (default and recommended minimum: {MIN_REPETITIONS}).")
+    parser.add_argument("--arms", nargs="+", choices=(*ARMS, EVIDENCE_ARM), default=None,
+                        help="Default: all arms (Claude-only arms are skipped for --client codex).")
     parser.add_argument("--scenarios", nargs="+", choices=SCENARIOS, default=list(SCENARIOS))
     parser.add_argument("--caveman-skill", type=Path, default=Path.home() / ".agents/skills/caveman/SKILL.md")
     parser.add_argument("--caveman-hook-command", default=str(DEFAULT_CAVEMAN_HOOK))
@@ -899,6 +970,13 @@ def main() -> int:
         print(summarize_jsonl(args.summarize))
         return 0
 
+    if args.arms is None:
+        args.arms = [a for a in ARMS if args.client == "claude" or a not in CLAUDE_ONLY_ARMS]
+    if args.client == "codex" and set(args.arms) & set(CLAUDE_ONLY_ARMS):
+        parser.error(f"arms {', '.join(CLAUDE_ONLY_ARMS)} are Claude-only")
+    if args.repetitions < MIN_REPETITIONS:
+        print(f"warning: {args.repetitions} repetitions < {MIN_REPETITIONS}; results will not support comparisons",
+              file=sys.stderr)
     model = args.model or DEFAULT_MODELS[args.client]
     runner = run_claude_session if args.client == "claude" else run_codex_session
     rng = random.Random(args.seed)

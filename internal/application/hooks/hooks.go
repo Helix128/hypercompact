@@ -134,14 +134,67 @@ func Report(open Open) (session.Stats, bool) {
 	return st, true
 }
 
-// Show searches agents in order, preserving the first recoverable reference.
+// Show searches agents in order. A full ID returns the first hit; a prefix must
+// resolve in exactly one agent, and an ambiguity error is never swallowed.
 func Show(agents []string, ref, sessionID string, find func(string, string, string) (string, error)) (string, error) {
+	var found string
+	hits := 0
 	for _, agent := range agents {
-		if text, err := find(agent, ref, sessionID); err == nil {
+		text, err := find(agent, ref, sessionID)
+		if errors.Is(err, session.ErrAmbiguousRef) {
+			return "", err
+		}
+		if err != nil {
+			continue
+		}
+		if len(ref) == 32 {
 			return text, nil
 		}
+		found, hits = text, hits+1
 	}
-	return "", errors.New("reference unavailable")
+	switch hits {
+	case 0:
+		return "", errors.New("reference unavailable")
+	case 1:
+		return found, nil
+	}
+	return "", session.ErrAmbiguousRef
+}
+
+// FailureLog is an optional Handle capability that remembers non-zero shell exits.
+type FailureLog interface {
+	RecordFailure(command string, exit int) error
+	Failures() ([]session.Failure, error)
+}
+
+// RecordFailure stores one non-zero exit; it is best-effort and never blocks a hook.
+func RecordFailure(open Open, command string, exit int) {
+	if exit == 0 || command == "" {
+		return
+	}
+	s, err := open()
+	if err != nil {
+		return
+	}
+	defer s.Close()
+	if log, ok := s.(FailureLog); ok {
+		_ = log.RecordFailure(command, exit)
+	}
+}
+
+// Failures returns the recorded non-zero exits for a session, oldest first.
+func Failures(open Open) []session.Failure {
+	s, err := open()
+	if err != nil {
+		return nil
+	}
+	defer s.Close()
+	log, ok := s.(FailureLog)
+	if !ok {
+		return nil
+	}
+	out, _ := log.Failures()
+	return out
 }
 
 // Statistics selects one session or aggregates the hook counters across sessions.

@@ -13,6 +13,13 @@ Token prices use standard Claude API equivalents as of December 2, 2026 ([pricin
 - **Response skills:** Four tasks (an incident update, a developer diagnosis, an operator handoff, and a strict JSON reply) checked for key details and exact JSON formatting. Skill bodies are supplied directly as instructions, so these runs do not test client discovery.
 - **Long multi-turn sessions:** Four 4–6 turn scenarios on Claude Sonnet 5.5 with `--resume`: `debug-fix-retest` (failing pytest, edit `calc.py`, retest, JSON), `omitted-line-recovery` (21 KB Cargo log, follow-ups, recover line 210), `multi-tool-triage` (`cargo` + `rg` + JSON report, synthesis, JSON), and `non-regression-control` (`git diff` + failing check + short check, JSON).
 
+### Limitations of these numbers
+
+- **Cache TTL pricing:** Estimated USD prices cache writes at the 1-hour TTL rate, which matches subscription sessions. The API default is a 5-minute TTL, which would make the same runs roughly 26–33% cheaper; those figures are an estimate, not a recomputation. New harness rows record `ephemeral_5m_input_tokens` and `ephemeral_1h_input_tokens` per turn, and `tests/benchmark_costs.py` accepts `ttl="5m"` to reprice them.
+- **Local matrix tokenizer:** The local matrix counts tokens with `o200k_base`, an OpenAI tokenizer. It underestimates Claude token counts, so absolute token and cost figures there are indicative only.
+- **Sample size:** Most live comparisons have a small n (a handful of runs per cell). Differences are not statistically significant. The long-session harness now defaults to 5 repetitions as the minimum.
+- **Hypercompact arm configuration:** The Hypercompact arms launch `hypercomp claude --mode compact` with `--setting-sources ""`. That is not the installed configuration: the temporary settings carry no `SessionStart` hook, so the benchmarks did not measure a real `hypercomp install`. The `hc-installed` and `native-noop-sessionstart` arms in `tests/long_session_eval.py` exist to close that gap; they have not been run for any table here.
+
 ## Live v0.1.7 vs. v0.2.0 comparison (December 3, 2026)
 
 ![Hypercompact v0.1.7 vs v0.2.0 live comparison on Claude Opus 5.5 and Sonnet 5.5.](../assets/benchmark-v01-vs-v02.png)
@@ -175,6 +182,15 @@ Measured locally across 4 fixture scenarios (`needle-10k-cargo-test`, `compiler-
 | `progressive` | 0.50 | 2,953 | 1,476 | 8,039 | $0.004572 | 17.33 | 0 (0) | 4 | 1.00 / 0.625 / 0.75 | 326,783 |
 | `token-router` | 0.75 | 2,867 | 1,289 | 7,689 | $0.004777 | 17.33 | 1 (34) | 5 | 1.00 / 0.75 / 0.75 | 326,681 |
 | `full-router` | 0.75 | 3,712 | 1,855 | 11,971 | $0.005616 | 17.33 | 1 (56) | 5 | 1.00 / 0.75 / 0.75 | 312,720 |
+
+### Why `hc-current` scores 0.50 success in the local matrix
+
+Reproduced offline with the repository's `hc-hooks` (no model calls): the two failing scenarios match the archived `bytes_after` exactly (`4,672` and `2,593`). `success` in `tests/router_matrix_eval.py` requires every fact and every entity to appear as a literal substring of the text the model would see, and recovery runs only when a scenario defines a `query` that is missing from the view.
+
+- `compiler-diagnostics` (entity recall 0.5): the grep-hit codec hoists the path into a `# root: src/generated/diagnostics/` header and a `## compiler_fixture.rs` heading, so the literal `src/generated/diagnostics/compiler_fixture.rs` no longer appears.
+- `gh-json` (entity recall 0.0): the uniform-record codec turns the JSON into a tab-separated table, so the literal `"number":` and `"title":` no longer appear. This scenario has no `query`, so no recovery was attempted.
+
+Both views keep the information and a `hc-hooks show <id>` recovery reference. The 0.50 therefore measures surface-form changes in a lossless re-encoding, not lost data, and the `index` and `progressive` arms inherit it because they reuse the same view. The harness was too strict, so `tests/router_matrix_eval.py` now also records `semantic_entity_recall` and `semantic_success` per scenario record (entities may be split into parts that must all appear) and exposes `semantic_success_rate`. The archived JSON predates this and was not regenerated (`tiktoken` is not available offline here), so its numbers are unchanged.
 
 ## Where each approach wins
 

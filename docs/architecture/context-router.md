@@ -22,3 +22,11 @@ Local verification passed for zero external Go runtime dependencies (`TestNoExte
 Paid live-provider benchmarks (`--allow-paid` defaults to `False` in `tests/router_matrix_eval.py`) remain unexecuted until separately authorized.
 
 Experimental codecs were moved out of `main` into exclusive local branches (`exp/stack-codecs`, `exp/terse-micro`, `exp/unpinned-codecs`), and rejected variants (`codec/v1/diagnostics-delta` / `compiler-delta` and bare pointer-only `short_l0` without facts/search hints) were deleted.
+
+## Existing-fold fallback and cache-aware pricing
+
+`existing-fold` (the legacy structural fold for the caller's kind) is now a router fallback candidate: it is considered only when no verified, approved `codec/v1/*` candidate exists, and never competes with one. `Candidates` marks it `Verified` only when `VerifyProtectedInvariants` passes for that specific output, and `AllCodecKindsV1()` includes it so `SelectReplay*` can choose it. Previously it was never marked verified, so outputs with no matching `codec/v1/*` shape fell back to literal (for example a `cargo-progress` output of 6,589 bytes stayed literal although its fold was 318 bytes and passed the invariants). On the same input the router now selects `existing-fold`; the `literal-control` output still stays literal.
+
+Replay is deterministic for this kind: the selected view is accepted only if `Replay(kind, ...)` reproduces it byte for byte, otherwise the router returns the original. Unknown `codec/vN/*` versions are still unsupported by `Replay` and fail closed to literal. An `existing-fold` view that fails the invariants is never selected.
+
+`CostPolicy.Evaluate` now uses the pricing profile's cache rates. With `ExpectedRemainingTurns` (K, default 4; 0 disables cache pricing) the admitted token price is one cache write plus K cached reads, `(CacheWritePer1M + K * CachedReadPer1M) / UncachedInputPer1M`, in units of one uncached presentation. The difference from 1 is reported as `CacheWritePremium` (when above 1) or `CacheReadSavings` (when below 1). Because recovery and risk penalties are not scaled, a larger factor makes token savings count for more against them. `NamedPricingProfile` provides rates copied from `tests/benchmark_costs.py` (checked 2026-12-02): `claude-sonnet-5-5-{5m,1h}`, `claude-opus-5-5-{5m,1h}`, and `gpt-6.2-sol-{30m,12h}`.

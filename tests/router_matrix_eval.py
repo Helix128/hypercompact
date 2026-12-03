@@ -161,6 +161,8 @@ def _build_scenarios():
             "query": "10191",
             "facts": ["E0308", "10001", "10191"],
             "entities": ["src/generated/diagnostics/compiler_fixture.rs", "E0308"],
+            # Codecs may hoist the directory into a header, so accept the path in parts.
+            "semantic_entities": [("src/generated/diagnostics/", "compiler_fixture.rs"), "E0308"],
             "expected_answer": "error[E0308]",
             "output_tokens": 8,
             "recovery_prob": 0.05,
@@ -172,6 +174,8 @@ def _build_scenarios():
             "query": None,
             "facts": ["200", "OPEN", "improve hooks"],
             "entities": ['"number":', '"title":'],
+            # The uniform-record codec renders JSON as a table; the field names remain as headers.
+            "semantic_entities": ["number", "title"],
             "expected_answer": "PR 000: improve hooks",
             "output_tokens": 6,
             "recovery_prob": 0.0,
@@ -202,10 +206,11 @@ def _probe(repo_root: Path, payload, *args):
     return json.loads(reply.stdout)
 
 
-def _recall(text: str, items: list[str]) -> float:
+def _recall(text: str, items: list) -> float:
+    """Fraction of items present; an item may be a tuple of parts that must all appear."""
     if not items:
         return 1.0
-    hits = sum(1 for item in items if item in text)
+    hits = sum(1 for item in items if all(part in text for part in ((item,) if isinstance(item, str) else item)))
     return round(hits / len(items), 4)
 
 
@@ -248,6 +253,11 @@ def compute_arm_metrics(records: list[dict], model: str = "gpt-5.4") -> dict:
         "cache_invalidations": sum(r["cache_invalidations"] for r in records),
         "storage_overhead_bytes": sum(r["storage_overhead_bytes"] for r in records),
     }
+
+
+def semantic_success_rate(records: list[dict]) -> float:
+    """Success rate that tolerates lossless re-encoding of entities (see semantic_entities)."""
+    return round(sum(1 for r in records if r["semantic_success"]) / len(records), 4)
 
 
 def evaluate_matrix(hooks_binary: Path, model_name: str = "gpt-5", cost_model: str = "gpt-5.4") -> dict:
@@ -330,6 +340,7 @@ def evaluate_matrix(hooks_binary: Path, model_name: str = "gpt-5", cost_model: s
                 write_tokens = count(dictionary_text) if dictionary_text else 0
                 f_rec = _recall(full_visible, sc["facts"])
                 e_rec = _recall(full_visible, sc["entities"])
+                sem_rec = _recall(full_visible, sc.get("semantic_entities", sc["entities"]))
                 exact = sc["expected_answer"] in full_visible
                 return {
                     "scenario": sc["name"],
@@ -348,6 +359,8 @@ def evaluate_matrix(hooks_binary: Path, model_name: str = "gpt-5", cost_model: s
                     "retries": retries,
                     "fact_recall": f_rec,
                     "entity_recall": e_rec,
+                    "semantic_entity_recall": sem_rec,
+                    "semantic_success": f_rec == 1.0 and sem_rec == 1.0,
                     "exact_match": exact,
                     "cache_invalidations": cache_invalidations,
                     "storage_overhead_bytes": storage_bytes,
@@ -534,6 +547,7 @@ def evaluate_matrix(hooks_binary: Path, model_name: str = "gpt-5", cost_model: s
         "paid_api_calls": False,
         "scenarios": [sc["name"] for sc in scenarios],
         "arms": matrix,
+        "semantic_success_rate": {arm: semantic_success_rate(arm_records[arm]) for arm in ARMS},
         "per_arm_scenarios": arm_records,
     }
 

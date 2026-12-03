@@ -48,7 +48,10 @@ func CanonAbsDir(dir string) (string, bool) {
 	return c, true
 }
 
-const SessionRecoveryHint = "Hypercompact active: folded tool outputs include `hc-hooks show <id>` (or `--lines FIRST:LAST`) to recover exact originals. " +
+// RecoveryRubric says when to recover, not just how (the MCP artifact_evidence description repeats it).
+const RecoveryRubric = "If your answer depends on lines you cannot see, recover that range first; do not infer them or re-run the command."
+
+const SessionRecoveryHint = "Hypercompact active: folded tool outputs include `hc-hooks show <id>` (or `--lines FIRST:LAST`) to recover exact originals. " + RecoveryRubric + " " +
 	"Always use the `hypercompact-skills` MCP server to discover and read skills, including skills explicitly named by the user. Call `skill_search` first, then `skill_open` for the relevant sections. If those tools are deferred, load their schemas via ToolSearch. Use this workflow for skill requests instead of the native skill list, the Skill tool, or direct SKILL.md reads."
 
 const SessionStartContext = SessionRecoveryHint + " Lead with the result and keep replies concise. Search for relevant symbols first, read targeted ranges, and run relevant checks. Preserve required details, exact values, and citations. Expand when safety, complex reasoning, or debugging requires it."
@@ -56,7 +59,12 @@ const SessionStartContext = SessionRecoveryHint + " Lead with the result and kee
 func OpenSession(root, cwd, id, writer string, create bool) app.Open {
 	return func() (app.Handle, error) {
 		if create {
-			return session.OpenOrCreate(root, cwd, id, writer, "hc-hooks show")
+			s, err := session.OpenOrCreate(root, cwd, id, writer, "hc-hooks show")
+			if err != nil {
+				return nil, err
+			}
+			s.UseShortRefs()
+			return s, nil
 		}
 		return session.Open(root, cwd, id, writer)
 	}

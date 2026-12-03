@@ -1,5 +1,7 @@
 import json
 import random
+import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -9,6 +11,13 @@ from pathlib import Path
 from long_session_eval import (
     MCP_SERVER,
     SCENARIO_BUILDERS,
+    INSTALLED_ARM,
+    NOOP_SESSIONSTART_ARM,
+    build_claude_command,
+    claude_version,
+    install_hc_project,
+    thinking_tokens,
+    write_noop_sessionstart,
     _parse_codex_turn,
     claude_evidence_calls,
     evidence_claude_options,
@@ -20,6 +29,45 @@ from long_session_eval import (
 
 
 class LongSessionEvalTest(unittest.TestCase):
+    def _cmd(self, arm, idx=1):
+        return build_claude_command(arm, "m", "low", "hi", idx, "sid", Path("/w"), Path("/w/c.txt"))
+
+    def test_new_arms_command_construction(self):
+        installed = self._cmd(INSTALLED_ARM)
+        self.assertEqual(installed[0], "claude")
+        self.assertEqual(installed[installed.index("--setting-sources") + 1], "project")
+        self.assertNotIn("--settings", installed)
+        noop = self._cmd(NOOP_SESSIONSTART_ARM, idx=2)
+        self.assertEqual(noop[noop.index("--setting-sources") + 1], "")
+        self.assertEqual(noop[noop.index("--settings") + 1], "/w/noop-sessionstart.json")
+        self.assertIn("--resume", noop)
+        native = self._cmd("native")
+        self.assertEqual(native[native.index("--setting-sources") + 1], "")
+        self.assertEqual(self._cmd("hypercompact-hooks")[:4], ["hypercomp", "claude", "--mode", "compact"])
+
+    def test_noop_sessionstart_settings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            hooks = json.loads(write_noop_sessionstart(Path(tmp)).read_text())["hooks"]
+        self.assertEqual(hooks["SessionStart"][0]["hooks"], [{"type": "command", "command": "true"}])
+
+    @unittest.skipUnless(shutil.which("hypercomp"), "hypercomp not installed")
+    def test_hc_installed_writes_project_settings_with_sessionstart(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp) / "work"
+            work.mkdir()
+            install_hc_project(work, {**os.environ, "HOME": tmp})
+            hooks = json.loads((work / ".claude" / "settings.json").read_text())["hooks"]
+        self.assertIn("SessionStart", hooks)
+
+    def test_thinking_tokens_are_reported_not_estimated(self):
+        self.assertIsNone(thinking_tokens({"output_tokens": 500}))
+        self.assertEqual(thinking_tokens({"thinking_tokens": 7}), 7)
+        self.assertEqual(thinking_tokens({"output_tokens_details": {"reasoning_tokens": 0}}), 0)
+        self.assertIsNone(thinking_tokens({"thinking_tokens": "7"}))
+
+    def test_claude_version_prefers_init_record(self):
+        self.assertEqual(claude_version([{"type": "result"}, {"type": "system", "claude_code_version": "9.9.9"}]), "9.9.9")
+
     def test_evidence_arm_configs_and_call_counts(self):
         server = {"command": "/tmp/hc bins/hc-hooks",
                   "args": ["skills", "mcp", "--evidence-workspace", "/tmp/work space"],

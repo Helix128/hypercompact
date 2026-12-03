@@ -103,3 +103,50 @@ func foldWithRecover(original, id, recoverCmd string) string {
 	}
 	return b.String()
 }
+
+// PersistentKind marks successful commands whose effect stays on disk
+// (dependency installs, builds, git add/commit). Callers choose it only for
+// exit 0; failures keep their normal families.
+const PersistentKind = "persistent"
+
+// FoldPersistent reduces a successful persistent-effect command to one status
+// line plus a recovery pointer, keeping every diagnostic or exit-status line and
+// the final summary line. It falls back to the regular fold when that is not
+// clearly smaller or drops protected evidence (VerifyProtectedInvariants), so
+// the result is always a deterministic function of its inputs.
+func FoldPersistent(original, id, recoverCmd string) string {
+	if recoverCmd == "" {
+		recoverCmd = defaultRecoverCmd
+	}
+	lines := strings.SplitAfter(original, "\n")
+	if lines[len(lines)-1] == "" {
+		lines = lines[:len(lines)-1]
+	}
+	last := len(lines) - 1
+	for last > 0 && strings.TrimSpace(lines[last]) == "" {
+		last--
+	}
+	var kept strings.Builder
+	for i, line := range lines {
+		if i == last || hasDiagnostic(line) || invExitCode.MatchString(line) {
+			kept.WriteString(line)
+			if !strings.HasSuffix(line, "\n") {
+				kept.WriteByte('\n')
+			}
+		}
+	}
+	view := fmt.Sprintf("[hypercompact: %d output lines folded, effect persists on disk; recover: %s %s]\n", len(lines), recoverCmd, id) + kept.String()
+	if !compactEnough(original, view) || !VerifyProtectedInvariants(original, view).Passed {
+		return foldWithRecover(original, id, recoverCmd)
+	}
+	return view
+}
+
+// ExitNote returns the marker line for a known non-zero exit code; callers omit it for 0. Codes of 128
+// and above mean the process was killed by a signal, so the output may be partial.
+func ExitNote(code int) string {
+	if code >= 128 {
+		return fmt.Sprintf("[hypercompact: exit=%d; terminated by signal; output may be partial]\n", code)
+	}
+	return fmt.Sprintf("[hypercompact: exit=%d]\n", code)
+}

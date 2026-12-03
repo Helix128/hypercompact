@@ -32,14 +32,16 @@ Pass `--scope project` to install in the current checkout, `--dir PATH` to targe
 - `hypercomp hooks uninstall <claude|codex|agy|all> [--scope user|project] [--dir PATH]` removes only Hypercompact's hook entries or AGY plugin directory.
 - `hypercomp hooks status [--scope user|project] [--dir PATH] [--json]` shows installed CLIs, hook surfaces, config paths, and the active mode.
 - `hypercomp hooks doctor [--json]` checks that `claude`, `codex`, and `agy` are available and reports the state directory.
-- `hypercomp hooks show <REF_ID> [--lines FIRST:LAST] [--session ID] [--agent claude|codex|agy]` recovers the exact original output, or an inclusive 1-based line range, from workspace-scoped session state.
+- `hypercomp hooks show <REF_ID> [--lines FIRST:LAST] [--session ID] [--agent claude|codex|agy]` recovers the exact original output, or an inclusive 1-based line range, from workspace-scoped session state. Hook sessions mint 12-hex IDs. `REF_ID` may be any unique prefix of at least 8 hex digits, and older 32-hex IDs still work. A prefix that matches more than one stored original fails with an explicit ambiguity error; pass more digits or `--session`.
 - `hc-hooks facts <REF_ID>` reports byte and line counts and heuristic evidence counts without returning source text.
 - `hc-hooks search <REF_ID> [--regex] [--kind diagnostics|paths|symbols] [--] [QUERY]` finds exact original lines by literal or RE2 query. Use a kind alone to browse candidate evidence.
 - `hc-hooks around <REF_ID> [--context N] [search options] [--] [QUERY]` returns matching lines with their original neighborhoods (defaults to two lines on either side).
 - `hypercomp hooks stats [--session ID] [--agent claude|codex|agy]` prints local counters: eligible events, changed events, bytes before and after, and native compactions.
 - `hypercomp hooks sessions [--agent claude|codex|agy] [--json]` lists active workspace sessions.
 
-The evidence commands accept the same `--session` and `--agent` selectors as `show`. Searches are case-sensitive by default; use `--` before a query starting with a dash.
+When `hc-hooks exec` prints a folded view of a non-zero exit, it ends with `[hypercompact: exit=N]`; codes of 128 and above add `terminated by signal; output may be partial`.
+
+The evidence commands accept the same `--session` and `--agent` selectors and the same ID prefixes as `show`. Searches are case-sensitive by default; use `--` before a query starting with a dash.
 
 Results come back as JSON with 1-based line ranges. Each page returns up to 10 matches and up to 8 KiB of source text (pass the returned `next_after` as `--after` to paginate). If a single range exceeds 8 KiB, the response gives its bounds and omitted byte count so you can read smaller slices with `show --lines FIRST:LAST`. Heuristic classifiers only index candidate lines, so use literal or regex search for exact identifiers and uncommon formats.
 

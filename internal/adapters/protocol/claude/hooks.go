@@ -3,12 +3,16 @@ package claude
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
+	"regexp"
+	"strconv"
 	"strings"
 
 	"hypercompact/internal/adapters/hookenv"
 	"hypercompact/internal/adapters/protocol/strictjson"
 	app "hypercompact/internal/application/hooks"
+	"hypercompact/internal/domain/compact"
 	"hypercompact/internal/domain/policy"
 	"hypercompact/internal/domain/session"
 )
@@ -35,6 +39,7 @@ func HandleWithRouter(selfBin, mode string, router bool, in io.Reader, out io.Wr
 			Background bool   `json:"run_in_background"`
 		} `json:"tool_input"`
 		Response json.RawMessage `json:"tool_response"`
+		Error    string          `json:"error"`
 	}
 	if json.Unmarshal(body, &event) != nil || event.Session == "" || !hookenv.SameCwd(event.Cwd) {
 		return neutral()
@@ -54,16 +59,41 @@ func HandleWithRouter(selfBin, mode string, router bool, in io.Reader, out io.Wr
 			},
 		})
 	case "PreCompact", "PostCompact", "PostToolUseFailure":
-		refs, manifest := app.EventWithCheckpoint(hookenv.OpenSession(root, ".", sid, "claude|"+mode, true), event.Event, router)
-		if router && (event.Event == "PreCompact" || event.Event == "PostCompact") && manifest != "" {
-			return json.NewEncoder(out).Encode(map[string]any{"hookSpecificOutput": map[string]any{"hookEventName": event.Event, "additionalContext": manifest}})
-		}
-		if event.Event != "PostCompact" || len(refs) == 0 {
+		open := hookenv.OpenSession(root, ".", sid, "claude|"+mode, true)
+		refs, manifest := app.EventWithCheckpoint(open, event.Event, router)
+		if event.Event == "PostToolUseFailure" {
+			if m := exitCodeText.FindStringSubmatch(event.Error); event.Name == "Bash" && m != nil {
+				if code, err := strconv.Atoi(m[1]); err == nil {
+					app.RecordFailure(open, policy.UnwrapCommand(event.Input.Command), code)
+				}
+			}
 			return neutral()
 		}
-		return json.NewEncoder(out).Encode(map[string]any{"hookSpecificOutput": map[string]any{"hookEventName": "PostCompact", "additionalContext": "Hypercompact originals still recoverable via `hc-hooks show <id>`: " + strings.Join(refs, ", ")}})
+		var exits string
+		if event.Event == "PostCompact" {
+			exits = failureSummary(app.Failures(open))
+		}
+		if router && manifest != "" {
+			return json.NewEncoder(out).Encode(map[string]any{"hookSpecificOutput": map[string]any{"hookEventName": event.Event, "additionalContext": strings.TrimSpace(manifest + "\n" + exits)}})
+		}
+		if event.Event != "PostCompact" || (len(refs) == 0 && exits == "") {
+			return neutral()
+		}
+		var context []string
+		if len(refs) > 0 {
+			context = append(context, "Hypercompact originals still recoverable via `hc-hooks show <id>`: "+strings.Join(refs, ", "))
+		}
+		if exits != "" {
+			context = append(context, exits)
+		}
+		return json.NewEncoder(out).Encode(map[string]any{"hookSpecificOutput": map[string]any{"hookEventName": "PostCompact", "additionalContext": strings.Join(context, "\n")}})
 	case "PreToolUse":
 		if event.Name != "Bash" || event.ID == "" || event.Input.Background {
+			return neutral()
+		}
+		// Persistent-effect commands stay unwrapped so PostToolUse sees the command
+		// and exit code and can fold a success to a single status line.
+		if !router && policy.PersistentEffect(event.Input.Command) {
 			return neutral()
 		}
 		wrapped, ok := app.PlanCommand(event.Input.Command, selfBin, "claude", sid, event.ID, mode)
@@ -91,6 +121,25 @@ func HandleWithRouter(selfBin, mode string, router bool, in io.Reader, out io.Wr
 	}
 }
 
+// exitCodeText finds the exit status Claude Code reports for a failed Bash call.
+var exitCodeText = regexp.MustCompile(`(?i)\bexit code:?\s*(-?\d+)`)
+
+// failureSummary restates non-zero exits after native compaction, which may
+// otherwise summarize a killed or failed run as confirmed.
+func failureSummary(failures []session.Failure) string {
+	if len(failures) == 0 {
+		return ""
+	}
+	parts := make([]string, len(failures))
+	for i, f := range failures {
+		parts[i] = fmt.Sprintf("`%s` exit=%d", f.Command, f.Exit)
+		if f.Exit >= 128 {
+			parts[i] += " (signal; output may be partial)"
+		}
+	}
+	return "Non-zero exits this session (results not confirmed): " + strings.Join(parts, "; ")
+}
+
 func handleClaudeBash(root, sid, mode string, router bool, callID string, background bool, command string, rawResp json.RawMessage, out io.Writer) error {
 	neutral := func() error { _, e := io.WriteString(out, "{}\n"); return e }
 	if background || !policy.CanCompactBashCommand(command) {
@@ -101,11 +150,17 @@ func handleClaudeBash(root, sid, mode string, router bool, callID string, backgr
 		return neutral()
 	}
 	kind := ""
+	exit, exitKnown := 0, false
 	for k := range r {
 		switch k {
 		case "stdout", "stderr", "interrupted", "isImage":
 		case "exitCode":
-			if string(r[k]) != "0" {
+			code, err := strconv.Atoi(string(r[k]))
+			if err != nil {
+				return neutral()
+			}
+			exit, exitKnown = code, true
+			if code != 0 {
 				kind = "failing-test"
 			}
 		case "noOutputExpected":
@@ -122,12 +177,21 @@ func handleClaudeBash(root, sid, mode string, router bool, callID string, backgr
 		string(r["interrupted"]) != "false" || (r["isImage"] != nil && string(r["isImage"]) != "false") {
 		return neutral()
 	}
-	result, err := app.ProjectWithOptions(hookenv.OpenSession(root, ".", sid, "claude|"+mode, true), mode, callID, kind, stdout, false, router)
+	open := hookenv.OpenSession(root, ".", sid, "claude|"+mode, true)
+	app.RecordFailure(open, command, exit)
+	// The persistent view claims success, so it needs a known zero exit code.
+	if exitKnown && exit == 0 && !router && policy.PersistentEffect(command) {
+		kind = compact.PersistentKind
+	}
+	result, err := app.ProjectWithOptions(open, mode, callID, kind, stdout, false, router)
 	if err != nil {
 		return neutral()
 	}
 	if result == stdout {
 		return neutral()
+	}
+	if exitKnown && exit != 0 {
+		result = compact.ExitNote(exit) + result
 	}
 	r["stdout"], err = json.Marshal(result)
 	if err != nil {

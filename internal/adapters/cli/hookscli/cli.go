@@ -1,6 +1,7 @@
 package hookscli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -61,7 +62,7 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer
 	case "handle":
 		return handleCmd(rest, in, out)
 	case "exec":
-		return runner.Exec(rest, out, errOut)
+		return execWithExitNote(rest, out, errOut)
 	case "show":
 		return showCmd(rest, out)
 	case "search", "around", "facts":
@@ -273,6 +274,48 @@ func handleCmd(args []string, in io.Reader, out io.Writer) error {
 		return agy.Handle(selfBin, *mode, in, out)
 	}
 	return nil
+}
+
+// foldWatch notes whether exec printed a folded view and how the output ended.
+type foldWatch struct {
+	w      io.Writer
+	folded bool
+	last   byte
+}
+
+func (f *foldWatch) Write(p []byte) (int, error) {
+	if bytes.Contains(p, []byte("hc-hooks show ")) {
+		f.folded = true
+	}
+	if len(p) > 0 {
+		f.last = p[len(p)-1]
+	}
+	return f.w.Write(p)
+}
+
+// execWithExitNote runs hc-hooks exec and, when the output was folded, appends
+// a non-zero exit-code marker so a killed or failed run is not read as complete.
+func execWithExitNote(args []string, out, errOut io.Writer) error {
+	w := &foldWatch{w: out}
+	err := runner.Exec(args, w, errOut)
+	code := 0
+	var exitErr *runner.ExitError
+	if errors.As(err, &exitErr) {
+		code = exitErr.Code
+	} else if err != nil {
+		return err
+	}
+	if !w.folded || code == 0 {
+		return err
+	}
+	note := compact.ExitNote(code)
+	if w.last != '\n' {
+		note = "\n" + note
+	}
+	if _, werr := io.WriteString(out, note); werr != nil && err == nil {
+		return werr
+	}
+	return err
 }
 
 func showCmd(args []string, out io.Writer) error {

@@ -60,3 +60,53 @@ func TestStandardTestAndBuildCommandsStillCompact(t *testing.T) {
 		}
 	}
 }
+
+func TestPersistentEffect(t *testing.T) {
+	for cmd, want := range map[string]bool{
+		"npm install":                 true,
+		"npm ci":                      true,
+		"pnpm add react":              true,
+		"yarn":                        true,
+		"python3 -m pip install -e .": true,
+		"uv sync":                     true,
+		"cargo build --release":       true,
+		"cargo build -p core":         true,
+		"go mod download":             true,
+		"make":                        true,
+		"docker build -t app .":       true,
+		"git add -A":                  true,
+		"git commit -m wip":           true,
+		"CI=1 npm install":            true,
+		"npm test":                    false,
+		"go test ./...":               false,
+		"cargo build --verbose":       false,
+		"git commit -v -m wip":        false,
+		"git add -n .":                false,
+		"git diff":                    false,
+		"git status":                  false,
+		"cat package.json":            false,
+		"sed -n 1,5p go.mod":          false,
+		"npm install && npm test":     false,
+		"npm install | tail -5":       false,
+		"make test":                   false,
+		"pip install $PKG":            false,
+	} {
+		if got := PersistentEffect(cmd); got != want {
+			t.Errorf("PersistentEffect(%q) = %v, want %v", cmd, got, want)
+		}
+	}
+}
+
+func TestUnwrapCommand(t *testing.T) {
+	direct := BuildWrappedCommand("/bin/hc-hooks", "claude", "s", "c", "compact", false, false, []string{"go", "test", "./..."})
+	shell := BuildWrappedCommand("/bin/hc-hooks", "claude", "s", "c", "compact", false, true, []string{"echo 'hi' | wc -l"})
+	for in, want := range map[string]string{
+		direct:        "go test ./...",
+		shell:         "echo 'hi' | wc -l",
+		"npm install": "npm install",
+	} {
+		if got := UnwrapCommand(in); got != want {
+			t.Errorf("UnwrapCommand(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

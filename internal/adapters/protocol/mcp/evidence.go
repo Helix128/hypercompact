@@ -12,15 +12,16 @@ type OriginalReader func(ref, session, agent string) (string, error)
 
 func evidenceTool() toolDef {
 	return toolDef{
-		Name:        "artifact_evidence",
-		Description: "Describe or search a saved Hypercompact tool result by its recovery ID. Omit query and kind for counts. Search returns original line ranges and text.",
+		Name: "artifact_evidence",
+		Description: "Describe or search a saved Hypercompact tool result by its recovery ID (a unique prefix of 8+ hex digits works). Omit query and kind for counts. Search returns original line ranges and text. " +
+			"If your answer depends on lines you cannot see, recover that range first; do not infer them or re-run the command.",
 		Annotations: map[string]bool{"readOnlyHint": true, "openWorldHint": false},
 		InputSchema: map[string]any{
 			"type":                 "object",
 			"required":             []string{"ref"},
 			"additionalProperties": false,
 			"properties": map[string]any{
-				"ref":     map[string]any{"type": "string", "pattern": "^[0-9a-f]{32}$"},
+				"ref":     map[string]any{"type": "string", "pattern": "^[0-9a-f]{8,32}$"},
 				"session": map[string]any{"type": "string"},
 				"agent":   map[string]any{"type": "string", "enum": []string{"claude", "codex", "agy"}},
 				"query":   map[string]any{"type": "string"},

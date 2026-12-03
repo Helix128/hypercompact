@@ -75,7 +75,7 @@ def main():
                     elif n == 2:
                         outputs[mode] = result(request, "toolu_fixture_1")
                         if mode == "compact":
-                            match = re.search(r"hc-hooks show ([0-9a-f]{32})", outputs[mode])
+                            match = re.search(r"hc-hooks show ([0-9a-f]{12,32})", outputs[mode])
                             if not match or "warning: fixture diagnostic" not in outputs[mode]:
                                 raise AssertionError("folded tool result or diagnostic missing")
                             command = "hc-hooks show " + match.group(1)

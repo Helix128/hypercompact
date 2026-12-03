@@ -40,6 +40,12 @@ class RouterMatrixEvalTest(unittest.TestCase):
         )
         self.assertEqual(len(REQUIRED_METRICS), 21)
 
+    def test_recall_accepts_parts_for_reencoded_entities(self):
+        from router_matrix_eval import _recall
+        view = "# root: src/gen/\n## a.rs\nnumber\ttitle"
+        self.assertEqual(_recall(view, ["src/gen/a.rs", '"number":']), 0.0)
+        self.assertEqual(_recall(view, [("src/gen/", "a.rs"), "number"]), 1.0)
+
     def test_compute_arm_metrics_schema_and_values(self):
         records = [
             {

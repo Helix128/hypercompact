@@ -130,6 +130,8 @@ In local `v0.2.0` recovery checks, compacted tool output shrank by **63.86%** (`
 
 On live `v0.1.7` vs. `v0.2.0` Claude runs (December 3, 2026), single-command setups passed 8/8 on both models, with `v0.2.0` cutting estimated API cost by **44.2%** vs. `native` on Opus 5.5 (`$0.1870` vs. `$0.3355`, and **7.8%** below `v0.1.7`) and **47.7%** on Sonnet 5.5 (`$0.0855` vs. `$0.1635`, and **11.6%** below `v0.1.7`). Across 5-scenario long multi-turn Sonnet 5.5 sessions, `v0.2.0` + MCP passed 4/5 at **$0.2420** (**36.4%** below `native`'s `$0.3805` at 3/5), while on Codex `gpt-6.2-sol` it matched `native` at 2/5 with ~14%–17% lower estimated cost. On December 2, 2026 Caveman comparisons, 4–6 turn Sonnet 5.5 estimated API cost dropped **40.7%** (`$0.1980` with hooks and skill vs. `$0.3339` native, and **29.4%** below Caveman full).
 
+Caveats: estimated USD prices cache writes at the 1-hour TTL (subscription); on the API's 5-minute default the same runs would be roughly 26–33% cheaper. The local matrix counts `o200k_base` tokens, which underestimates Claude tokens. Sample sizes are small and the differences are not statistically significant. The Hypercompact arms use `hypercomp claude --mode compact`, not an installed configuration.
+
 See [results and trade-offs](docs/benchmarks/results.md) for all tables, per-attempt traces, and the `v0.1.7` vs. `v0.2.0` comparison.
 
 ![Matched tool-output comparisons with task passes, input tokens and estimated API cost.](docs/assets/benchmark-tools.png)

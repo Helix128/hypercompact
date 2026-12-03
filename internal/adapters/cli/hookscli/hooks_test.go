@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -154,7 +156,7 @@ func TestHandlersAndExecRoundTrip(t *testing.T) {
 	if err := claude.Handle("/usr/local/bin/hc-hooks", "compact", bytes.NewReader(claudeIn), &claudeOut); err != nil {
 		t.Fatal(err)
 	}
-	refMatch := regexp.MustCompile(`hc-hooks show ([0-9a-f]{32})`).FindSubmatch(claudeOut.Bytes())
+	refMatch := regexp.MustCompile(`hc-hooks show ([0-9a-f]{12})\]`).FindSubmatch(claudeOut.Bytes())
 	if len(refMatch) != 2 {
 		t.Fatalf("missing hc-hooks show reference in %s", claudeOut.String())
 	}
@@ -216,12 +218,13 @@ func TestHandlersAndExecRoundTrip(t *testing.T) {
 	if err := runner.Exec([]string{"--agent", "agy", "--session", "0123456789abcdef0123456789abcdef", "--call-id", "c1", "--mode", "compact", "--", fakeCargo, "test"}, &execOut, &execErr); err != nil {
 		t.Fatal(err)
 	}
-	ref2 := regexp.MustCompile(`hc-hooks show ([0-9a-f]{32})`).FindSubmatch(execOut.Bytes())
+	ref2 := regexp.MustCompile(`hc-hooks show ([0-9a-f]{12})\]`).FindSubmatch(execOut.Bytes())
 	if len(ref2) != 2 || !strings.Contains(execOut.String(), "warning: exec_ok") {
 		t.Fatalf("expected compacted exec output, got %q", execOut.String())
 	}
 	var sliced bytes.Buffer
-	if err := showCmd([]string{string(ref2[1]), "--lines", "1:2"}, &sliced); err != nil {
+	// An 8-hex prefix of the 12-hex marker ID is enough while it stays unique.
+	if err := showCmd([]string{string(ref2[1][:8]), "--lines", "1:2"}, &sliced); err != nil {
 		t.Fatal(err)
 	}
 	if sliced.String() != "    Blocking waiting for file lock on build directory\n    Blocking waiting for file lock on build directory\n" {
@@ -532,5 +535,40 @@ func TestClaudePreToolUseWrapsEligibleBash(t *testing.T) {
 	}
 	if strings.TrimSpace(postOut.String()) != "{}" {
 		t.Fatalf("expected neutral {} on already-wrapped PostToolUse, got %s", postOut.String())
+	}
+}
+
+func TestExecAppendsExitNoteToFoldedOutput(t *testing.T) {
+	work := t.TempDir()
+	origDir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(work); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chdir(origDir) }()
+	t.Setenv("HC_HOOKS_STATE_DIR", t.TempDir())
+	script := filepath.Join(t.TempDir(), "killed")
+	body := "#!/bin/sh\n" +
+		"i=0; while [ $i -lt 200 ]; do printf 'test suite::case_%03d ... ok\\n' $i; i=$((i+1)); done\n" +
+		"printf 'wrote 3 of 11 results\\n'\nexit $1\n"
+	if err := os.WriteFile(script, []byte(body), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for code, note := range map[int]string{
+		0:   "",
+		143: "[hypercompact: exit=143; terminated by signal; output may be partial]\n",
+	} {
+		var out bytes.Buffer
+		err := Run(context.Background(), []string{"exec", "--agent", "codex", "--session", "0123456789abcdef0123456789abcdef",
+			"--call-id", fmt.Sprintf("killed-%d", code), "--mode", "compact", "--", script, fmt.Sprint(code)}, nil, &out, io.Discard)
+		var exitErr *runner.ExitError
+		if (code == 0 && err != nil) || (code != 0 && (!errors.As(err, &exitErr) || exitErr.Code != code)) {
+			t.Fatalf("exit %d: unexpected error %v", code, err)
+		}
+		if !strings.Contains(out.String(), "hc-hooks show ") || !strings.HasSuffix(out.String(), "wrote 3 of 11 results\n"+note) {
+			t.Fatalf("exit %d: missing exit note in %q", code, out.String())
+		}
 	}
 }

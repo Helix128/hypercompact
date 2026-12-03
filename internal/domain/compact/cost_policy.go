@@ -79,6 +79,33 @@ func (p PricingProfile) outputToInputRatio() float64 {
 	return p.OutputPer1M / p.UncachedInputPer1M
 }
 
+// cacheFactor returns the lifetime cost of one entry token in single-uncached-
+// presentation equivalents: one cache write plus turns cached reads, over the
+// uncached rate. It is 0 (disabled) unless all rates and turns are set.
+func (p PricingProfile) cacheFactor(turns float64) float64 {
+	if turns <= 0 || p.UncachedInputPer1M <= 0 || p.CacheWritePer1M <= 0 || p.CachedReadPer1M <= 0 {
+		return 0
+	}
+	return (p.CacheWritePer1M + turns*p.CachedReadPer1M) / p.UncachedInputPer1M
+}
+
+// Standard rates checked 2026-12-02, copied from tests/benchmark_costs.py.
+// Cache writes differ by TTL: Claude 5m/1h, GPT 30m/12h.
+var namedProfiles = map[string]PricingProfile{
+	"claude-sonnet-5-5-5m": {Name: "claude-sonnet-5-5-5m", UncachedInputPer1M: 2, CachedReadPer1M: 0.10, CacheWritePer1M: 2.50, OutputPer1M: 10, FramingOverheadTokens: 12},
+	"claude-sonnet-5-5-1h": {Name: "claude-sonnet-5-5-1h", UncachedInputPer1M: 2, CachedReadPer1M: 0.10, CacheWritePer1M: 4, OutputPer1M: 10, FramingOverheadTokens: 12},
+	"claude-opus-5-5-5m":   {Name: "claude-opus-5-5-5m", UncachedInputPer1M: 4, CachedReadPer1M: 0.20, CacheWritePer1M: 5, OutputPer1M: 20, FramingOverheadTokens: 12},
+	"claude-opus-5-5-1h":   {Name: "claude-opus-5-5-1h", UncachedInputPer1M: 4, CachedReadPer1M: 0.20, CacheWritePer1M: 8, OutputPer1M: 20, FramingOverheadTokens: 12},
+	"gpt-6.2-sol-30m":      {Name: "gpt-6.2-sol-30m", UncachedInputPer1M: 2, CachedReadPer1M: 0.10, CacheWritePer1M: 2.50, OutputPer1M: 10, FramingOverheadTokens: 12},
+	"gpt-6.2-sol-12h":      {Name: "gpt-6.2-sol-12h", UncachedInputPer1M: 2, CachedReadPer1M: 0.10, CacheWritePer1M: 5, OutputPer1M: 10, FramingOverheadTokens: 12},
+}
+
+// NamedPricingProfile returns a built-in profile such as "claude-sonnet-5-5-1h".
+func NamedPricingProfile(name string) (PricingProfile, bool) {
+	p, ok := namedProfiles[name]
+	return p, ok
+}
+
 // RiskPenalty captures expected error/retry cost, recovery call overhead,
 // latency penalty, and extra round-trip cost for a representation.
 type RiskPenalty struct {
@@ -111,21 +138,26 @@ func (r RiskPenalty) TotalTokens(p PricingProfile) float64 {
 // CostPolicy governs token estimation, provider framing/pricing, and risk
 // penalties when selecting among candidate representations.
 type CostPolicy struct {
-	Pricing        PricingProfile
-	MinimumSavings float64
-	Approved       map[string]bool
-	RiskByKind     map[string]RiskPenalty
-	Tokenizer      func(string) (TokenCount, bool)
+	Pricing PricingProfile
+	// ExpectedRemainingTurns (K) is how many later turns re-read each admitted
+	// token from cache. Entry price is one cache write plus K cached reads.
+	// Zero disables cache pricing.
+	ExpectedRemainingTurns float64
+	MinimumSavings         float64
+	Approved               map[string]bool
+	RiskByKind             map[string]RiskPenalty
+	Tokenizer              func(string) (TokenCount, bool)
 }
 
 // DefaultCostPolicy returns a fail-safe cost policy with all v1 codecs
 // requiring explicit approval by the caller.
 func DefaultCostPolicy() CostPolicy {
 	return CostPolicy{
-		Pricing:        DefaultPricingProfile(),
-		MinimumSavings: 8,
-		Approved:       AllCodecKindsV1(),
-		RiskByKind:     map[string]RiskPenalty{},
+		Pricing:                DefaultPricingProfile(),
+		ExpectedRemainingTurns: 4,
+		MinimumSavings:         8,
+		Approved:               AllCodecKindsV1(),
+		RiskByKind:             map[string]RiskPenalty{},
 	}
 }
 
@@ -158,11 +190,22 @@ func (p CostPolicy) Evaluate(c Candidate) (Costs, bool) {
 		risk = rp.TotalTokens(p.Pricing)
 	}
 
-	return Costs{
+	costs := Costs{
 		Text:        textTokens,
 		Dictionary:  dictTokens,
 		RiskPenalty: risk,
-	}, true
+	}
+	// Net lifetime cache cost of the admitted tokens relative to one uncached
+	// presentation; exactly one of premium or savings is nonzero.
+	if f := p.Pricing.cacheFactor(p.ExpectedRemainingTurns); f > 0 {
+		net := float64(textTokens.Tokens+dictTokens.Tokens) * (f - 1)
+		if net >= 0 {
+			costs.CacheWritePremium = net
+		} else {
+			costs.CacheReadSavings = -net
+		}
+	}
+	return costs, true
 }
 
 // SelectWithPolicy selects the lowest-cost verified, approved candidate under

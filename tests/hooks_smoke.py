@@ -135,7 +135,7 @@ def main():
         assert agy_resp["decision"] == "ask", agy_resp
         wrapped_agy = agy_resp["overwrite"]["CommandLine"]
         exec_agy = subprocess.run(["/bin/sh", "-c", wrapped_agy], cwd=work, env=env, check=True, capture_output=True, text=True)
-        ref_agy = re.search(r"hc-hooks show ([0-9a-f]{32})", exec_agy.stdout).group(1)
+        ref_agy = re.search(r"hc-hooks show ([0-9a-f]{12,32})", exec_agy.stdout).group(1)
         assert "warning: hooks_smoke_sentinel" in exec_agy.stdout
         assert len(exec_agy.stdout) < len(ORIGINAL)
         shown_agy = subprocess.run(hooks_cmd("show", ref_agy), cwd=work, env=env, check=True, capture_output=True, text=True)
@@ -177,7 +177,7 @@ def main():
                         fcos = [i for i in req["input"] if i.get("type") == "function_call_output"]
                         body = unwrap_output(fcos[0]["output"])
                         seen["presented"] = body
-                        m = re.search(r"hc-hooks show ([0-9a-f]{32})", body)
+                        m = re.search(r"hc-hooks show ([0-9a-f]{12,32})", body)
                         assert m, f"expected compacted output in {body!r}"
                         item = {"id": "fc_2", "type": "function_call", "status": "completed", "call_id": "call_2",
                                 "name": "exec_command", "arguments": json.dumps({"cmd": f"hc-hooks show {m.group(1)}"})}
@@ -235,7 +235,7 @@ def main():
         })
         cl = subprocess.run(hooks_cmd("handle", "claude", "--mode", "compact"),
                             input=claude_post, cwd=work, env=env, check=True, capture_output=True, text=True)
-        cl_ref = re.search(r"hc-hooks show ([0-9a-f]{32})", cl.stdout).group(1)
+        cl_ref = re.search(r"hc-hooks show ([0-9a-f]{12,32})", cl.stdout).group(1)
         cl_shown = subprocess.run(hooks_cmd("show", cl_ref), cwd=work, env=env, check=True, capture_output=True, text=True)
         assert cl_shown.stdout == ORIGINAL
 

@@ -26,6 +26,8 @@ flowchart TD
 Each kind of output has different risks when shortened:
 
 - **Repeated build progress:** Fold identical contiguous progress lines and keep the first and last occurrence while preserving every diagnostic.
+- **Successful persistent-effect commands** (installs, builds, `git add`/`commit`; Claude Code `PostToolUse` only): One status line plus a recovery pointer, keeping diagnostic, exit-status and final summary lines. The effect is on disk and the original stays recoverable. If that view is not clearly smaller or fails `VerifyProtectedInvariants`, the regular fold applies.
+- **Exit status:** When the hook knows a non-zero exit code, the view states `exit=N` (0 is omitted to save tokens), and codes of 128 and above note that the output may be partial. Native `PostCompact` restates the session's non-zero exits so a killed run is not summarized as confirmed.
 - **Test reports:** Keep failures, relevant skips, full test names, and verified totals intact; when a task needs a complete inventory of passing tests, keep the literal output.
 - **Uniform structured data:** Compare table/schema factoring (`codec/v1/table-schema`) against the literal payload and verify types, precision, escaping, key order, and model interpretation.
 - **Code search:** Deliver exact line ranges, symbols, file paths, and surrounding context (`codec/v1/search-grouped` or `hc-hooks around`), keeping edit anchors and full diffs literal.

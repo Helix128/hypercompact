@@ -13,7 +13,8 @@ var pinnedCandidateKinds = map[string]string{
 	DiagnosticsColumnarV1: DiagnosticsColumnarV1,
 }
 
-// AllCodecKindsV1 returns a fresh map of all versioned codec/v1/* kinds.
+// AllCodecKindsV1 returns a fresh map of all versioned codec/v1/* kinds plus
+// the legacy existing-fold, which replays through Compact for the stored kind.
 func AllCodecKindsV1() map[string]bool {
 	return map[string]bool{
 		TableSchemaV1:         true,
@@ -21,6 +22,7 @@ func AllCodecKindsV1() map[string]bool {
 		MixedTestsV1:          true,
 		PathPrefixV1:          true,
 		DiagnosticsColumnarV1: true,
+		ExistingFold:          true,
 	}
 }
 
@@ -35,6 +37,14 @@ func SelectReplayWithApproved(kind, original, id, recoverCmd string, minimumSavi
 		return kind, original
 	}
 	selected := Select(Candidates(kind, original, id, recoverCmd), minimumSavings, approved, cost)
+	if selected.Kind == ExistingFold {
+		// Replay of the caller's kind must reproduce the selected view exactly;
+		// unknown codec/ versions report unsupported and fall through to literal.
+		if view, supported := Replay(kind, original, id, recoverCmd); supported && view == selected.Text {
+			return kind, view
+		}
+		return kind, original
+	}
 	pinned := pinnedCandidateKinds[selected.Kind]
 	if pinned != "" {
 		view, supported := Replay(pinned, original, id, recoverCmd)

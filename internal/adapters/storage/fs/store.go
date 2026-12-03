@@ -26,6 +26,16 @@ const stateVersion = 2
 const metadataVersion = 1
 
 var identifier = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
+// refPattern accepts a full recovery ID or a unique prefix of at least 8 hex digits.
+var refPattern = regexp.MustCompile(`^[0-9a-f]{8,32}$`)
+
+// ShortRefLen is the recovery-ID length minted for hook sessions.
+const ShortRefLen = 12
+
+const maxFailures = 8
+const maxFailureCommand = 160
+
 var recoverPattern = regexp.MustCompile(`^[a-z0-9._-]+ [a-z0-9._-]+$`)
 var errQuota = errors.New("session quota exceeded")
 var ErrDiverged = domain.ErrDiverged
@@ -49,10 +59,11 @@ type statePayload struct {
 	Calls      map[string]string   `json:"calls"`
 	Decisions  map[string]decision `json:"decisions"`
 	History    domain.History      `json:"history,omitempty"`
+	Failures   []domain.Failure    `json:"failures,omitempty"`
 }
 
 func payload(d state) statePayload {
-	return statePayload{stateVersion, d.Generation, d.Workspace, d.Writer, d.RecoverCmd, d.Calls, d.Decisions, d.History}
+	return statePayload{stateVersion, d.Generation, d.Workspace, d.Writer, d.RecoverCmd, d.Calls, d.Decisions, d.History, d.Failures}
 }
 
 type storedState struct {
@@ -66,6 +77,8 @@ type Store struct {
 	lock     *os.File
 	readOnly bool
 	data     state
+	// shortRefs mints ShortRefLen-hex recovery IDs instead of 32 hex.
+	shortRefs bool
 }
 
 func randomID() (string, error) {
@@ -75,6 +88,18 @@ func randomID() (string, error) {
 	}
 	return hex.EncodeToString(b), nil
 }
+
+func shortID() (string, error) {
+	b := make([]byte, ShortRefLen/2)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b), nil
+}
+
+// UseShortRefs makes this handle mint ShortRefLen-hex recovery IDs. Existing
+// decisions keep their stored IDs, so older 32-hex references still verify.
+func (s *Store) UseShortRefs() { s.mu.Lock(); s.shortRefs = true; s.mu.Unlock() }
 
 func canonical(path string) (string, error) {
 	p, err := filepath.Abs(path)
@@ -453,21 +478,30 @@ func ListSessions(root, workspace string) ([]SessionSummary, error) {
 }
 
 // FindByRef searches workspace-scoped sessions under root for a stored original reference ID.
+// A prefix must match in exactly one session; a full 32-hex ID stops at the first hit.
 func FindByRef(root, workspace, refID string) (string, string, error) {
-	if !identifier.MatchString(refID) {
+	if !refPattern.MatchString(refID) {
 		return "", "", errors.New("invalid reference")
 	}
 	var original, sessionID string
+	var ambiguous bool
 	err := visitSessions(root, workspace, func(id string, s *Store) bool {
 		orig, err := s.Show(refID)
+		if errors.Is(err, domain.ErrAmbiguousRef) || (err == nil && sessionID != "") {
+			ambiguous = true
+			return false
+		}
 		if err != nil {
 			return true
 		}
 		original, sessionID = orig, id
-		return false
+		return len(refID) < 32
 	})
 	if err != nil {
 		return "", "", err
+	}
+	if ambiguous {
+		return "", "", domain.ErrAmbiguousRef
 	}
 	if sessionID == "" {
 		return "", "", errors.New("reference unavailable")
@@ -760,7 +794,11 @@ func (s *Store) projectBatchWithKind(inputs map[string]string, kind string, rout
 		return nil, err
 	}
 	d := s.data
-	out, changed, err := domain.Project(&d, inputs, kind, s.recoverCmd(), randomID, route)
+	newID := randomID
+	if s.shortRefs {
+		newID = shortID
+	}
+	out, changed, err := domain.Project(&d, inputs, kind, s.recoverCmd(), newID, route)
 	if err != nil {
 		return nil, err
 	}
@@ -789,32 +827,78 @@ func (s *Store) Show(id string) (string, error) {
 	if err := s.check(); err != nil {
 		return "", err
 	}
-	if !identifier.MatchString(id) {
+	if !refPattern.MatchString(id) {
 		return "", errors.New("invalid reference")
 	}
 	recCmd := s.recoverCmd()
 	s.data.Stats.LocalStoreReads++
+	defer func() {
+		if !s.readOnly && s.data.Version == stateVersion {
+			_ = s.saveMetadata(s.data)
+		}
+	}()
+	// An exact ID wins; otherwise the prefix must name exactly one decision.
+	var match *decision
+	var matches int
 	var scanned int64
 	for _, v := range s.data.Decisions {
 		scanned += int64(len(v.Original))
+		if v.ID == "" || len(v.ID) < len(id) || v.ID[:len(id)] != id {
+			continue
+		}
+		matches++
+		if match == nil || v.ID == id {
+			match = &v
+		}
 		if v.ID == id {
-			if !domain.VerifyDecision(v, recCmd) {
-				s.data.Stats.LocalStoreBytesScanned += scanned
-				return "", errors.New("session integrity failure")
-			}
-			s.data.Stats.LocalStoreHits++
-			s.data.Stats.LocalStoreBytesScanned += scanned
-			if !s.readOnly && s.data.Version == stateVersion {
-				_ = s.saveMetadata(s.data)
-			}
-			return v.Original, nil
+			matches = 1
+			break
 		}
 	}
 	s.data.Stats.LocalStoreBytesScanned += scanned
-	if !s.readOnly && s.data.Version == stateVersion {
-		_ = s.saveMetadata(s.data)
+	if match == nil {
+		return "", errors.New("reference unavailable")
 	}
-	return "", errors.New("reference unavailable")
+	if matches > 1 {
+		return "", domain.ErrAmbiguousRef
+	}
+	if !domain.VerifyDecision(*match, recCmd) {
+		return "", errors.New("session integrity failure")
+	}
+	s.data.Stats.LocalStoreHits++
+	return match.Original, nil
+}
+
+// RecordFailure keeps the latest maxFailures non-zero shell exits for PostCompact.
+func (s *Store) RecordFailure(command string, exit int) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.checkWritable(); err != nil {
+		return err
+	}
+	if r := []rune(command); len(r) > maxFailureCommand {
+		command = string(r[:maxFailureCommand-1]) + "…"
+	}
+	d := s.data
+	d.Failures = append(append([]domain.Failure{}, s.data.Failures...), domain.Failure{Command: command, Exit: exit})
+	if len(d.Failures) > maxFailures {
+		d.Failures = d.Failures[len(d.Failures)-maxFailures:]
+	}
+	if err := s.save(d); err != nil {
+		return err
+	}
+	s.data = d
+	return nil
+}
+
+// Failures returns the recorded non-zero shell exits, oldest first.
+func (s *Store) Failures() ([]domain.Failure, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.check(); err != nil {
+		return nil, err
+	}
+	return append([]domain.Failure{}, s.data.Failures...), nil
 }
 
 // RecentRefs returns up to limit sorted recovery reference IDs stored in the session.

@@ -20,4 +20,11 @@ type State struct {
 	Expires    time.Time           `json:"expires"`
 	Calls      map[string]string   `json:"calls"`
 	Decisions  map[string]Decision `json:"decisions"`
+	Failures   []Failure           `json:"failures,omitempty"`
+}
+
+// Failure records one non-zero shell exit so it can be restated after native compaction.
+type Failure struct {
+	Command string `json:"command"`
+	Exit    int    `json:"exit"`
 }

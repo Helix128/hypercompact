@@ -5,6 +5,10 @@ import (
 	"math"
 )
 
+// ExistingFold is the kind of the legacy structural fold candidate. It is
+// selectable only after VerifyProtectedInvariants passes for the specific output.
+const ExistingFold = "existing-fold"
+
 // Candidate is a deterministic representation. Verified means the generating
 // codec passed protected-invariant verification, not that an agent can use the view.
 type Candidate struct {
@@ -23,7 +27,7 @@ func Candidates(kind, original, id, recoverCmd string) []Candidate {
 	}
 	result := []Candidate{{Kind: "literal", Text: original, Recoverable: true, Verified: true}}
 	if legacy := Compact(kind, original, id, recoverCmd); legacy != original {
-		result = append(result, Candidate{Kind: "existing-fold", Text: legacy, Recoverable: true})
+		result = append(result, Candidate{Kind: ExistingFold, Text: legacy, Recoverable: true, Verified: true})
 	}
 	pointer := fmt.Sprintf("\n[recover: %s %s]", recoverCmd, id)
 	switch kind {
@@ -101,8 +105,15 @@ func Select(candidates []Candidate, minimumSavings float64, approved map[string]
 		return literal
 	}
 	best, bestCost := literal, total(base)
+	// existing-fold is only a fallback: it never competes with a usable codec.
+	hasCodec := false
 	for _, c := range candidates[1:] {
-		if !c.Verified || !c.Recoverable || !approved[c.Kind] {
+		if c.Kind != ExistingFold && c.Verified && c.Recoverable && approved[c.Kind] {
+			hasCodec = true
+		}
+	}
+	for _, c := range candidates[1:] {
+		if !c.Verified || !c.Recoverable || !approved[c.Kind] || (c.Kind == ExistingFold && hasCodec) {
 			continue
 		}
 		current, ok := cost(c)

@@ -62,3 +62,28 @@ func TestStatisticsAggregate(t *testing.T) {
 		t.Fatalf("statistics: %+v %d %v", st, n, err)
 	}
 }
+
+func TestShowResolvesPrefixesAcrossAgents(t *testing.T) {
+	find := func(hits map[string]error) func(string, string, string) (string, error) {
+		return func(agent, ref, sid string) (string, error) {
+			if err, ok := hits[agent]; ok {
+				return agent, err
+			}
+			return "", errors.New("reference unavailable")
+		}
+	}
+	agents := []string{"claude", "codex", "agy"}
+	if got, err := Show(agents, "abcdabcd", "", find(map[string]error{"codex": nil})); err != nil || got != "codex" {
+		t.Fatalf("unique prefix: %q, %v", got, err)
+	}
+	if _, err := Show(agents, "abcdabcd", "", find(map[string]error{"claude": nil, "agy": nil})); !errors.Is(err, session.ErrAmbiguousRef) {
+		t.Fatalf("prefix in two agents must be ambiguous, got %v", err)
+	}
+	if _, err := Show(agents, "abcdabcd", "", find(map[string]error{"claude": nil, "codex": session.ErrAmbiguousRef})); !errors.Is(err, session.ErrAmbiguousRef) {
+		t.Fatalf("ambiguity must not be swallowed, got %v", err)
+	}
+	full := "0123456789abcdef0123456789abcdef"
+	if got, err := Show(agents, full, "", find(map[string]error{"claude": nil, "agy": nil})); err != nil || got != "claude" {
+		t.Fatalf("full ID keeps first hit: %q, %v", got, err)
+	}
+}

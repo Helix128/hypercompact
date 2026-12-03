@@ -57,7 +57,8 @@ def ordinary_codex_input(row):
     return None
 
 
-def price_row(row, override=None):
+def price_row(row, override=None, ttl=None):
+    """ttl="5m" reprices every cache write at the 5-minute rate (API default); None keeps the recorded split."""
     if row.get("simulated"):
         return {"status": "simulated"}
     if row.get("usage_incomplete"):
@@ -92,6 +93,8 @@ def price_row(row, override=None):
         return {"status": "inconsistent_usage"}
     if write is None and short is not None and long is not None:
         write = short + long
+    if ttl == "5m" and write is not None:
+        short, long = write, 0
     known_writes = (short or 0) + (long or 0)
     if write is not None and (known_writes > write or
                               (short is not None and long is not None and known_writes != write)):
@@ -132,8 +135,8 @@ def price_row(row, override=None):
     }
 
 
-def price_group(rows, override=None):
-    costs = [price_row(row, override) for row in rows]
+def price_group(rows, override=None, ttl=None):
+    costs = [price_row(row, override, ttl) for row in rows]
     measured = [cost for cost in costs if "min_usd" in cost]
     return {
         "priced_attempts": len(measured),

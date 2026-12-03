@@ -14,8 +14,32 @@ func VerifyDecision(d Decision, recoverCmd string) bool {
 	if Hash(d.Original) != d.Hash {
 		return false
 	}
-	view, ok := compact.Replay(d.Kind, d.Original, d.ID, recoverCmd)
+	view, ok := replay(d.Kind, d.Original, d.ID, recoverCmd)
 	return ok && view == d.View
+}
+
+// replay adds the session-level persistent-effect family in front of the
+// shared compact dispatcher, so Project and VerifyDecision stay byte-identical.
+func replay(kind, original, id, recoverCmd string) (string, bool) {
+	if kind == compact.PersistentKind {
+		return compact.FoldPersistent(original, id, recoverCmd), true
+	}
+	return compact.Replay(kind, original, id, recoverCmd)
+}
+
+// prefixTaken reports whether a new recovery ID would share a lookup prefix
+// with a stored one; short IDs are only useful while they stay unique.
+func prefixTaken(decisions map[string]Decision, rid string) bool {
+	for _, d := range decisions {
+		if d.ID == "" {
+			continue
+		}
+		n := min(len(d.ID), len(rid))
+		if d.ID[:n] == rid[:n] {
+			return true
+		}
+	}
+	return false
 }
 func Project(state *State, inputs map[string]string, kind, recCmd string, newID func() (string, error), route func(string, string) (string, string)) (map[string]string, bool, error) {
 	d := *state
@@ -50,6 +74,12 @@ func Project(state *State, inputs map[string]string, kind, recCmd string, newID 
 		rec := Decision{Hash: Hash(original), Kind: kind}
 		if len(original) >= 4096 && len(original) <= (1<<20) && utf8.ValidString(original) {
 			rid, err := newID()
+			for tries := 0; err == nil && prefixTaken(d.Decisions, rid); tries++ {
+				if tries == 8 {
+					return nil, false, errors.New("could not mint a unique reference")
+				}
+				rid, err = newID()
+			}
 			if err != nil {
 				return nil, false, err
 			}
@@ -58,7 +88,7 @@ func Project(state *State, inputs map[string]string, kind, recCmd string, newID 
 			if route != nil {
 				rec.Kind, view = route(original, rid)
 			} else {
-				view, supported = compact.Replay(kind, original, rid, recCmd)
+				view, supported = replay(kind, original, rid, recCmd)
 			}
 			if supported && len(view)+512 <= len(original) && len(view)*5 <= len(original)*4 {
 				rec.ID = rid
