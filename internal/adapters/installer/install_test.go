@@ -128,5 +128,13 @@ func TestInstallSkillUserAndProjectScopes(t *testing.T) {
 		if !IsSkillInstalled(agent, "project", projectDir) {
 			t.Fatalf("expected project skill installed at %s", projPath)
 		}
+		for _, scope := range []string{"user", "project"} {
+			if err := UninstallSkill(agent, scope, projectDir); err != nil {
+				t.Fatalf("UninstallSkill(%s, %s): %v", agent, scope, err)
+			}
+			if IsSkillInstalled(agent, scope, projectDir) {
+				t.Fatalf("expected %s skill removed for %s", scope, agent)
+			}
+		}
 	}
 }

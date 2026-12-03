@@ -274,5 +274,33 @@ class HypercompUpdateTests(unittest.TestCase):
                 self.assertEqual(target.read_bytes(), expected)
 
 
+    def test_full_uninstall_requires_confirmation_and_removes_binaries(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bin_dir = Path(tmp)
+            shutil.copy2(self.LAUNCHER_PATH, bin_dir / "hypercomp")
+            log = bin_dir / "calls.log"
+            hooks = bin_dir / "hc-hooks"
+            hooks.write_text(f'#!/bin/sh\necho "$@" >> {log}\n')
+            hooks.chmod(0o755)
+            (bin_dir / "hc-proxy").write_text("x")
+            launcher = str(bin_dir / "hypercomp")
+            env = {"PATH": f"{bin_dir}:{os.environ.get('PATH', '/usr/bin:/bin')}", "HOME": tmp}
+
+            declined = subprocess.run([launcher, "uninstall", "all"], input="n\n", capture_output=True, text=True, env=env)
+            self.assertNotEqual(declined.returncode, 0)
+            self.assertTrue((bin_dir / "hc-proxy").exists())
+            self.assertFalse(log.exists())
+
+            no_tty = subprocess.run([launcher, "uninstall"], stdin=subprocess.DEVNULL, capture_output=True, text=True, env=env)
+            self.assertEqual(no_tty.returncode, 1, no_tty.stderr)
+            self.assertTrue((bin_dir / "hc-proxy").exists())
+
+            ok = subprocess.run([launcher, "uninstall", "all"], input="y\n", capture_output=True, text=True, env=env)
+            self.assertEqual(ok.returncode, 0, ok.stderr)
+            self.assertIn("uninstall all", log.read_text())
+            for name in ("hypercomp", "hc-hooks", "hc-proxy"):
+                self.assertFalse((bin_dir / name).exists(), name)
+
+
 if __name__ == "__main__":
     unittest.main()

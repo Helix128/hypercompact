@@ -6,7 +6,9 @@ usage() {
 Usage: hypercomp <command> [options] [--] [arguments]
 
   install    Interactive TUI to install hooks, MCP, and skill (or pass claude|codex|agy|all).
-  uninstall  Remove Hypercompact hooks from all clients (or pass claude|codex|agy).
+  uninstall  Remove hooks, MCP, and skill from a client (claude|codex|agy).
+             With no target or 'all' it asks for confirmation (-y/--yes to skip) and
+             also deletes the hypercomp, hc-hooks, and hc-proxy binaries.
   status     Show hook installation status and paths.
   update     Update hypercomp, hc-hooks, and hc-proxy from GitHub Releases.
              Options: --version TAG  --dir PATH  --dry-run
@@ -57,6 +59,35 @@ case ${1:-} in
                 claude|codex|agy|all) has_target=1; break ;;
             esac
         done
+        if [ "$subcmd" = "uninstall" ]; then
+            full=1
+            assume_yes=0
+            for arg in "$@"; do
+                case $arg in
+                    claude|codex|agy) full=0 ;;
+                    -y|--yes) assume_yes=1 ;;
+                esac
+            done
+            if [ "$full" -eq 1 ]; then
+                bin_dir=$(dirname "$launcher")
+                if [ "$assume_yes" -ne 1 ]; then
+                    printf 'This removes hooks, MCP, and skills for Claude Code, Codex CLI, and Antigravity,\n'
+                    printf 'and deletes hypercomp, hc-hooks, and hc-proxy from %s.\n' "$bin_dir"
+                    printf 'Continue? [y/N] '
+                    read -r answer || answer=n
+                    case $answer in
+                        y|Y|yes|YES) ;;
+                        *) printf '%s\n' 'Cancelled.'; exit 1 ;;
+                    esac
+                fi
+                set -- $(printf '%s\n' "$@" | grep -vE '^(-y|--yes|all)$')
+                "$hooks_bin" uninstall all "$@"
+                rm -f -- "$bin_dir/hc-hooks" "$bin_dir/hc-proxy" "$bin_dir/hc-claude" "$bin_dir/hypercomp"
+                printf 'Removed hypercomp, hc-hooks, and hc-proxy from %s\n' "$bin_dir"
+                exit 0
+            fi
+            set -- $(printf '%s\n' "$@" | grep -vE '^(-y|--yes)$')
+        fi
         if [ "$has_target" -eq 1 ]; then
             exec "$hooks_bin" "$subcmd" "$@"
         fi

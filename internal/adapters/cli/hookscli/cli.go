@@ -197,6 +197,9 @@ func uninstallCmd(args []string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
+		if err := installer.UninstallSkill(a, *scope, *dir); err != nil {
+			return err
+		}
 		fmt.Fprintf(out, "uninstalled %s (%s): %s\n", a, *scope, path)
 	}
 	return nil
