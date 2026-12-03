@@ -37,7 +37,7 @@ func Handle(selfBin, mode string, in io.Reader, out io.Writer) error {
 		return json.NewEncoder(out).Encode(map[string]any{
 			"hookSpecificOutput": map[string]any{
 				"hookEventName":     "SessionStart",
-				"additionalContext": hookenv.SessionRecoveryHint,
+				"additionalContext": hookenv.SessionStartContext,
 			},
 		})
 	case "SubagentStart":
