@@ -91,11 +91,6 @@ func HandleWithRouter(selfBin, mode string, router bool, in io.Reader, out io.Wr
 		if event.Name != "Bash" || event.ID == "" || event.Input.Background {
 			return neutral()
 		}
-		// Persistent-effect commands stay unwrapped so PostToolUse sees the command
-		// and exit code and can fold a success to a single status line.
-		if !router && policy.PersistentEffect(event.Input.Command) {
-			return neutral()
-		}
 		wrapped, ok := app.PlanCommand(event.Input.Command, selfBin, "claude", sid, event.ID, mode)
 		if !ok {
 			return neutral()

@@ -12,6 +12,7 @@ import (
 
 	"hypercompact/internal/adapters/hookenv"
 	app "hypercompact/internal/application/hooks"
+	"hypercompact/internal/domain/compact"
 	"hypercompact/internal/domain/policy"
 )
 
@@ -108,6 +109,9 @@ func Exec(args []string, stdout, stderr io.Writer) error {
 	kind := ""
 	if exitCode != 0 {
 		kind = "failing-test"
+	} else if !*router && policy.PersistentEffect(strings.Join(argv, " ")) && compact.PersistentApplies(original) {
+		// A successful command whose effect stays on disk shrinks to a status line.
+		kind = compact.PersistentKind
 	}
 
 	// Best-effort persistence: fail-open to literal output in read-only sandboxes.

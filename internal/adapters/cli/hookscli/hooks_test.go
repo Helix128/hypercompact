@@ -572,3 +572,35 @@ func TestExecAppendsExitNoteToFoldedOutput(t *testing.T) {
 		}
 	}
 }
+
+func TestExecFoldsPersistentSuccessAndStillFoldsFailure(t *testing.T) {
+	bin := t.TempDir()
+	t.Setenv("HC_HOOKS_STATE_DIR", t.TempDir())
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	script := "#!/bin/sh\ni=0\nwhile [ $i -lt 300 ]; do echo \"Downloading package number $i of the dependency tree\"; i=$((i+1)); done\necho 'added 300 packages'\nexit ${NPM_EXIT:-0}\n"
+	if err := os.WriteFile(filepath.Join(bin, "npm"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut bytes.Buffer
+	if err := runner.Exec([]string{"--agent", "claude", "--session", "0123456789abcdef0123456789abcdef", "--call-id", "npm_ok", "--mode", "compact", "--shell", "--", "npm install"}, &out, &errOut); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "effect persists on disk") || !strings.Contains(out.String(), "added 300 packages") {
+		t.Fatalf("expected persistent status fold, got %q", out.String())
+	}
+	// A failing persistent command must still reach the failing-test fold.
+	makeScript := "#!/bin/sh\ni=0\nwhile [ $i -lt 200 ]; do echo \"tests/test_module.py::test_case_$i PASSED\"; i=$((i+1)); done\necho 'tests/test_module.py::test_broken FAILED'\nexit 2\n"
+	if err := os.WriteFile(filepath.Join(bin, "make"), []byte(makeScript), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	err := runner.Exec([]string{"--agent", "claude", "--session", "0123456789abcdef0123456789abcdef", "--call-id", "make_fail", "--mode", "compact", "--shell", "--", "make all"}, &out, &errOut)
+	var exitErr *runner.ExitError
+	if !errors.As(err, &exitErr) || exitErr.Code != 2 {
+		t.Fatalf("expected exit 2, got %v", err)
+	}
+	got := out.String()
+	if strings.Contains(got, "effect persists") || !strings.Contains(got, "omitted") || !strings.Contains(got, "test_broken FAILED") || len(got) > 2000 {
+		t.Fatalf("failing persistent command must get the failing-test fold, got %d bytes: %q", len(got), got)
+	}
+}

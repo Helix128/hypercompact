@@ -93,6 +93,14 @@ func TestExistingFoldOnlyWhenNoCodec(t *testing.T) {
 	if got := Select([]Candidate{lit, fold}, 1, approved, cost); got.Kind != ExistingFold {
 		t.Fatalf("without a codec selected %q", got.Kind)
 	}
+	// A codec that does not clear the savings bar must not force the literal output.
+	weak := func(c Candidate) (Costs, bool) {
+		n := map[string]int{"literal": 100, ExistingFold: 5, TableSchemaV1: 97}[c.Kind]
+		return Costs{Text: TokenCount{Tokens: n}}, true
+	}
+	if got := Select([]Candidate{lit, fold, codec}, 8, approved, weak); got.Kind != ExistingFold {
+		t.Fatalf("weak codec should fall back to existing-fold, got %q", got.Kind)
+	}
 	unverified := codec
 	unverified.Verified = false
 	if got := Select([]Candidate{lit, fold, unverified}, 1, approved, cost); got.Kind != ExistingFold {

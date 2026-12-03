@@ -54,12 +54,12 @@ func TestExitCodesPersistentFoldAndPostCompact(t *testing.T) {
 	t.Setenv("HC_HOOKS_STATE_DIR", t.TempDir())
 	progress := strings.Repeat("    Blocking waiting for file lock on build directory\n", 120)
 
-	// Persistent-effect commands stay unwrapped; others are wrapped as before.
+	// Persistent-effect commands stay wrapped, so a failing install is still folded by exec.
 	pre := func(cmd string) string {
 		return call(t, work, map[string]any{"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_use_id": "p", "tool_input": map[string]any{"command": cmd}})
 	}
-	if got := pre("npm install"); got != "{}\n" {
-		t.Fatalf("npm install should not be wrapped: %s", got)
+	if got := pre("npm install"); !strings.Contains(got, "updatedInput") {
+		t.Fatalf("npm install should be wrapped: %s", got)
 	}
 	if got := pre("go test ./..."); !strings.Contains(got, "updatedInput") {
 		t.Fatalf("go test should be wrapped: %s", got)

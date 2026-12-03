@@ -104,26 +104,28 @@ func Select(candidates []Candidate, minimumSavings float64, approved map[string]
 	if !ok || !validCosts(base) {
 		return literal
 	}
-	best, bestCost := literal, total(base)
-	// existing-fold is only a fallback: it never competes with a usable codec.
-	hasCodec := false
-	for _, c := range candidates[1:] {
-		if c.Kind != ExistingFold && c.Verified && c.Recoverable && approved[c.Kind] {
-			hasCodec = true
+	// existing-fold is only a fallback: it is considered when no codec/v1 candidate
+	// clears the savings bar, so a usable codec keeps its behavior and a useless one
+	// cannot force the literal output.
+	pick := func(fallback bool) Candidate {
+		best, bestCost := literal, total(base)
+		for _, c := range candidates[1:] {
+			if !c.Verified || !c.Recoverable || !approved[c.Kind] || (c.Kind == ExistingFold) != fallback {
+				continue
+			}
+			current, ok := cost(c)
+			if !ok || !validCosts(current) || current.Text.Tokens > base.Text.Tokens || total(current) >= bestCost ||
+				total(base)-total(current) < minimumSavings {
+				continue
+			}
+			best, bestCost = c, total(current)
 		}
+		return best
 	}
-	for _, c := range candidates[1:] {
-		if !c.Verified || !c.Recoverable || !approved[c.Kind] || (c.Kind == ExistingFold && hasCodec) {
-			continue
-		}
-		current, ok := cost(c)
-		if !ok || !validCosts(current) || current.Text.Tokens > base.Text.Tokens || total(current) >= bestCost ||
-			total(base)-total(current) < minimumSavings {
-			continue
-		}
-		best, bestCost = c, total(current)
+	if best := pick(false); best.Kind != literal.Kind {
+		return best
 	}
-	return best
+	return pick(true)
 }
 
 func total(c Costs) float64 {
