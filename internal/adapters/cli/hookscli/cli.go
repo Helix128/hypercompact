@@ -235,8 +235,8 @@ func doctorCmd(args []string, out io.Writer) error {
 }
 
 func handleCmd(args []string, in io.Reader, out io.Writer) error {
-	target, flagArgs, err := parseTargetAndFlags(args)
-	if err != nil || !policy.ValidAgent(target) {
+	target, flagArgs := parseTargetAndFlags(args)
+	if target == "" || !policy.ValidAgent(target) {
 		return errors.New("usage: hc-hooks handle <claude|codex|agy> [--mode observe|compact]")
 	}
 	f := flag.NewFlagSet("handle", flag.ContinueOnError)
