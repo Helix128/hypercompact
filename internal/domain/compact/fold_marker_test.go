@@ -66,3 +66,21 @@ func TestFoldPersistentFallsBackWhenInvariantsWouldBreak(t *testing.T) {
 		t.Fatalf("persistent fold dropped versions and paths: %q", got[:120])
 	}
 }
+
+func TestPersistentAppliesOnlyWhenStatusViewIsUsed(t *testing.T) {
+	var npm strings.Builder
+	for i := 0; i < 300; i++ {
+		fmt.Fprintf(&npm, "Downloading package number %d of the dependency tree\n", i)
+	}
+	npm.WriteString("added 300 packages\n")
+	if !PersistentApplies(npm.String()) {
+		t.Fatal("expected the persistent status view for a plain install log")
+	}
+	var cargo strings.Builder
+	for i := 0; i < 150; i++ {
+		fmt.Fprintf(&cargo, "   Compiling crate_%03d v1.2.%d (/work/crates/crate_%03d)\n", i, i, i)
+	}
+	if PersistentApplies(cargo.String()) {
+		t.Fatal("versions and paths must keep the output's own kind and fold")
+	}
+}

@@ -142,6 +142,14 @@ func FoldPersistent(original, id, recoverCmd string) string {
 	return view
 }
 
+// PersistentApplies reports whether FoldPersistent yields its status-line view
+// rather than the generic fallback, so callers can keep the output's own kind
+// (and its specialized fold) when the persistent view would not apply.
+func PersistentApplies(original string) bool {
+	const probe = "000000000000"
+	return FoldPersistent(original, probe, defaultRecoverCmd) != foldWithRecover(original, probe, defaultRecoverCmd)
+}
+
 // ExitNote returns the marker line for a known non-zero exit code; callers omit it for 0. Codes of 128
 // and above mean the process was killed by a signal, so the output may be partial.
 func ExitNote(code int) string {

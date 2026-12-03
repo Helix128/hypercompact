@@ -92,7 +92,7 @@ FAILED tests/test_calc.py::test_vip_discount_exact - AssertionError: expected 80
 
 ```text
 tests/test_calc.py::test_regular_000 PASSED
-[hypercompact: omitted 248 passing test lines (original lines 2-249); recover: hc-hooks show 0123456789abcdef0123456789abcdef --lines 2:249]
+[hypercompact: omitted 248 passing test lines (original lines 2-249); recover: hc-hooks show 0123456789ab --lines 2:249]
 tests/test_calc.py::test_regular_249 PASSED
 FAILED tests/test_calc.py::test_vip_discount_exact - AssertionError: expected 80 got 100
 ```

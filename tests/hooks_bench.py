@@ -12,7 +12,7 @@ import tempfile
 import time
 from pathlib import Path
 
-REF_RE = re.compile(r"hc-hooks show ([0-9a-f]{32})")
+REF_RE = re.compile(r"hc-hooks show ([0-9a-f]{12,32})")
 
 
 def percentile(values, pct):
