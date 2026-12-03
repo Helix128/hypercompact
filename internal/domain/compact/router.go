@@ -1,8 +1,13 @@
 package compact
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"math"
+	"strconv"
+	"strings"
+	"unicode/utf8"
 )
 
 // Candidate is a deterministic representation. Verified means the generating
@@ -28,6 +33,12 @@ func Candidates(kind, original, id, recoverCmd string) []Candidate {
 	pointer := fmt.Sprintf("\n[recover: %s %s]", recoverCmd, id)
 	switch kind {
 	case "structured", "mcp":
+		var minified bytes.Buffer
+		if err := json.Compact(&minified, []byte(original)); err == nil && minified.Len() < len(original) && utf8.ValidString(original) {
+			// Compact strips only insignificant whitespace and retains token spelling,
+			// key order and duplicates. This candidate is a view, not a JSON wire body.
+			result = append(result, Candidate{Kind: "json-minified", Text: minified.String() + pointer, Recoverable: true, Verified: true})
+		}
 		if tbl, ok := tableSchemaView(original, pointer); ok {
 			result = append(result, Candidate{Kind: TableSchemaV1, Text: tbl, Recoverable: true, Verified: true})
 		}
@@ -58,6 +69,12 @@ func Candidates(kind, original, id, recoverCmd string) []Candidate {
 		if pp, ok := pathPrefixView(original, pointer); ok {
 			result = append(result, Candidate{Kind: PathPrefixV1, Text: pp, Recoverable: true, Verified: true})
 		}
+		if packages := dependencyVersionRuns(original, pointer); packages != original {
+			result = append(result, Candidate{Kind: "dependency-version-runs", Text: packages, Recoverable: true, Verified: true})
+		}
+		if runs := repeatCargoLock(original, pointer); runs != original {
+			result = append(result, Candidate{Kind: "repeat-ranges", Text: runs, Recoverable: true, Verified: true})
+		}
 	}
 	for i := 1; i < len(result); i++ {
 		if result[i].Verified {
@@ -65,6 +82,35 @@ func Candidates(kind, original, id, recoverCmd string) []Candidate {
 		}
 	}
 	return result
+}
+
+func repeatCargoLock(original, pointer string) string {
+	lines := strings.SplitAfter(original, "\n")
+	var b strings.Builder
+	changed := false
+	for start := 0; start < len(lines); {
+		if lines[start] != cargoProgress {
+			b.WriteString(lines[start])
+			start++
+			continue
+		}
+		end := start + 1
+		for end < len(lines) && lines[end] == cargoProgress {
+			end++
+		}
+		if end-start < 4 {
+			b.WriteString(strings.Repeat(cargoProgress, end-start))
+		} else {
+			b.WriteString(cargoProgress)
+			b.WriteString("[same line at original lines " + strconv.Itoa(start+1) + ":" + strconv.Itoa(end) + "]\n")
+			changed = true
+		}
+		start = end
+	}
+	if !changed {
+		return original
+	}
+	return b.String() + pointer
 }
 
 type TokenCount struct {

@@ -109,3 +109,39 @@ func TestRouterChargesCacheReadsAndWrites(t *testing.T) {
 		}
 	}
 }
+
+func TestUnpinnedCodecsJSONRepeatAndDeps(t *testing.T) {
+	got := Candidates("structured", `{ "b": -0, "a": 1e-4, "b": "not \\u2603" }`, "ref", "")
+	if got[len(got)-1].Text != "{\"b\":-0,\"a\":1e-4,\"b\":\"not \\\\u2603\"}\n[recover: hc-hooks show ref]" {
+		t.Fatalf("JSON changed a lexeme or key order: %+v", got)
+	}
+
+	repeatInput := strings.Repeat(cargoProgress, 100) + "warning: v2 must not exceed 17 ms\n"
+	cands := Candidates("auto", repeatInput, "ref", "")
+	foundRepeat := false
+	for _, c := range cands {
+		if c.Kind == "repeat-ranges" && strings.Contains(c.Text, "warning: v2 must not exceed 17 ms\n") {
+			foundRepeat = true
+		}
+	}
+	if !foundRepeat {
+		t.Fatalf("expected repeat-ranges candidate, got %+v", cands)
+	}
+
+	const rows = "   Compiling zeta v1.2.3-rc.1+meta\n" +
+		"   Compiling alpha v1.2.3-rc.1+meta\n" +
+		"   Compiling zeta v1.2.3-rc.1+meta\n" +
+		"   Compiling beta v1.2.3-rc.1+meta\n"
+	const rest = "   Compiling beta v2.0.0\n" +
+		"   Downloaded beta v2.0.0\n" +
+		"   Compiling gamma v2.0.0 (/local/path)\n" +
+		"warning: v2.0.0 must not be used on arm64\n"
+	want := "   Compiling v1.2.3-rc.1+meta (packages, original lines 1:4):\nzeta\nalpha\nzeta\nbeta\n" +
+		rest + "[recover]"
+	if got := dependencyVersionRuns(rows+rest, "[recover]"); got != want {
+		t.Fatalf("dependency view = %q", got)
+	}
+	if got := dependencyVersionRuns(rest, "[recover]"); got != rest {
+		t.Fatalf("unqualified records changed: %q", got)
+	}
+}
