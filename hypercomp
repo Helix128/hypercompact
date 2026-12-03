@@ -3,42 +3,61 @@ set -eu
 
 usage() {
     cat <<'HELP'
-Usage: hypercomp <agent> [options] [--] [agent arguments]
+Usage: hypercomp <command> [options] [--] [arguments]
 
-  claude   Launch Claude Code directly, or inject ephemeral hc-hooks settings.
-           Options: --model MODEL
-                    --mode observe|compact
-           Utilities: hypercomp claude install|uninstall|status|show|stats|sessions|doctor
-  codex    Launch Codex CLI natively or through hc-proxy's opt-in API relay.
-           Options: --profile native|api (default: native)
-                    --mode observe|compact (default: observe in api profile)
-                    --model MODEL
-                    --session ID
-                    --upstream URL
-                    --api-key-env VAR (default: OPENAI_API_KEY)
-           Utilities: hypercomp codex show ID [--lines FIRST:LAST] [--session ID]
-                      hypercomp codex stats [--session ID]
-                      hypercomp codex report [--session ID]
-                      hypercomp codex doctor
-  agy      Launch unmodified Antigravity CLI (agy) or manage its official plugin hooks.
-           Utilities: hypercomp agy install|uninstall|status|show|stats|sessions|doctor
-  hooks    Unified official hooks CLI (hc-hooks) for Claude Code, Codex CLI, and AGY.
-           Commands: status, install, uninstall, doctor, show, stats, sessions
+  install    Install official hooks for all supported clients (or pass claude|codex|agy).
+  uninstall  Remove Hypercompact hooks from all clients (or pass claude|codex|agy).
+  status     Show hook installation status and paths.
+  claude     Launch Claude Code directly, or inject ephemeral hc-hooks settings.
+             Options: --model MODEL
+                      --mode observe|compact
+             Utilities: hypercomp claude install|uninstall|status|show|stats|sessions|doctor
+  codex      Launch Codex CLI natively or through hc-proxy's opt-in API relay.
+             Options: --profile native|api (default: native)
+                      --mode observe|compact (default: observe in api profile)
+                      --model MODEL
+                      --session ID
+                      --upstream URL
+                      --api-key-env VAR (default: OPENAI_API_KEY)
+             Utilities: hypercomp codex show ID [--lines FIRST:LAST] [--session ID]
+                        hypercomp codex stats [--session ID]
+                        hypercomp codex report [--session ID]
+                        hypercomp codex doctor
+  agy        Launch unmodified Antigravity CLI (agy) or manage its official plugin hooks.
+             Utilities: hypercomp agy install|uninstall|status|show|stats|sessions|doctor
+  hooks      Unified official hooks CLI (hc-hooks) for Claude Code, Codex CLI, and AGY.
+             Commands: status, install, uninstall, doctor, show, stats, sessions
 
 Examples:
+  hypercomp install
+  hypercomp status
   hypercomp claude
-  hypercomp claude -p "Run the tests"
-  hypercomp claude --mode observe -- --version
-  hypercomp codex
-  hypercomp codex --profile api --mode observe -- exec "Run tests"
   hypercomp codex --profile api --mode compact -- exec "Run tests"
-  hypercomp hooks install all
-  hypercomp hooks status
 HELP
 }
 
 case ${1:-} in
     ''|-h|--help|help) usage ;;
+    install|uninstall|status)
+        subcmd=$1
+        shift
+        launcher=$(command -v "$0")
+        hooks_bin=$(dirname "$launcher")/hc-hooks
+        [ -x "$hooks_bin" ] || { printf '%s\n' 'hypercompact: hc-hooks is missing beside the launcher. Run ./install.sh from the repository.' >&2; exit 127; }
+        if [ "$subcmd" = "status" ]; then
+            exec "$hooks_bin" status "$@"
+        fi
+        has_target=0
+        for arg in "$@"; do
+            case $arg in
+                claude|codex|agy|all) has_target=1; break ;;
+            esac
+        done
+        if [ "$has_target" -eq 1 ]; then
+            exec "$hooks_bin" "$subcmd" "$@"
+        fi
+        exec "$hooks_bin" "$subcmd" all "$@"
+        ;;
     claude)
         shift
         launcher=$(command -v "$0")
@@ -93,7 +112,7 @@ case ${1:-} in
             fi
             escaped_bin=$(printf '%s' "$hooks_bin" | sed "s/'/'\"'\"'/g")
             hook_cmd="'${escaped_bin}' handle claude --mode ${mode}"
-            settings=$(printf '{"hooks":{"PostToolUse":[{"matcher":"Bash|Grep|Glob|WebFetch|WebSearch|mcp__.*","hooks":[{"type":"command","command":"%s"}]}],"PreCompact":[{"hooks":[{"type":"command","command":"%s"}]}],"PostCompact":[{"hooks":[{"type":"command","command":"%s"}]}]}}' "$hook_cmd" "$hook_cmd" "$hook_cmd")
+            settings=$(printf '{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"%s"}]}],"PostToolUse":[{"matcher":"Bash|Grep|Glob|WebFetch|WebSearch|mcp__.*","hooks":[{"type":"command","command":"%s"}]}],"PreCompact":[{"hooks":[{"type":"command","command":"%s"}]}],"PostCompact":[{"hooks":[{"type":"command","command":"%s"}]}]}}' "$hook_cmd" "$hook_cmd" "$hook_cmd" "$hook_cmd")
             export PATH="$(dirname "$hooks_bin"):${PATH}"
             if [ -n "$model" ]; then
                 exec claude --model "$model" --settings "$settings" "$@"

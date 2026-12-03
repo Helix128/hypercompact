@@ -13,8 +13,8 @@ import (
 	"hypercompact/internal/domain/session"
 )
 
-// HandleClaude consumes Claude Code lifecycle events and emits official hook responses.
-func Handle(mode string, in io.Reader, out io.Writer) error {
+// Handle consumes Claude Code lifecycle events and emits official hook responses.
+func Handle(selfBin, mode string, in io.Reader, out io.Writer) error {
 	neutral := func() error { _, e := io.WriteString(out, "{}\n"); return e }
 	body, err := hookenv.ReadBounded(in)
 	if err != nil || strictjson.ValidateJSON(body) != nil {
@@ -55,6 +55,22 @@ func Handle(mode string, in io.Reader, out io.Writer) error {
 			return neutral()
 		}
 		return json.NewEncoder(out).Encode(map[string]any{"hookSpecificOutput": map[string]any{"hookEventName": "PostCompact", "additionalContext": "Hypercompact originals still recoverable via `hc-hooks show <id>`: " + strings.Join(refs, ", ")}})
+	case "PreToolUse":
+		if event.Name != "Bash" || event.ID == "" || event.Input.Background {
+			return neutral()
+		}
+		wrapped, ok := app.PlanCommand(event.Input.Command, selfBin, "claude", sid, event.ID, mode)
+		if !ok {
+			return neutral()
+		}
+		return json.NewEncoder(out).Encode(map[string]any{
+			"hookSpecificOutput": map[string]any{
+				"hookEventName": "PreToolUse",
+				"updatedInput": map[string]any{
+					"command": wrapped,
+				},
+			},
+		})
 	case "PostToolUse":
 		if event.ID == "" {
 			return neutral()

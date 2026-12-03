@@ -234,7 +234,7 @@ func handleCmd(args []string, in io.Reader, out io.Writer) error {
 	}
 	switch target {
 	case "claude":
-		return claude.Handle(*mode, in, out)
+		return claude.Handle(selfBin, *mode, in, out)
 	case "codex":
 		return codex.Handle(selfBin, *mode, in, out)
 	case "agy":

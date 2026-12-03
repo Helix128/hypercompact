@@ -150,7 +150,7 @@ func TestHandlersAndExecRoundTrip(t *testing.T) {
 		},
 	})
 	var claudeOut bytes.Buffer
-	if err := claude.Handle("compact", bytes.NewReader(claudeIn), &claudeOut); err != nil {
+	if err := claude.Handle("/usr/local/bin/hc-hooks", "compact", bytes.NewReader(claudeIn), &claudeOut); err != nil {
 		t.Fatal(err)
 	}
 	refMatch := regexp.MustCompile(`hc-hooks show ([0-9a-f]{32})`).FindSubmatch(claudeOut.Bytes())
@@ -207,7 +207,7 @@ func TestExpandedEventsAcrossClaudeCodexAndAgy(t *testing.T) {
 	// Claude: SessionStart, Grep, MCP structured JSON, PostToolUseFailure, PostCompact with active refs.
 	ssIn, _ := json.Marshal(map[string]any{"hook_event_name": "SessionStart", "session_id": "cl_1", "cwd": work})
 	var out bytes.Buffer
-	if err := claude.Handle("compact", bytes.NewReader(ssIn), &out); err != nil {
+	if err := claude.Handle("/usr/local/bin/hc-hooks", "compact", bytes.NewReader(ssIn), &out); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(out.String(), "hc-hooks show") {
@@ -233,7 +233,7 @@ func TestExpandedEventsAcrossClaudeCodexAndAgy(t *testing.T) {
 		"tool_response":   []map[string]string{{"type": "text", "text": mcpPayload.String()}},
 	})
 	out.Reset()
-	if err := claude.Handle("compact", bytes.NewReader(mcpIn), &out); err != nil {
+	if err := claude.Handle("/usr/local/bin/hc-hooks", "compact", bytes.NewReader(mcpIn), &out); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(out.String(), "updatedToolOutput") || !strings.Contains(out.String(), "hc-hooks show") {
@@ -242,7 +242,7 @@ func TestExpandedEventsAcrossClaudeCodexAndAgy(t *testing.T) {
 
 	pcIn, _ := json.Marshal(map[string]any{"hook_event_name": "PostCompact", "session_id": "cl_1", "cwd": work})
 	out.Reset()
-	if err := claude.Handle("compact", bytes.NewReader(pcIn), &out); err != nil {
+	if err := claude.Handle("/usr/local/bin/hc-hooks", "compact", bytes.NewReader(pcIn), &out); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(out.String(), "Hypercompact originals still recoverable") {
@@ -428,5 +428,72 @@ func TestGenericCommandEligibilityAndShellExec(t *testing.T) {
 	var exitErr *runner.ExitError
 	if !strings.Contains(execOut.String(), "err_line") || err == nil || !errors.As(err, &exitErr) || exitErr.Code != 7 {
 		t.Fatalf("expected ExitError code 7 with literal output, got err=%v out=%q", err, execOut.String())
+	}
+}
+
+func TestClaudePreToolUseWrapsEligibleBash(t *testing.T) {
+	work := t.TempDir()
+	origDir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(work); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chdir(origDir) }()
+	t.Setenv("HC_HOOKS_STATE_DIR", filepath.Join(t.TempDir(), "state"))
+
+	callPre := func(command string, bg bool) string {
+		in, _ := json.Marshal(map[string]any{
+			"hook_event_name": "PreToolUse",
+			"tool_name":       "Bash",
+			"tool_use_id":     "call_pre_1",
+			"session_id":      "cl_pre_1",
+			"cwd":             work,
+			"tool_input":      map[string]any{"command": command, "run_in_background": bg},
+		})
+		var out bytes.Buffer
+		if err := claude.Handle("/usr/local/bin/hc-hooks", "compact", bytes.NewReader(in), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out.String()
+	}
+
+	wrapped := callPre("pytest -v", false)
+	if !strings.Contains(wrapped, `"hookEventName":"PreToolUse"`) || !strings.Contains(wrapped, "hc-hooks' exec --agent 'claude'") {
+		t.Fatalf("expected PreToolUse wrapped command, got %s", wrapped)
+	}
+
+	for _, tc := range []struct {
+		name string
+		cmd  string
+		bg   bool
+	}{
+		{"background", "pytest -v", true},
+		{"git_diff", "git diff", false},
+		{"raw_flag", "cargo test -- --nocapture", false},
+		{"already_wrapped", "/usr/local/bin/hc-hooks exec --agent claude -- pytest -v", false},
+	} {
+		got := callPre(tc.cmd, tc.bg)
+		if strings.TrimSpace(got) != "{}" {
+			t.Fatalf("%s: expected neutral {}, got %s", tc.name, got)
+		}
+	}
+
+	postWrappedIn, _ := json.Marshal(map[string]any{
+		"hook_event_name": "PostToolUse",
+		"tool_name":       "Bash",
+		"tool_use_id":     "call_post_1",
+		"session_id":      "cl_pre_1",
+		"cwd":             work,
+		"tool_input":      map[string]any{"command": "/usr/local/bin/hc-hooks exec --agent claude -- pytest -v", "run_in_background": false},
+		"tool_response":   map[string]any{"stdout": strings.Repeat("test a::b ... ok\n", 100), "stderr": "", "exitCode": 0, "interrupted": false},
+	})
+	var postOut bytes.Buffer
+	if err := claude.Handle("/usr/local/bin/hc-hooks", "compact", bytes.NewReader(postWrappedIn), &postOut); err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(postOut.String()) != "{}" {
+		t.Fatalf("expected neutral {} on already-wrapped PostToolUse, got %s", postOut.String())
 	}
 }
