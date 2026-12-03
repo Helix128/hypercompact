@@ -13,6 +13,7 @@ type State struct {
 	Stats      Stats               `json:"stats"`
 	History    History             `json:"history,omitempty"`
 	Version    int                 `json:"version"`
+	Generation string              `json:"generation,omitempty"`
 	Workspace  string              `json:"workspace"`
 	Writer     string              `json:"writer"`
 	RecoverCmd string              `json:"recover_cmd,omitempty"`

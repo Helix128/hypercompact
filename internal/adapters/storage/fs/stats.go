@@ -13,7 +13,7 @@ func (s *Store) UpdateStats(update func(*Stats)) error {
 	}
 	d := s.data
 	update(&d.Stats)
-	if err := s.save(d); err != nil {
+	if err := s.saveMetadata(d); err != nil {
 		return err
 	}
 	s.data = d

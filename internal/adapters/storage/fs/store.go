@@ -18,8 +18,11 @@ import (
 )
 
 const maxStore = 64 << 20
+const maxMetadata = 1 << 20
 const lifetime = 24 * time.Hour
 const defaultRecoverCmd = "hc-hooks show"
+const stateVersion = 2
+const metadataVersion = 1
 
 var identifier = regexp.MustCompile(`^[0-9a-f]{32}$`)
 var recoverPattern = regexp.MustCompile(`^[a-z0-9._-]+ [a-z0-9._-]+$`)
@@ -28,6 +31,33 @@ var ErrDiverged = domain.ErrDiverged
 
 type decision = domain.Decision
 type state = domain.State
+
+type metadata struct {
+	Version    int       `json:"version"`
+	Generation string    `json:"generation"`
+	Stats      Stats     `json:"stats"`
+	Expires    time.Time `json:"expires"`
+}
+
+type statePayload struct {
+	Version    int                 `json:"version"`
+	Generation string              `json:"generation"`
+	Workspace  string              `json:"workspace"`
+	Writer     string              `json:"writer"`
+	RecoverCmd string              `json:"recover_cmd,omitempty"`
+	Calls      map[string]string   `json:"calls"`
+	Decisions  map[string]decision `json:"decisions"`
+	History    domain.History      `json:"history,omitempty"`
+}
+
+func payload(d state) statePayload {
+	return statePayload{stateVersion, d.Generation, d.Workspace, d.Writer, d.RecoverCmd, d.Calls, d.Decisions, d.History}
+}
+
+type storedState struct {
+	data   state
+	legacy bool
+}
 
 type Store struct {
 	mu       sync.Mutex
@@ -103,6 +133,88 @@ func acquire(dir string) (*os.File, error) {
 	}
 	return f, nil
 }
+
+func openPrivateFile(dir, name string) (*os.File, os.FileInfo, error) {
+	fd, err := syscall.Open(filepath.Join(dir, name), syscall.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, nil, err
+	}
+	f := os.NewFile(uintptr(fd), name)
+	fi, err := f.Stat()
+	maxSize := int64(maxStore)
+	if name == "meta.json" {
+		maxSize = maxMetadata
+	}
+	if err != nil || !fi.Mode().IsRegular() || fi.Mode().Perm()&0077 != 0 || fi.Size() > maxSize {
+		f.Close()
+		return nil, nil, errors.New("invalid session file")
+	}
+	return f, fi, nil
+}
+
+func loadStored(dir string) (storedState, error) {
+	f, _, err := openPrivateFile(dir, "state.json")
+	if err != nil {
+		return storedState{}, err
+	}
+	defer f.Close()
+	var d state
+	err = json.NewDecoder(f).Decode(&d)
+	if err != nil || (d.Version != 1 && d.Version != stateVersion) || d.Calls == nil || d.Decisions == nil {
+		return storedState{}, errors.New("invalid session state")
+	}
+
+	if d.Version == 1 {
+		if d.Expires.IsZero() {
+			return storedState{}, errors.New("invalid legacy session expiry")
+		}
+	} else {
+		if !identifier.MatchString(d.Generation) {
+			return storedState{}, errors.New("invalid session generation")
+		}
+		mf, _, metaErr := openPrivateFile(dir, "meta.json")
+		if metaErr != nil {
+			return storedState{}, errors.New("invalid session metadata")
+		}
+		var m metadata
+		decodeErr := json.NewDecoder(mf).Decode(&m)
+		mf.Close()
+		if decodeErr != nil || m.Version != metadataVersion || m.Generation != d.Generation || m.Expires.IsZero() {
+			return storedState{}, errors.New("invalid session metadata")
+		}
+		d.Stats, d.Expires = m.Stats, m.Expires
+	}
+	return storedState{data: d, legacy: d.Version == 1}, nil
+}
+
+func removeMetadata(dir string) error {
+	err := os.Remove(filepath.Join(dir, "meta.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return syncDir(dir)
+}
+
+func removeState(dir string) error {
+	err := os.Remove(filepath.Join(dir, "state.json"))
+	if err != nil {
+		return err
+	}
+	return syncDir(dir)
+}
+
+func syncDir(path string) error {
+	dir, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return dir.Sync()
+}
+
 func validWriter(w string) bool { return len(w) > 0 && len(w) <= 128 }
 func validRecoverCmd(cmd string) bool {
 	return cmd == "" || (len(cmd) <= 64 && recoverPattern.MatchString(cmd))
@@ -125,6 +237,10 @@ func CreateWithRecover(root, workspace, writer, recoverCmd string) (*Store, stri
 	if err != nil {
 		return nil, "", err
 	}
+	generation, err := randomID()
+	if err != nil {
+		return nil, "", err
+	}
 	cleanup(root)
 	id, err := randomID()
 	if err != nil {
@@ -139,8 +255,11 @@ func CreateWithRecover(root, workspace, writer, recoverCmd string) (*Store, stri
 		os.RemoveAll(dir)
 		return nil, "", err
 	}
-	s := &Store{dir: dir, lock: lock, data: state{Version: 1, Workspace: workspace, Writer: writer, RecoverCmd: recoverCmd, Expires: time.Now().Add(lifetime), Calls: map[string]string{}, Decisions: map[string]decision{}}}
-	if err = s.save(s.data); err != nil {
+	s := &Store{dir: dir, lock: lock, data: state{Version: stateVersion, Generation: generation, Workspace: workspace, Writer: writer, RecoverCmd: recoverCmd, Expires: time.Now().Add(lifetime), Calls: map[string]string{}, Decisions: map[string]decision{}}}
+	if err = s.saveMetadata(s.data); err == nil {
+		err = s.save(s.data)
+	}
+	if err != nil {
 		s.lock.Close()
 		os.RemoveAll(dir)
 		return nil, "", err
@@ -170,23 +289,11 @@ func OpenReadOnly(root, workspace, id string) (*Store, error) {
 	if err = privateDir(dir); err != nil {
 		return nil, errors.New("session unavailable")
 	}
-	fd, err := syscall.Open(filepath.Join(dir, "state.json"), syscall.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	stored, err := loadStored(dir)
 	if err != nil {
-		return nil, errors.New("session unavailable")
-	}
-	f := os.NewFile(uintptr(fd), "state")
-	fi, err := f.Stat()
-	if err != nil || !fi.Mode().IsRegular() || fi.Mode().Perm()&0077 != 0 || fi.Size() > maxStore {
-		f.Close()
 		return nil, errors.New("invalid session state")
 	}
-	var data state
-	dec := json.NewDecoder(f)
-	err = dec.Decode(&data)
-	f.Close()
-	if err != nil || data.Version != 1 || data.Calls == nil || data.Decisions == nil {
-		return nil, errors.New("invalid session state")
-	}
+	data := stored.data
 	if data.Workspace != workspace || !time.Now().Before(data.Expires) {
 		return nil, errors.New("session unavailable or expired")
 	}
@@ -226,33 +333,36 @@ func OpenOrCreate(root, workspace, id, writer, recoverCmd string) (*Store, error
 	}
 	s := &Store{dir: dir, lock: lock}
 	fail := func(e error) (*Store, error) { lock.Close(); return nil, e }
-	statePath := filepath.Join(dir, "state.json")
-	fd, err := syscall.Open(statePath, syscall.O_RDONLY|syscall.O_NOFOLLOW, 0)
-	if err == nil {
-		f := os.NewFile(uintptr(fd), "state")
-		fi, statErr := f.Stat()
-		if statErr != nil || !fi.Mode().IsRegular() || fi.Mode().Perm()&0077 != 0 || fi.Size() > maxStore {
-			f.Close()
-			return fail(errors.New("invalid session state"))
+	stored, err := loadStored(dir)
+	if err == nil && time.Now().Before(stored.data.Expires) {
+		if stored.data.Workspace != workspace || stored.data.Writer != writer {
+			return fail(errors.New("session workspace or writer mismatch"))
 		}
-		var d state
-		decErr := json.NewDecoder(f).Decode(&d)
-		f.Close()
-		if decErr != nil || d.Version != 1 || d.Calls == nil || d.Decisions == nil {
-			return fail(errors.New("invalid session state"))
-		}
-		if time.Now().Before(d.Expires) {
-			if d.Workspace != workspace || d.Writer != writer {
-				return fail(errors.New("session workspace or writer mismatch"))
+		s.data = stored.data
+		if stored.legacy {
+			if err = s.migrateLegacy(); err != nil {
+				return fail(err)
 			}
-			s.data = d
-			return s, nil
 		}
-	} else if !errors.Is(err, os.ErrNotExist) {
+		return s, nil
+	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fail(err)
+	}
+	if err == nil {
+		if err = removeState(dir); err != nil {
+			return fail(err)
+		}
+	}
+	if err = removeMetadata(dir); err != nil {
+		return fail(err)
+	}
+	generation, err := randomID()
+	if err != nil {
 		return fail(err)
 	}
 	s.data = state{
-		Version:    1,
+		Version:    stateVersion,
+		Generation: generation,
 		Workspace:  workspace,
 		Writer:     writer,
 		RecoverCmd: recoverCmd,
@@ -260,7 +370,10 @@ func OpenOrCreate(root, workspace, id, writer, recoverCmd string) (*Store, error
 		Calls:      map[string]string{},
 		Decisions:  map[string]decision{},
 	}
-	if err = s.save(s.data); err != nil {
+	if err = s.saveMetadata(s.data); err == nil {
+		err = s.save(s.data)
+	}
+	if err != nil {
 		return fail(err)
 	}
 	return s, nil
@@ -368,41 +481,62 @@ func Open(root, workspace, id, writer string) (*Store, error) {
 	}
 	s := &Store{dir: dir, lock: lock}
 	fail := func(e error) (*Store, error) { lock.Close(); return nil, e }
-	fd, err := syscall.Open(filepath.Join(dir, "state.json"), syscall.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	stored, err := loadStored(dir)
 	if err != nil {
 		return fail(errors.New("session unavailable"))
 	}
-	f := os.NewFile(uintptr(fd), "state")
-	fi, err := f.Stat()
-	if err != nil || !fi.Mode().IsRegular() || fi.Mode().Perm()&0077 != 0 || fi.Size() > maxStore {
-		f.Close()
-		return fail(errors.New("invalid session state"))
-	}
-	dec := json.NewDecoder(f)
-	err = dec.Decode(&s.data)
-	f.Close()
-	if err != nil || s.data.Version != 1 || s.data.Calls == nil || s.data.Decisions == nil {
-		return fail(errors.New("invalid session state"))
-	}
+	s.data = stored.data
 	if s.data.Workspace != workspace || (writer != "" && s.data.Writer != writer) || !time.Now().Before(s.data.Expires) {
 		return fail(errors.New("session unavailable or expired"))
+	}
+	if stored.legacy {
+		if err = s.migrateLegacy(); err != nil {
+			return fail(err)
+		}
 	}
 	return s, nil
 }
 func (s *Store) save(d state) error {
-	b, err := json.Marshal(d)
+	b, err := json.Marshal(payload(d))
 	if err != nil {
 		return err
 	}
+	return s.saveFile("state.json", b)
+}
+func (s *Store) saveMetadata(d state) error {
+	b, err := json.Marshal(metadata{Version: metadataVersion, Generation: d.Generation, Stats: d.Stats, Expires: d.Expires})
+	if err != nil {
+		return err
+	}
+	return s.saveFile("meta.json", b)
+}
+func (s *Store) migrateLegacy() error {
+	d := s.data
+	generation, err := randomID()
+	if err != nil {
+		return err
+	}
+	d.Generation = generation
+	if err = s.saveMetadata(d); err != nil {
+		return err
+	}
+	d.Version = stateVersion
+	if err = s.save(d); err != nil {
+		return err
+	}
+	s.data = d
+	return nil
+}
+func (s *Store) saveFile(name string, b []byte) error {
 	if len(b) > maxStore {
 		return errQuota
 	}
-	f, err := os.CreateTemp(s.dir, ".state-")
+	f, err := os.CreateTemp(s.dir, ".session-")
 	if err != nil {
 		return err
 	}
-	name := f.Name()
-	defer os.Remove(name)
+	tempName := f.Name()
+	defer os.Remove(tempName)
 	if err = f.Chmod(0600); err == nil {
 		_, err = f.Write(b)
 	}
@@ -415,7 +549,7 @@ func (s *Store) save(d state) error {
 	if err != nil {
 		return err
 	}
-	if err = os.Rename(name, filepath.Join(s.dir, "state.json")); err != nil {
+	if err = os.Rename(tempName, filepath.Join(s.dir, name)); err != nil {
 		return err
 	}
 	dir, err := os.Open(s.dir)
@@ -436,7 +570,10 @@ func (s *Store) Close() error {
 	}
 	d := s.data
 	d.Expires = time.Now().Add(lifetime)
-	err := s.save(d)
+	err := s.saveMetadata(d)
+	if err == nil {
+		s.data = d
+	}
 	syscall.Flock(int(s.lock.Fd()), syscall.LOCK_UN)
 	e := s.lock.Close()
 	s.lock = nil
@@ -486,23 +623,11 @@ func (s *Store) VerifyPersisted() error {
 	if err := s.check(); err != nil {
 		return err
 	}
-	fd, err := syscall.Open(filepath.Join(s.dir, "state.json"), syscall.O_RDONLY|syscall.O_NOFOLLOW, 0)
-	if err != nil {
-		return errors.New("session state unavailable on disk")
-	}
-	f := os.NewFile(uintptr(fd), "state")
-	fi, err := f.Stat()
-	if err != nil || !fi.Mode().IsRegular() || fi.Mode().Perm()&0077 != 0 || fi.Size() > maxStore {
-		f.Close()
-		return errors.New("invalid session state on disk")
-	}
-	var disk state
-	err = json.NewDecoder(f).Decode(&disk)
-	f.Close()
-	if err != nil || disk.Version != 1 || disk.Workspace != s.data.Workspace || disk.Writer != s.data.Writer || disk.Decisions == nil {
+	disk, err := loadStored(s.dir)
+	if err != nil || disk.data.Generation != s.data.Generation || disk.data.Workspace != s.data.Workspace || disk.data.Writer != s.data.Writer || disk.data.Decisions == nil {
 		return errors.New("corrupted session state on disk")
 	}
-	return domain.VerifyDecisions(s.data.Decisions, disk.Decisions, s.recoverCmd())
+	return domain.VerifyDecisions(s.data.Decisions, disk.data.Decisions, s.recoverCmd())
 }
 
 func (s *Store) HasDecision(id string) (bool, error) {
@@ -699,15 +824,8 @@ func cleanup(root string) {
 		if err != nil {
 			continue
 		}
-		fd, err := syscall.Open(filepath.Join(dir, "state.json"), syscall.O_RDONLY|syscall.O_NOFOLLOW, 0)
-		if err == nil {
-			f := os.NewFile(uintptr(fd), "state")
-			fi, e := f.Stat()
-			var d state
-			if e == nil && fi.Mode().IsRegular() && fi.Mode().Perm()&0077 == 0 && fi.Size() <= maxStore && json.NewDecoder(f).Decode(&d) == nil && d.Version == 1 && !d.Expires.IsZero() && !time.Now().Before(d.Expires) {
-				os.RemoveAll(dir)
-			}
-			f.Close()
+		if stored, err := loadStored(dir); err == nil && !stored.data.Expires.IsZero() && !time.Now().Before(stored.data.Expires) {
+			os.RemoveAll(dir)
 		}
 		syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
 		lock.Close()

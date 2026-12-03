@@ -1,6 +1,8 @@
 package fs
 
 import (
+	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -118,7 +120,7 @@ func TestIntegrityAndExpiry(t *testing.T) {
 		t.Fatal("corruption accepted")
 	}
 	s.data.Expires = time.Now().Add(-time.Second)
-	if err = s.save(s.data); err != nil {
+	if err = s.saveMetadata(s.data); err != nil {
 		t.Fatal(err)
 	}
 	s.lock.Close()
@@ -139,7 +141,7 @@ func TestCleanupSkipsLockedAndRemovesExpired(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.data.Expires = time.Now().Add(-time.Hour)
-	if err := s.save(s.data); err != nil {
+	if err := s.saveMetadata(s.data); err != nil {
 		t.Fatal(err)
 	}
 	cleanup(root)
@@ -286,5 +288,294 @@ func TestOpenOrCreateAndFindByRef(t *testing.T) {
 	list, err := ListSessions(root, work)
 	if err != nil || len(list) != 1 || list[0].ID != sid {
 		t.Fatalf("unexpected ListSessions: %+v err=%v", list, err)
+	}
+}
+
+func TestStatsAndCloseDoNotRewritePayload(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "store")
+	work := t.TempDir()
+	s, id, err := Create(root, work, "writer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if s.lock != nil {
+			_ = s.Close()
+		}
+	})
+
+	original := strings.Repeat(cargoProgress, 100) + "warning: durable payload\n"
+	view, err := s.Project("call", original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordCalls(map[string]string{"call": "Bash"}); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, id, "state.json")
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpdateStats(func(v *Stats) { v.Attempts++ }); err != nil {
+		t.Fatal(err)
+	}
+	afterStats, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(before, afterStats) {
+		t.Fatalf("stats update rewrote payload: %v", err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	afterClose, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(before, afterClose) {
+		t.Fatalf("close rewrote payload: %v", err)
+	}
+
+	reopened, err := Open(root, work, id, "writer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	if got := reopened.Stats().Attempts; got != 1 {
+		t.Fatalf("stats did not survive reopen: attempts=%d", got)
+	}
+	if got, err := reopened.Show(s.data.Decisions["call"].ID); err != nil || got != original {
+		t.Fatalf("recovery after reopen failed: %v", err)
+	}
+	if got, err := reopened.Project("call", original); err != nil || got != view {
+		t.Fatalf("replay after reopen failed: %v", err)
+	}
+}
+
+func TestLegacyV1StateFallback(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "store")
+	work := t.TempDir()
+	s, id, err := Create(root, work, "legacy-writer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := strings.Repeat(cargoProgress, 100) + "warning: legacy recovery\n"
+	view, err := s.Project("legacy-call", original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpdateStats(func(v *Stats) { v.Attempts = 3 }); err != nil {
+		t.Fatal(err)
+	}
+	legacy := s.data
+	legacy.Version = 1
+	legacy.Generation = ""
+	legacy.Expires = time.Now().Add(time.Hour)
+	legacyBytes, err := json.Marshal(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyRef := legacy.Decisions["legacy-call"].ID
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(root, id)
+	metaPath := filepath.Join(dir, "meta.json")
+	metaBytes, err := os.ReadFile(metaPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stale metadata
+	if err := json.Unmarshal(metaBytes, &stale); err != nil {
+		t.Fatal(err)
+	}
+	stale.Stats.Attempts = 99
+	stale.Expires = time.Now().Add(2 * time.Hour)
+	metaBytes, err = json.Marshal(stale)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(metaPath, metaBytes, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "state.json"), legacyBytes, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	ro, err := OpenReadOnly(root, work, id)
+	if err != nil {
+		t.Fatalf("legacy read-only open failed: %v", err)
+	}
+	if got := ro.Stats().Attempts; got != 3 {
+		t.Fatalf("legacy stats lost: attempts=%d", got)
+	}
+	if !ro.data.Expires.Equal(legacy.Expires) {
+		t.Fatalf("legacy expiry came from stale metadata: got=%s want=%s", ro.data.Expires, legacy.Expires)
+	}
+	if got, err := ro.Show(legacyRef); err != nil || got != original {
+		t.Fatalf("legacy recovery failed: %v", err)
+	}
+	_ = ro.Close()
+
+	writable, err := Open(root, work, id, "legacy-writer")
+	if err != nil {
+		t.Fatalf("legacy writable open failed: %v", err)
+	}
+	defer writable.Close()
+	if got, err := writable.Project("legacy-call", original); err != nil || got != view {
+		t.Fatalf("legacy replay failed: %v", err)
+	}
+	if writable.data.Generation == "" || writable.data.Generation == stale.Generation {
+		t.Fatalf("legacy migration did not replace stale generation: %q", writable.data.Generation)
+	}
+	migrated, err := loadStored(dir)
+	if err != nil || migrated.legacy || migrated.data.Stats.Attempts != 3 || migrated.data.Generation != writable.data.Generation {
+		t.Fatalf("legacy migration did not publish a consistent v2 session: %+v err=%v", migrated, err)
+	}
+}
+
+func TestMismatchedMetadataGenerationRejected(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "store")
+	work := t.TempDir()
+	s, id, err := Create(root, work, "writer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if s.lock != nil {
+			_ = s.lock.Close()
+		}
+	}()
+	if s.data.Generation == "" {
+		t.Fatal("new state has no generation")
+	}
+	metaPath := filepath.Join(root, id, "meta.json")
+	metaBytes, err := os.ReadFile(metaPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var meta metadata
+	if err := json.Unmarshal(metaBytes, &meta); err != nil {
+		t.Fatal(err)
+	}
+	meta.Generation = domain.SessionIDForKey("different-generation")
+	if meta.Generation == s.data.Generation {
+		t.Fatal("test did not create a mismatched generation")
+	}
+	metaBytes, err = json.Marshal(meta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(metaPath, metaBytes, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.VerifyPersisted(); err == nil {
+		t.Fatal("VerifyPersisted accepted mismatched generation")
+	}
+	if _, err := OpenReadOnly(root, work, id); err == nil {
+		t.Fatal("read-only open accepted mismatched generation")
+	}
+	if err := s.lock.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s.lock = nil
+	if _, err := Open(root, work, id, "writer"); err == nil {
+		t.Fatal("writable open accepted mismatched generation")
+	}
+}
+
+func TestMetadataFailureLeavesStatsAndPayloadUntouched(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "store")
+	s, id, err := Create(root, t.TempDir(), "writer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if s.lock != nil {
+			_ = s.lock.Close()
+		}
+	}()
+	original := strings.Repeat(cargoProgress, 100)
+	if _, err := s.Project("call", original); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, id, "state.json")
+	payload, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := s.Stats()
+	metaPath := filepath.Join(root, id, "meta.json")
+	if err := os.Remove(metaPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(metaPath, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpdateStats(func(v *Stats) { v.Attempts++ }); err == nil {
+		t.Fatal("expected metadata write failure")
+	}
+	if after := s.Stats(); after != before {
+		t.Fatalf("failed stats update changed memory: before=%+v after=%+v", before, after)
+	}
+	if got, err := os.ReadFile(path); err != nil || !bytes.Equal(payload, got) {
+		t.Fatalf("failed stats update changed payload: %v", err)
+	}
+}
+
+func TestExpiredMetadataRecreatesDeterministicSession(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "store")
+	work := t.TempDir()
+	id := domain.SessionIDForKey("test", work, "expired")
+	s, err := OpenOrCreate(root, work, id, "writer", "hc-hooks show")
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := strings.Repeat(cargoProgress, 100) + "warning: old session\n"
+	if _, err := s.Project("call", original); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordCalls(map[string]string{"call": "Bash"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpdateStats(func(v *Stats) { v.Attempts = 4 }); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	metaPath := filepath.Join(root, id, "meta.json")
+	metaBytes, err := os.ReadFile(metaPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var meta metadata
+	if err := json.Unmarshal(metaBytes, &meta); err != nil {
+		t.Fatal(err)
+	}
+	meta.Expires = time.Now().Add(-time.Minute)
+	metaBytes, err = json.Marshal(meta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(metaPath, metaBytes, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OpenReadOnly(root, work, id); err == nil {
+		t.Fatal("expired metadata opened read-only")
+	}
+	if _, err := Open(root, work, id, "writer"); err == nil {
+		t.Fatal("expired metadata opened writable")
+	}
+
+	recreated, err := OpenOrCreate(root, work, id, "writer", "hc-hooks show")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer recreated.Close()
+	if got := recreated.Stats(); got != (Stats{}) {
+		t.Fatalf("recreated session retained stats: %+v", got)
+	}
+	if ok, err := recreated.HasDecision("call"); err != nil || ok {
+		t.Fatalf("recreated session retained payload decision: ok=%v err=%v", ok, err)
+	}
+	if calls, err := recreated.KnownCalls(); err != nil || len(calls) != 0 {
+		t.Fatalf("recreated session retained calls: calls=%v err=%v", calls, err)
 	}
 }
