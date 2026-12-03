@@ -17,28 +17,36 @@ Add `$HOME/.local/bin` to `PATH` if needed, then open `claude`, `codex`, or Anti
 
 ## Example
 
-Here, a successful `cargo test` printed the same progress line 120 times. The hook folded the repetition, kept the warning, and attached a reference to the original.
+Suppose `pytest -v` prints 250 passing tests before 1 failure.
+
+**Before** (what the tool prints):
 
 ```text
-    Blocking waiting for file lock on build directory
-[hypercompact: omitted 118 repeated progress lines, original lines 2-119; recover: hc-hooks show 0123456789abcdef0123456789abcdef]
-    Blocking waiting for file lock on build directory
-warning: unused import: std::io
+tests/test_calc.py::test_regular_000 PASSED
+tests/test_calc.py::test_regular_001 PASSED
+... (247 more passing lines) ...
+tests/test_calc.py::test_regular_249 PASSED
+FAILED tests/test_calc.py::test_vip_discount_exact - AssertionError: expected 80 got 100
 ```
 
-### Recover output
+**After** (what your agent sees):
 
-Copy the command from the marker and run it in the same workspace. Add `--lines` to read an inclusive range starting at line 1.
-
-```sh
-hc-hooks show 0123456789abcdef0123456789abcdef --lines 20:60
+```text
+tests/test_calc.py::test_regular_000 PASSED
+[hypercompact: omitted 248 passing test lines (original lines 2-249); recover: hc-hooks show 0123456789abcdef0123456789abcdef --lines 2:249]
+tests/test_calc.py::test_regular_249 PASSED
+FAILED tests/test_calc.py::test_vip_discount_exact - AssertionError: expected 80 got 100
 ```
 
-Run `hypercomp hooks stats` to see how many results changed and how many bytes the hooks presented.
+### How recovery works
+
+You never have to memorize or type the hash. Hypercompact saves the exact original output on disk and puts that `hc-hooks show <id> --lines A:B` pointer directly inside the output the model reads. If the agent ever needs an omitted line on a later turn, it calls `hc-hooks show` for just that range instead of re-running the entire test suite.
+
+Run `hypercomp status` or `hypercomp hooks stats` to see how many tool outputs were compacted and how many bytes were saved.
 
 ### What gets compacted
 
-The hooks can shorten repetitive build output, passing test logs, search results, JSON, and web output. A view must save at least 512 bytes and 20%. Failed commands, diffs, file readers such as `cat` and `sed`, and interactive commands keep their original output. [Compaction pipeline](docs/compaction-pipeline.md)
+The hooks shorten repetitive build logs, passing test runs (even inside a failing test suite, while keeping every failure and stack trace intact), search results, JSON, and web output. A view must save at least 512 bytes and 20%. Non-test failures, diffs, file readers such as `cat` and `sed`, raw-output flags (`--nocapture`, `--verbose`), and interactive commands keep their original output. [Compaction pipeline](docs/compaction-pipeline.md)
 
 ## Benchmarks
 
