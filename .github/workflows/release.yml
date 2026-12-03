@@ -85,6 +85,9 @@ jobs:
 
       - name: Run tests
         run: |
+          # macOS may set TMPDIR through /var, a symlink rejected by the session store.
+          test_tmpdir="$(cd -P -- "${TMPDIR:-/tmp}" && pwd -P)"
+          export TMPDIR="$test_tmpdir"
           go test -race ./...
           python3 -m unittest discover -s tests
 
