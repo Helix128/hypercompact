@@ -44,7 +44,7 @@ Use kubectl rollout undo.
 	}, "\n") + "\n"
 
 	var out bytes.Buffer
-	if err := ServeStdio(context.Background(), strings.NewReader(input), &out, svc); err != nil {
+	if err := ServeStdio(context.Background(), strings.NewReader(input), &out, svc, nil); err != nil {
 		t.Fatal(err)
 	}
 

@@ -4,8 +4,20 @@ import (
 	"encoding/json"
 	"sync"
 
+	"hypercompact/internal/domain/compact"
 	"hypercompact/internal/domain/session"
+	"hypercompact/internal/domain/trajectory"
 )
+
+// RoutedStore is an optional Store capability for cost-policy-driven projection.
+type RoutedStore interface {
+	ProjectBatchRoutedWithPolicy(inputs map[string]string, kind string, policy compact.CostPolicy) (map[string]string, error)
+}
+
+// StatsStore is an optional Store capability for reading local store access telemetry.
+type StatsStore interface {
+	Stats() session.Stats
+}
 
 // Store supplies the projection, history and metrics for one relay session.
 type Store interface {
@@ -36,6 +48,8 @@ type Coordinator struct {
 	codec       Codec
 	mode        string
 	pinnedModel string
+	router      bool
+	costPolicy  compact.CostPolicy
 
 	sessionMu         sync.Mutex
 	observeSeen       map[string]bool
@@ -43,10 +57,44 @@ type Coordinator struct {
 	hasCacheBaseline  bool
 	skipNextBustCheck bool
 	pinnedConfig      string
+	lastPressurePlan  trajectory.PressurePlan
 }
 
 func New(store Store, codec Codec, mode, model string) *Coordinator {
-	return &Coordinator{store: store, codec: codec, mode: mode, pinnedModel: model, observeSeen: make(map[string]bool)}
+	return NewWithRouter(store, codec, mode, model, false, compact.CostPolicy{})
+}
+
+// NewWithRouter creates a Coordinator with optional cost-aware router and
+// pressure/checkpoint coordination enabled (opt-in only).
+func NewWithRouter(store Store, codec Codec, mode, model string, router bool, costPolicy compact.CostPolicy) *Coordinator {
+	if router && len(costPolicy.Approved) == 0 {
+		costPolicy = compact.DefaultCostPolicy()
+	}
+	return &Coordinator{
+		store:       store,
+		codec:       codec,
+		mode:        mode,
+		pinnedModel: model,
+		router:      router,
+		costPolicy:  costPolicy,
+		observeSeen: make(map[string]bool),
+	}
+}
+
+// PressureTelemetry returns provider prefix cache metrics separately from local store access metrics.
+func (r *Coordinator) PressureTelemetry() (trajectory.ProviderPrefixMetrics, trajectory.LocalStoreMetrics, trajectory.PressurePlan) {
+	r.sessionMu.Lock()
+	defer r.sessionMu.Unlock()
+	var local trajectory.LocalStoreMetrics
+	if ss, ok := r.store.(StatsStore); ok {
+		st := ss.Stats()
+		local = trajectory.LocalStoreMetrics{
+			Reads:        int(st.LocalStoreReads),
+			Hits:         int(st.LocalStoreHits),
+			BytesScanned: st.LocalStoreBytesScanned,
+		}
+	}
+	return r.lastPressurePlan.ProviderMetrics, local, r.lastPressurePlan
 }
 
 func (r *Coordinator) RejectOversizedRequest() bool {
@@ -187,7 +235,16 @@ func (r *Coordinator) PrepareOutbound(compactEndpoint bool, body []byte) ([]byte
 		}
 	}
 
-	newViews, err := r.store.ProjectBatch(batch)
+	var newViews map[string]string
+	if r.router {
+		if rs, ok := r.store.(RoutedStore); ok {
+			newViews, err = rs.ProjectBatchRoutedWithPolicy(batch, "auto", r.costPolicy)
+		} else {
+			newViews, err = r.store.ProjectBatch(batch)
+		}
+	} else {
+		newViews, err = r.store.ProjectBatch(batch)
+	}
 	if err != nil {
 		return nil, Conflict, "projection_failed", err.Error()
 	}
@@ -233,6 +290,29 @@ func (r *Coordinator) PrepareOutbound(compactEndpoint bool, body []byte) ([]byte
 		})
 	}
 	r.checkOutboundCacheGuards(outbound, info)
+	if r.router {
+		turns := make([]trajectory.Turn, 0, len(info.Results))
+		for _, res := range info.Results {
+			text := res.Body
+			if view, ok := wrapped[res.CallID]; ok {
+				text = view
+			}
+			turns = append(turns, trajectory.Turn{
+				ID:         res.CallID,
+				Role:       "tool",
+				ToolOutput: text,
+				Tokens:     compact.EstimateTokens(text).Tokens,
+			})
+		}
+		r.lastPressurePlan = trajectory.PlanPressureAndCheckpoint(turns, trajectory.PressurePolicy{
+			MaskBudget: trajectory.MaskBudget{
+				Limit:      128000,
+				Reserve:    16000,
+				KeepRecent: 4,
+			},
+			UserIntent: "proxy-session",
+		})
+	}
 	return outbound, 0, "", ""
 }
 

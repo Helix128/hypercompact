@@ -23,14 +23,14 @@ Usage: hypercomp <command> [options] [--] [arguments]
                       --session ID
                       --upstream URL
                       --api-key-env VAR (default: OPENAI_API_KEY)
-             Utilities: hypercomp codex show ID [--lines FIRST:LAST] [--session ID]
+             Utilities: hypercomp codex show|search|around|facts ID [--session ID]
                         hypercomp codex stats [--session ID]
                         hypercomp codex report [--session ID]
                         hypercomp codex doctor
   agy        Launch unmodified Antigravity CLI (agy) or manage its official plugin hooks.
              Utilities: hypercomp agy install|uninstall|status|show|stats|sessions|doctor
   hooks      Unified official hooks CLI (hc-hooks) for Claude Code, Codex CLI, and AGY.
-             Commands: status, install, uninstall, doctor, show, stats, sessions
+             Commands: status, install, uninstall, doctor, show, search, around, facts, stats, sessions
   skills     Modular skill-tree index, search, lazy loader, vault, and MCP stdio server.
              Commands: sync, list, search, tree, open, mcp, vault, unvault
 
@@ -173,7 +173,7 @@ case ${1:-} in
             exit 127
         fi
         case ${1:-} in
-            show|stats|report|doctor)
+            show|search|around|facts|stats|report|doctor)
                 subcmd=$1
                 shift
                 exec "$proxy" "$subcmd" "$@"

@@ -11,7 +11,7 @@
 python3 tests/codex_transport_smoke.py
 ```
 
-Under Codex CLI 0.172.0 on Linux x86-64, the CLI made three unmodified `POST /v1/responses` requests through a local relay to a simulated provider. It consumed SSE, ran two shell calls, and replayed the earlier tool result as a string in the last request. The fixture used fake credentials and synthetic usage. Live coverage of the official API and production compaction are planned. [Smoke fixture](../tests/codex_transport_smoke.py) · [Responses API](https://developers.openai.com/api/reference/resources/responses/methods/create)
+Under Codex CLI 0.172.0 on Linux x86-64, the CLI made three unmodified `POST /v1/responses` requests through a local relay to a simulated provider. It consumed SSE, ran two shell calls, and replayed the earlier tool result as a string in the last request. The fixture used fake credentials and synthetic usage. Live coverage of the official API and production compaction are planned. [Smoke fixture](../../tests/codex_transport_smoke.py) · [Responses API](https://developers.openai.com/api/reference/resources/responses/methods/create)
 
 ---
 
@@ -65,4 +65,4 @@ A view of 42 identical progress lines retains the first and last line, reports t
 - Closed-subtask folding and memory benchmarks inform checkpoint tests. [AgentFold](https://arxiv.org/abs/2510.24699) · [Context-Folding](https://arxiv.org/abs/2510.11967) · [ReSum](https://arxiv.org/abs/2509.13313) · [LongMemEval-V2](https://arxiv.org/abs/2605.12493)
 - Latent and KV compression need a separate inference-level study. [LOHA](https://arxiv.org/abs/2609.31430) · [Gist Tokens](https://papers.neurips.cc/paper_files/paper/2023/hash/3d77c6dcc7f143aa2154e7f4d5e22d68-Abstract-Conference.html) · [Pitfalls of KV Cache Compression](https://aclanthology.org/2026.acl-long.1926/)
 
-Implementation order is transparent transport, durable state, exact parsers and recovery, opt-in source and native hooks, then evaluation. Compare native execution, relay passthrough, compaction and equivalent tool-output approaches. Include cache reads and writes, retries, recovery turns, latency and actual task success. [Gateway roadmap](proxy.md) · [Evaluation design](compaction-evaluation.md)
+Implementation order is transparent transport, durable state, exact parsers and recovery, opt-in source and native hooks, then evaluation. Compare native execution, relay passthrough, compaction and equivalent tool-output approaches. Include cache reads and writes, retries, recovery turns, latency and actual task success. [Gateway roadmap](../reference/proxy.md) · [Evaluation design](../benchmarks/evaluation.md)

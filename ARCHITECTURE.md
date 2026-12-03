@@ -13,9 +13,11 @@ The filesystem, agent protocols and HTTP relay live in adapters at the edge, so 
 
 | Layer | Package | Role |
 | --- | --- | --- |
-| Domain | [`internal/domain/compact`](internal/domain/compact/fold.go) | Folds recognized output into deterministic, reversible views |
+| Domain | [`internal/domain/compact`](internal/domain/compact/fold.go) | Folds recognized output into deterministic, reversible views; provides versioned `codec/v1/*` codecs, [`invariants.go`](internal/domain/compact/invariants.go), [`cost_policy.go`](internal/domain/compact/cost_policy.go), and [`replay.go`](internal/domain/compact/replay.go) |
+| | [`internal/domain/evidence`](internal/domain/evidence/index.go) | Searches verified originals and builds bounded line-range views |
 | | [`internal/domain/policy`](internal/domain/policy/command.go) | Decides which commands may be compacted or wrapped |
-| | [`internal/domain/session`](internal/domain/session/state.go) | Session identity, state, projection decisions, history and statistics |
+| | [`internal/domain/session`](internal/domain/session/state.go) | Session identity, state, projection decisions, history and statistics (including `LocalStoreReads`, `LocalStoreHits`, `LocalStoreBytesScanned`) |
+| | [`internal/domain/trajectory`](internal/domain/trajectory/pressure.go) | Capacity pressure planning, anchored `Checkpoint` manifests (`PlanPressureAndCheckpoint`), and `ProviderPrefixMetrics` vs `LocalStoreMetrics` separation |
 | Application | [`internal/application/hooks`](internal/application/hooks/hooks.go) | Command wrapping, output projection, events, recovery lookup and statistics |
 | | [`internal/application/proxy`](internal/application/proxy/coordinator.go) | Request and response handling through its codec and store interfaces |
 | Adapters | [`internal/adapters/storage/fs`](internal/adapters/storage/fs/store.go) | Persists session data and implements session storage |
@@ -155,4 +157,6 @@ sequenceDiagram
     end
 ```
 
-The filesystem store keeps the session JSON format stable. Recovery checks saved views against the original output, and relay replay preserves every byte outside the projected fields. [Session model](internal/domain/session/state.go) · [Responses codec](internal/adapters/protocol/responses/request.go)
+Both CLIs use the same evidence adapter for artifact facts, search and neighborhoods. Each CLI resolves the original through its own existing recovery store.
+
+The filesystem store keeps the session JSON format stable. Recovery checks saved views against the original output, and relay replay preserves every byte outside the projected fields. When `--router` (or `HC_ROUTER=1`) is enabled, both `hc-hooks` and `hc-proxy` opt into `CostPolicy` selection over `codec/v1/*` candidates with `VerifyProtectedInvariants`, `PlanPressureAndCheckpoint` coordination (`PreCompact`/`PostCompact` anchored `Checkpoint` manifests), and separated `ProviderPrefixMetrics` / `LocalStoreMetrics` telemetry (`PressureTelemetry()`). Unknown future codec versions fail closed on replay. [Session model](internal/domain/session/state.go) · [Responses codec](internal/adapters/protocol/responses/request.go) · [Pressure & checkpoint](internal/domain/trajectory/pressure.go)

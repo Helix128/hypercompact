@@ -34,4 +34,7 @@ type Stats struct {
 	OutputTokens              int64   `json:"output_tokens,omitempty"`
 	ReasoningTokens           int64   `json:"reasoning_tokens,omitempty"`
 	TotalLatencyMs            int64   `json:"total_latency_ms,omitempty"`
+	LocalStoreReads           int64   `json:"local_store_reads,omitempty"`
+	LocalStoreHits            int64   `json:"local_store_hits,omitempty"`
+	LocalStoreBytesScanned    int64   `json:"local_store_bytes_scanned,omitempty"`
 }

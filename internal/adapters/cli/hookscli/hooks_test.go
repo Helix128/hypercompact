@@ -2,6 +2,7 @@ package hookscli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -163,6 +164,42 @@ func TestHandlersAndExecRoundTrip(t *testing.T) {
 	}
 	if shown.String() != original {
 		t.Fatal("show recovery mismatch")
+	}
+
+	var evidence bytes.Buffer
+	if err := Run(context.Background(), []string{"around", string(refMatch[1]), "--agent", "claude", "--context", "1", "--", "claude_hook_ok"}, nil, &evidence, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(evidence.String(), `"line":121,"first":120,"last":121`) ||
+		!strings.Contains(evidence.String(), "warning: claude_hook_ok") {
+		t.Fatalf("unexpected evidence: %s", evidence.String())
+	}
+
+	request := strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"artifact_evidence","arguments":{"ref":"` +
+		string(refMatch[1]) + `","query":"claude_hook_ok","context":1}}}` + "\n")
+	for _, tc := range []struct {
+		workspace string
+		wantError bool
+	}{{work, false}, {t.TempDir(), true}} {
+		_, _ = request.Seek(0, 0)
+		var response bytes.Buffer
+		if err := Run(context.Background(), []string{"skills", "mcp", "--evidence-workspace", tc.workspace},
+			request, &response, nil); err != nil {
+			t.Fatal(err)
+		}
+		var envelope struct {
+			Result struct {
+				IsError bool
+				Content []struct{ Text string }
+			}
+		}
+		if err := json.Unmarshal(response.Bytes(), &envelope); err != nil ||
+			envelope.Result.IsError != tc.wantError || len(envelope.Result.Content) != 1 {
+			t.Fatalf("MCP evidence result: %s, decode error: %v", response.String(), err)
+		}
+		if !tc.wantError && !strings.Contains(envelope.Result.Content[0].Text, "warning: claude_hook_ok") {
+			t.Fatalf("MCP evidence omitted diagnostic: %s", response.String())
+		}
 	}
 
 	// 4. Exec preserves non-zero exit code and fails open when state dir is unwritable.

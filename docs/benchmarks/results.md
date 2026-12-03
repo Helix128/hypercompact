@@ -25,13 +25,13 @@ Each suite runs under the same rules: every setup gets the same task and test da
 > [!NOTE]
 > Token prices are standard Claude API equivalents as of December 2, 2026. The runs used existing sign-ins, and cache warmth varied. Compare success first, then cost. Each table gives totals across attempts.
 
-[Pricing calculator](../tests/benchmark_costs.py) · [Claude pricing](https://platform.claude.com/docs/en/about-claude/pricing)
+[Pricing calculator](../../tests/benchmark_costs.py) · [Claude pricing](https://platform.claude.com/docs/en/about-claude/pricing)
 
 ---
 
 ## Tool-output compaction
 
-![Matched tools comparisons with task passes, tokens and estimated API cost.](assets/benchmark-tools.png)
+![Matched tools comparisons with task passes, tokens and estimated API cost.](../assets/benchmark-tools.png)
 
 ### Claude Opus 5.5
 
@@ -42,7 +42,7 @@ Each suite runs under the same rules: every setup gets the same task and test da
 | Caveman shrink hook | 8/8 | 80,229 | 1,537 | $0.105665 |
 | Hypercompact hooks + skill | 8/8 | 94,655 | 1,870 | $0.206798 |
 
-[Per-attempt data](benchmarks/tools-opus.jsonl)
+[Per-attempt data](tools-opus.jsonl)
 
 ### Claude Sonnet 5.5
 
@@ -53,13 +53,13 @@ Each suite runs under the same rules: every setup gets the same task and test da
 | Caveman shrink hook | 8/8 | 78,920 | 1,280 | $0.049901 |
 | Hypercompact hooks + skill | 8/8 | 93,569 | 1,317 | $0.097901 |
 
-[Per-attempt data](benchmarks/tools-sonnet.jsonl)
+[Per-attempt data](tools-sonnet.jsonl)
 
 ---
 
 ## Response skills
 
-![Matched skills comparisons with task passes, tokens and estimated API cost.](assets/benchmark-skills.png)
+![Matched skills comparisons with task passes, tokens and estimated API cost.](../assets/benchmark-skills.png)
 
 ### Claude Opus 5.5
 
@@ -69,7 +69,7 @@ Each suite runs under the same rules: every setup gets the same task and test da
 | Hypercompact skill | 8/8 | 28,170 | 1,351 | $0.068774 |
 | Caveman skill | 7/8 | 43,658 | 2,522 | $0.110393 |
 
-[Per-attempt data](benchmarks/skills-opus.jsonl)
+[Per-attempt data](skills-opus.jsonl)
 
 ### Claude Sonnet 5.5
 
@@ -79,13 +79,13 @@ Each suite runs under the same rules: every setup gets the same task and test da
 | Hypercompact skill | 8/8 | 27,594 | 1,768 | $0.038266 |
 | Caveman skill | 7/8 | 43,082 | 2,126 | $0.050945 |
 
-[Per-attempt data](benchmarks/skills-sonnet.jsonl)
+[Per-attempt data](skills-sonnet.jsonl)
 
 ---
 
 ## Long multi-turn sessions
 
-![Long multi-turn sessions on Claude Sonnet 5.5 showing input tokens and estimated API cost.](assets/benchmark-long.png)
+![Long multi-turn sessions on Claude Sonnet 5.5 showing input tokens and estimated API cost.](../assets/benchmark-long.png)
 
 ### Claude Sonnet 5.5 totals (4 scenarios, 4–6 turns each)
 
@@ -106,13 +106,13 @@ Each suite runs under the same rules: every setup gets the same task and test da
 | `multi-tool-triage` (6 turns) | $0.121046 | $0.057348 | $0.100505 | **$0.056170** | $0.109511 |
 | `non-regression-control` (4 turns) | **$0.040936** | $0.042058 | $0.041235 | $0.042416 | $0.050818 |
 
-[Per-attempt data](benchmarks/long-sonnet.jsonl)
+[Per-attempt data](long-sonnet.jsonl)
 
 ---
 
 ## Local recovery
 
-The local suite feeds synthetic tool events to the Claude and Codex hooks and verifies that compacted output can be recovered byte for byte. Controls check that short output and failures are preserved, while noisy failing test suites fold passing lines without hiding errors. Across 31 test rows (27 compacted, 4 untouched controls), compacted output shrank by **63.86%** (`221,952` to `80,211` bytes) with **100%** exact recovery and **9.13 ms** median latency. This suite makes zero model calls. [Local results](benchmarks/hooks-local.json)
+The local suite feeds synthetic tool events to the Claude and Codex hooks and verifies that compacted output can be recovered byte for byte. Controls check that short output and failures are preserved, while noisy failing test suites fold passing lines without hiding errors. Across 31 test rows (27 compacted, 4 untouched controls), compacted output shrank by **63.86%** (`221,952` to `80,211` bytes) with **100%** exact recovery and **9.13 ms** median latency. This suite makes zero model calls. [Local results](hooks-local.json)
 
 ---
 

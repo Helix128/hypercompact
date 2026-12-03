@@ -15,6 +15,10 @@ import (
 
 // Handle consumes Claude Code lifecycle events and emits official hook responses.
 func Handle(selfBin, mode string, in io.Reader, out io.Writer) error {
+	return HandleWithRouter(selfBin, mode, false, in, out)
+}
+
+func HandleWithRouter(selfBin, mode string, router bool, in io.Reader, out io.Writer) error {
 	neutral := func() error { _, e := io.WriteString(out, "{}\n"); return e }
 	body, err := hookenv.ReadBounded(in)
 	if err != nil || strictjson.ValidateJSON(body) != nil {
@@ -50,7 +54,10 @@ func Handle(selfBin, mode string, in io.Reader, out io.Writer) error {
 			},
 		})
 	case "PreCompact", "PostCompact", "PostToolUseFailure":
-		refs := app.Event(hookenv.OpenSession(root, ".", sid, "claude|"+mode, true), event.Event)
+		refs, manifest := app.EventWithCheckpoint(hookenv.OpenSession(root, ".", sid, "claude|"+mode, true), event.Event, router)
+		if router && (event.Event == "PreCompact" || event.Event == "PostCompact") && manifest != "" {
+			return json.NewEncoder(out).Encode(map[string]any{"hookSpecificOutput": map[string]any{"hookEventName": event.Event, "additionalContext": manifest}})
+		}
 		if event.Event != "PostCompact" || len(refs) == 0 {
 			return neutral()
 		}
@@ -76,15 +83,15 @@ func Handle(selfBin, mode string, in io.Reader, out io.Writer) error {
 			return neutral()
 		}
 		if event.Name == "Bash" {
-			return handleClaudeBash(root, sid, mode, event.ID, event.Input.Background, event.Input.Command, event.Response, out)
+			return handleClaudeBash(root, sid, mode, router, event.ID, event.Input.Background, event.Input.Command, event.Response, out)
 		}
-		return handleClaudeOtherTool(root, sid, mode, event.Name, event.ID, event.Response, out)
+		return handleClaudeOtherTool(root, sid, mode, router, event.Name, event.ID, event.Response, out)
 	default:
 		return neutral()
 	}
 }
 
-func handleClaudeBash(root, sid, mode, callID string, background bool, command string, rawResp json.RawMessage, out io.Writer) error {
+func handleClaudeBash(root, sid, mode string, router bool, callID string, background bool, command string, rawResp json.RawMessage, out io.Writer) error {
 	neutral := func() error { _, e := io.WriteString(out, "{}\n"); return e }
 	if background || !policy.CanCompactBashCommand(command) {
 		return neutral()
@@ -115,7 +122,7 @@ func handleClaudeBash(root, sid, mode, callID string, background bool, command s
 		string(r["interrupted"]) != "false" || (r["isImage"] != nil && string(r["isImage"]) != "false") {
 		return neutral()
 	}
-	result, err := app.Project(hookenv.OpenSession(root, ".", sid, "claude|"+mode, true), mode, callID, kind, stdout, false)
+	result, err := app.ProjectWithOptions(hookenv.OpenSession(root, ".", sid, "claude|"+mode, true), mode, callID, kind, stdout, false, router)
 	if err != nil {
 		return neutral()
 	}
@@ -172,7 +179,7 @@ func extractTextField(raw json.RawMessage) (string, string, bool) {
 	return "", "", false
 }
 
-func handleClaudeOtherTool(root, sid, mode, toolName, callID string, rawResp json.RawMessage, out io.Writer) error {
+func handleClaudeOtherTool(root, sid, mode string, router bool, toolName, callID string, rawResp json.RawMessage, out io.Writer) error {
 	neutral := func() error { _, e := io.WriteString(out, "{}\n"); return e }
 	var kind string
 	switch {
@@ -190,7 +197,7 @@ func handleClaudeOtherTool(root, sid, mode, toolName, callID string, rawResp jso
 	if !ok || text == "" {
 		return neutral()
 	}
-	result, err := app.Project(hookenv.OpenSession(root, ".", sid, "claude|"+mode, true), mode, callID, kind, text, false)
+	result, err := app.ProjectWithOptions(hookenv.OpenSession(root, ".", sid, "claude|"+mode, true), mode, callID, kind, text, false, router)
 	if err != nil {
 		return neutral()
 	}

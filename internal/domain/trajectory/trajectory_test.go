@@ -286,3 +286,30 @@ func TestPrecomputeAsync_ErrorPropagation(t *testing.T) {
 		t.Fatalf("expected error %v, got %v", wantErr, res.Err)
 	}
 }
+
+func TestApplyBudgetMaskingPreservesPrefixAndUnapprovedEvidence(t *testing.T) {
+	const older = "11111111111111111111111111111111"
+	const newer = "22222222222222222222222222222222"
+	turns := []Turn{
+		{Role: "user", Tokens: 20},
+		{Role: "tool", Tokens: 500, ToolOutput: "older", ArtifactRef: older},
+		{Role: "tool", Tokens: 500, ToolOutput: "newer", ArtifactRef: newer},
+		{Role: "tool", Tokens: 500, ToolOutput: "error: keep literal", ArtifactRef: "33333333333333333333333333333333"},
+		{Role: "assistant", Tokens: 20},
+	}
+	budget := MaskBudget{Limit: 1700, Reserve: 100, KeepRecent: 1, MarkerTokens: map[string]int{older: 30, newer: 30}}
+	if got := ApplyBudgetMasking(turns, budget); !got.Fits || !reflect.DeepEqual(turns, got.Turns) {
+		t.Fatal("plan changed below capacity")
+	}
+	budget.Reserve = 400
+	got := ApplyBudgetMasking(turns, budget)
+	if !got.Fits || got.TokensAfter != 1070 || got.MaskedCount != 1 ||
+		got.PrefixTurns != 2 || !got.Turns[2].Masked || got.Turns[3] != turns[3] || turns[2].Masked {
+		t.Fatalf("unexpected feasible plan: %+v", got)
+	}
+	budget.Reserve = 1200
+	got = ApplyBudgetMasking(turns, budget)
+	if got.Fits || !reflect.DeepEqual(turns, got.Turns) || got.MaskedCount != 0 {
+		t.Fatalf("infeasible plan must preserve history: %+v", got)
+	}
+}

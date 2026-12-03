@@ -7,7 +7,12 @@ import unittest
 from pathlib import Path
 
 from long_session_eval import (
+    MCP_SERVER,
     SCENARIO_BUILDERS,
+    _parse_codex_turn,
+    claude_evidence_calls,
+    evidence_claude_options,
+    evidence_codex_options,
     count_traces,
     make_tokens,
     summarize_jsonl,
@@ -15,6 +20,24 @@ from long_session_eval import (
 
 
 class LongSessionEvalTest(unittest.TestCase):
+    def test_evidence_arm_configs_and_call_counts(self):
+        server = {"command": "/tmp/hc bins/hc-hooks",
+                  "args": ["skills", "mcp", "--evidence-workspace", "/tmp/work space"],
+                  "env": {"HC_HOOKS_STATE_DIR": "/tmp/state"}}
+        claude = evidence_claude_options(server)
+        self.assertEqual(claude[0], f"mcp__{MCP_SERVER}__artifact_evidence")
+        self.assertEqual(json.loads(claude[2])["mcpServers"][MCP_SERVER], {"type": "stdio", **server})
+        codex = evidence_codex_options(server)
+        self.assertEqual(json.loads(codex[3].split("=", 1)[1]), server["args"])
+        self.assertEqual(claude_evidence_calls([{"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "name": claude[0]},
+            {"type": "tool_use", "name": "Read"},
+        ]}}]), 1)
+        item = {"type": "mcp_tool_call", "server": MCP_SERVER, "tool": "artifact_evidence"}
+        events = "\n".join(json.dumps({"type": stage, "item": item})
+                           for stage in ("item.started", "item.completed"))
+        self.assertEqual(_parse_codex_turn(events)["evidence_mcp_calls"], 1)
+
     def test_debug_fix_retest_lifecycle(self):
         tokens = make_tokens(random.Random(1))
         with tempfile.TemporaryDirectory() as tmp:
@@ -74,6 +97,49 @@ class LongSessionEvalTest(unittest.TestCase):
             passed, details = sc["final_check"](work, replies, count_traces(work))
             self.assertTrue(passed)
             self.assertTrue(details["recovered_without_rerun"])
+
+    def test_unknown_query_multiline_puts_the_duration_on_the_next_record(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            scenario = SCENARIO_BUILDERS["unknown-query-recovery"](
+                path, path, make_tokens(random.Random(4)), multiline=True)
+            output = (path / "cargo-fixture.txt").read_text().splitlines()
+            expected = scenario["expected"]
+            line = scenario["needle_line"] - 1
+            self.assertEqual(output[line], f"test {expected['case']} ... ok")
+            self.assertEqual(output[line + 1], f"test timing::elapsed_{expected['duration_ms']}ms ... ok")
+            self.assertTrue(scenario["turns"][-1]["check"](json.dumps(expected)))
+            self.assertFalse(scenario["turns"][-1]["check"](json.dumps({**expected, "duration_ms": 24})))
+
+    def test_unknown_query_requires_exact_evidence_and_no_rerun(self):
+        tokens = make_tokens(random.Random(4))
+        with tempfile.TemporaryDirectory() as tmp:
+            work, bindir = Path(tmp) / "work", Path(tmp) / "bin"
+            work.mkdir()
+            bindir.mkdir()
+            scenario = SCENARIO_BUILDERS["unknown-query-recovery"](work, bindir, tokens)
+            cargo = [str(bindir / "cargo"), "test"]
+            result = subprocess.run(cargo, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 1)
+            case = f"auth::cold_cache_refresh_session_31ms_{tokens['needle'].lower()}"
+            self.assertIn(case, result.stdout.splitlines()[scenario["needle_line"] - 1])
+            self.assertEqual(scenario["expected"], {"case": case, "duration_ms": 31})
+            self.assertEqual(result.stdout.count(case), 1)
+            self.assertNotIn(case, scenario["turns"][-1]["prompt"])
+            self.assertEqual(result.stdout.count(" ... ok\n"), 600)
+            self.assertIn("warm_cache_refresh_session", result.stdout)
+            self.assertIn("cold_cache_init_session", result.stdout)
+            replies = ["auth::reject_expired", "600 passed, 1 failed", "auth::reject_expired",
+                       json.dumps({"case": case, "duration_ms": 31})]
+            grade = scenario["final_check"]
+            self.assertTrue(grade(work, replies, count_traces(work))[0])
+            self.assertFalse(grade(work, replies[:3], count_traces(work))[0])
+            self.assertFalse(grade(work, replies[:3] + ["invalid JSON"], count_traces(work))[0])
+            self.assertFalse(grade(work, replies[:3] + [
+                json.dumps({"case": case, "duration_ms": 31.0})
+            ], count_traces(work))[0])
+            subprocess.run(cargo, capture_output=True)
+            self.assertFalse(grade(work, replies, count_traces(work))[0])
 
     def test_multi_tool_triage_and_non_regression_control(self):
         tokens = make_tokens(random.Random(3))
@@ -168,7 +234,7 @@ class LongSessionEvalTest(unittest.TestCase):
         self.assertEqual(res.returncode, 0, res.stderr)
         payload = json.loads(res.stdout)
         self.assertEqual(payload["dry_run"], "ok")
-        self.assertEqual(len(payload["scenarios"]), 4)
+        self.assertEqual(len(payload["scenarios"]), len(SCENARIO_BUILDERS))
 
 
 if __name__ == "__main__":

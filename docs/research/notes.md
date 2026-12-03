@@ -2,7 +2,7 @@
 
 Start with a tracked fixture and one question. Record the revision, test conditions, results and next decision, so another contributor can reproduce the run.
 
-The existing hook and relay benchmarks cover tool-output compaction. Skill retrieval and long-session checkpoints are separate experiments, and both are still open. [Existing measurements and protocol](compaction-evaluation.md)
+The existing hook and relay benchmarks cover tool-output compaction. Skill retrieval and long-session checkpoints are separate experiments, and both are still open. [Existing measurements and protocol](../benchmarks/evaluation.md)
 
 ---
 
@@ -28,7 +28,7 @@ Write at least two tasks per case type. Record each task’s required skill IDs 
 1. Start with one client and model. Pin the workspace revision, skill catalog, prompt, effort, permission settings, and time or turn limits.
 2. Compare three arms in fresh sessions. Use the client’s native discovery, lexical retrieval over skill names and descriptions, and the same lexical retrieval with explicit dependency expansion. Cap selector results at the same delivered-text budget. Count coordinator prompts and dependency bodies in that budget. Record the native catalog size separately.
 3. Run at least three repetitions per task and arm. Rotate arm order. Record what the client actually exposed and what the agent opened, including dependencies. Log cache counters and mark usage fields that the client omitted as unknown.
-4. First check retrieval against the catalog labels with a local fixture. Run the agent comparison once the verifier and result logging work. Follow the repository rules for each client. [Repository instructions](../AGENTS.md) · [Skill evaluation guidance](https://developers.openai.com/blog/eval-skills)
+4. First check retrieval against the catalog labels with a local fixture. Run the agent comparison once the verifier and result logging work. Follow the repository rules for each client. [Repository instructions](../../AGENTS.md) · [Skill evaluation guidance](https://developers.openai.com/blog/eval-skills)
 
 ### Read the results
 
@@ -46,13 +46,13 @@ Test whether deferred discovery reduces input while still finding rare tools. Gi
 
 ### Long-session checkpoints
 
-Test a scripted multi-turn task with known facts that the final step needs. Compare native history management with a checkpoint at a closed task boundary. Check whether the agent retains the relevant file revisions, exact commands, constraints, and unresolved work. Count the summary, rereads, lost cache reuse, and time to resume. Use deterministic tool-output folding as a reference when evaluating learned compression. [Compaction pipeline](compaction-pipeline.md#cache-history-and-cost) · [CompactionBench](https://www.microsoft.com/en-us/research/publication/benchmarking-long-horizon-agent-context-compaction-with-compactionbench/) · [LLMLingua](https://arxiv.org/abs/2310.05736)
+Test a scripted multi-turn task with known facts that the final step needs. Compare native history management with a checkpoint at a closed task boundary. Check whether the agent retains the relevant file revisions, exact commands, constraints, and unresolved work. Count the summary, rereads, lost cache reuse, and time to resume. Use deterministic tool-output folding as a reference when evaluating learned compression. [Compaction pipeline](../architecture/compaction-pipeline.md#cache-history-and-cost) · [CompactionBench](https://www.microsoft.com/en-us/research/publication/benchmarking-long-horizon-agent-context-compaction-with-compactionbench/) · [LLMLingua](https://arxiv.org/abs/2310.05736)
 
 ---
 
 ## Caveman comparison
 
-Start with the [published benchmark results](benchmark-costs.md) and their per-attempt data. For a new run, pin the client, model, effort, workspace, verifier, and versions of both projects. Compare native execution and equivalent tool-output integrations. When evaluating response skills, compare them separately and also measure any combined setup. Verify that the intended wrapper and recovery path were active and report the observed transformation counts. Compare input, output, cache usage, latency, and retries per task, alongside exact passes and failures. [Benchmark overview](benchmark-costs.md) · [Benchmark protocol](compaction-evaluation.md#benchmark-protocol)
+Start with the [published benchmark results](../benchmarks/results.md) and their per-attempt data. For a new run, pin the client, model, effort, workspace, verifier, and versions of both projects. Compare native execution and equivalent tool-output integrations. When evaluating response skills, compare them separately and also measure any combined setup. Verify that the intended wrapper and recovery path were active and report the observed transformation counts. Compare input, output, cache usage, latency, and retries per task, alongside exact passes and failures. [Benchmark overview](../benchmarks/results.md) · [Benchmark protocol](../benchmarks/evaluation.md#benchmark-protocol)
 
 ---
 
@@ -62,4 +62,4 @@ Keep the fixture revision, prompts, verifier, command lines, arm order, and per-
 
 Close each run with the question it answered, the evidence behind the decision, and one follow-up experiment. If a run stopped early or a field was unavailable, record where and why.
 
-For a deeper survey of provider-specific prefix/KV caching rules (Claude, OpenAI, Gemini) and 2025–2026 cache-aware compaction papers, see [Prompt compaction and provider cache research](cache-and-compaction-research.md).
+For a deeper survey of provider-specific prefix/KV caching rules (Claude, OpenAI, Gemini) and 2025–2026 cache-aware compaction papers, see [Prompt compaction and provider cache research](cache-and-compaction.md).

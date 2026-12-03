@@ -18,6 +18,7 @@ import (
 
 	"hypercompact/internal/adapters/protocol/responses"
 	"hypercompact/internal/application/proxy"
+	"hypercompact/internal/domain/compact"
 )
 
 const DefaultUpstream = "https://api.openai.com/v1"
@@ -28,6 +29,7 @@ type RelayConfig struct {
 	APIKey      string
 	Mode        string
 	Model       string
+	Router      bool
 	Store       proxy.Store
 }
 
@@ -119,7 +121,7 @@ func NewRelay(cfg RelayConfig) (*Relay, error) {
 		apiKey:       cfg.APIKey,
 		localToken:   tok,
 		mode:         cfg.Mode,
-		coordinator:  proxy.New(cfg.Store, responses.Codec{}, cfg.Mode, cfg.Model),
+		coordinator:  proxy.NewWithRouter(cfg.Store, responses.Codec{}, cfg.Mode, cfg.Model, cfg.Router, compact.DefaultCostPolicy()),
 		client:       client,
 		listener:     ln,
 		hostAddr:     ln.Addr().String(),

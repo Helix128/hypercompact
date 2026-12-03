@@ -11,9 +11,13 @@ import (
 
 func Hash(text string) string { h := sha256.Sum256([]byte(text)); return hex.EncodeToString(h[:]) }
 func VerifyDecision(d Decision, recoverCmd string) bool {
-	return Hash(d.Original) == d.Hash && compact.Compact(d.Kind, d.Original, d.ID, recoverCmd) == d.View
+	if Hash(d.Original) != d.Hash {
+		return false
+	}
+	view, ok := compact.Replay(d.Kind, d.Original, d.ID, recoverCmd)
+	return ok && view == d.View
 }
-func Project(state *State, inputs map[string]string, kind, recCmd string, newID func() (string, error)) (map[string]string, bool, error) {
+func Project(state *State, inputs map[string]string, kind, recCmd string, newID func() (string, error), route func(string, string) (string, string)) (map[string]string, bool, error) {
 	d := *state
 	d.Decisions = map[string]Decision{}
 	for k, v := range state.Decisions {
@@ -49,8 +53,14 @@ func Project(state *State, inputs map[string]string, kind, recCmd string, newID 
 			if err != nil {
 				return nil, false, err
 			}
-			view := compact.Compact(kind, original, rid, recCmd)
-			if len(view)+512 <= len(original) && len(view)*5 <= len(original)*4 {
+			var view string
+			supported := true
+			if route != nil {
+				rec.Kind, view = route(original, rid)
+			} else {
+				view, supported = compact.Replay(kind, original, rid, recCmd)
+			}
+			if supported && len(view)+512 <= len(original) && len(view)*5 <= len(original)*4 {
 				rec.ID = rid
 				rec.View = view
 				rec.Original = original
@@ -75,7 +85,7 @@ func VerifyDecisions(memory, disk map[string]Decision, recoverCmd string) error 
 			continue
 		}
 		onDisk, ok := disk[id]
-		if !ok || onDisk.ID != mem.ID || onDisk.Hash != mem.Hash || onDisk.Original != mem.Original || onDisk.View != mem.View {
+		if !ok || onDisk.ID != mem.ID || onDisk.Kind != mem.Kind || onDisk.Hash != mem.Hash || onDisk.Original != mem.Original || onDisk.View != mem.View {
 			return errors.New("transformed session state missing on disk")
 		}
 		if !VerifyDecision(onDisk, recoverCmd) {

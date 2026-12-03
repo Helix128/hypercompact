@@ -1,6 +1,6 @@
 # Shared compaction pipeline
 
-`hc-hooks` compacts eligible tool output as Claude Code, Codex CLI, and Antigravity run their installed hooks. `hc-proxy` applies the same recovery model to eligible tool results in Codex Responses API requests. The entry points differ, but both save the original before presenting a compact view. The clients and providers keep their own permission and history rules. [Hook setup](hooks-cli.md) · [Relay reference](proxy.md)
+`hc-hooks` compacts eligible tool output as Claude Code, Codex CLI, and Antigravity run their installed hooks. `hc-proxy` applies the same recovery model to eligible tool results in Codex Responses API requests. The entry points differ, but both save the original before presenting a compact view. The clients and providers keep their own permission and history rules. [Hook setup](../reference/hooks-cli.md) · [Relay reference](../reference/proxy.md)
 
 ---
 
@@ -34,4 +34,4 @@
 
 The local artifact store permits byte recovery. The provider cache reuses a matching prefix. Native history carries its own reasoning and compaction objects. A local hash hit does not imply a provider cache hit. Model-generated state can depend on earlier content even if an outside system cannot inspect it. [OpenAI prefix guidance](https://developers.openai.com/api/docs/guides/keep-prefix-unchanged) · [Claude preserved thinking](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking)
 
-Estimate headroom using current context, the expected next tool group and any reserved output or reasoning. Charge summary generation, cache rewrites and re-reading against the expected savings. An explicit checkpoint needs the current goal, literal constraints, decisions, file versions, test outcomes, outstanding work and links to original evidence. When files change, recover the historical text for evidence and read the current version before editing. [CompactionBench](https://www.microsoft.com/en-us/research/publication/benchmarking-long-horizon-agent-context-compaction-with-compactionbench/) · [Evaluation protocol](compaction-evaluation.md)
+Estimate headroom using current context, the expected next tool group and any reserved output or reasoning. Charge summary generation, cache rewrites and re-reading against the expected savings. An explicit checkpoint needs the current goal, literal constraints, decisions, file versions, test outcomes, outstanding work and links to original evidence. When files change, recover the historical text for evidence and read the current version before editing. [CompactionBench](https://www.microsoft.com/en-us/research/publication/benchmarking-long-horizon-agent-context-compaction-with-compactionbench/) · [Evaluation protocol](../benchmarks/evaluation.md)

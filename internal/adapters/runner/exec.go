@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"strings"
 
@@ -62,6 +63,7 @@ func Exec(args []string, stdout, stderr io.Writer) error {
 	mode := f.String("mode", "compact", "observe or compact")
 	mergeStderr := f.Bool("merge-stderr", false, "merge stderr into stdout")
 	useShell := f.Bool("shell", false, "execute command via /bin/sh -c")
+	router := f.Bool("router", os.Getenv("HC_ROUTER") == "1", "opt into cost-aware context router (experimental)")
 	if err := f.Parse(args); err != nil {
 		return err
 	}
@@ -111,7 +113,7 @@ func Exec(args []string, stdout, stderr io.Writer) error {
 	// Best-effort persistence: fail-open to literal output in read-only sandboxes.
 	presented := original
 	if root, err := hookenv.StateRootForAgent(*agent); err == nil {
-		if view, err := app.Project(hookenv.OpenSession(root, ".", *sessionID, strings.Join([]string{*agent, *mode}, "|"), true), *mode, *callID, kind, original, true); err == nil {
+		if view, err := app.ProjectWithOptions(hookenv.OpenSession(root, ".", *sessionID, strings.Join([]string{*agent, *mode}, "|"), true), *mode, *callID, kind, original, true, *router); err == nil {
 			presented = view
 		}
 	}

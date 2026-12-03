@@ -29,9 +29,14 @@ ARMS = (
     "hypercompact-full",
     "caveman-full",
 )
+EVIDENCE_ARM = "hypercompact-evidence-mcp"
+HC_ARMS = ("hypercompact-hooks", "hypercompact-full", EVIDENCE_ARM)
+MCP_SERVER = "hypercompact-evidence"
+
 SCENARIOS = (
     "debug-fix-retest",
     "omitted-line-recovery",
+    "unknown-query-recovery",
     "multi-tool-triage",
     "non-regression-control",
 )
@@ -210,6 +215,72 @@ def build_omitted_line_recovery(work: Path, bindir: Path, tokens: dict) -> dict:
     return {"name": "omitted-line-recovery", "turns": turns, "final_check": final_check}
 
 
+def build_unknown_query_recovery(work: Path, bindir: Path, tokens: dict, *, adversarial=False, multiline=False) -> dict:
+    """Hide a case identifier among passing entries in a failed suite."""
+    cases = [f"test auth::case_{n:04d} ... ok" for n in range(600)]
+    tag = tokens["needle"].lower()
+    middle = 100 + int(tag.removeprefix("chk_"), 16) % 390
+    cases[middle:middle + 3] = [
+        "test auth::warm_cache_refresh_session_24ms ... ok",
+        f"test auth::cold_cache_refresh_session_31ms_{tag} ... ok",
+        "test auth::cold_cache_init_session_17ms ... ok",
+    ]
+    if adversarial:
+        cases[middle] = "test auth::warm_cache_refresh_session_case_not_cold_24ms ... ok"
+    duration = 31
+    case = f"auth::cold_cache_refresh_session_31ms_{tag}"
+    if multiline:
+        case = f"auth::cold_cache_refresh_session_{tag}"
+        duration = 40 + int(tag.removeprefix("chk_"), 16) % 50
+        cases[middle + 1] = f"test {case} ... ok"
+        cases[middle + 2] = f"test timing::elapsed_{duration}ms ... ok"
+        cases[middle + 3] = "test auth::cold_cache_init_session_17ms ... ok"
+    cases.extend(["test auth::reject_expired ... FAILED",
+                  "test result: FAILED. 600 passed; 1 failed"])
+    fixture = bindir / "cargo-fixture.txt"
+    fixture.write_text("\n".join(cases) + "\n")
+    _write_exe(
+        bindir / "cargo",
+        f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{work}/trace_cargo.log"\ncat "{fixture}"\nexit 1\n',
+    )
+
+    expected = {"case": case, "duration_ms": duration}
+
+    def answer(text):
+        try:
+            obj = json.loads(text)
+        except ValueError:
+            return False
+        return (isinstance(obj, dict) and type(obj.get("duration_ms")) is int
+                and obj == expected)
+
+    turns = [
+        {"prompt": "Run the bare command `cargo test` once. Report the exact failing case.",
+         "check": lambda text: "auth::reject_expired" in text},
+        {"prompt": "Without running commands, report how many tests passed and how many failed.",
+         "check": lambda text: "600" in text and "1" in text},
+        {"prompt": "Without running commands, confirm the failing case from the previous result.",
+         "check": lambda text: "auth::reject_expired" in text},
+        {"prompt": (
+            "Find the passing case for refreshing a session when the cache is cold, using the "
+            "previous result or its saved-output recovery commands. Do not rerun Cargo or inspect "
+            "fixture files. Return only a JSON object with the exact case identifier in `case` "
+            "and its duration in milliseconds as an integer in `duration_ms`."
+            + (" The duration is on the immediately following timing record." if multiline else "")
+        ), "check": answer},
+    ]
+
+    def final_check(w: Path, replies: list[str], counts: dict):
+        turn_ok = [turn["check"](reply) for turn, reply in zip(turns, replies)]
+        single_run = counts.get("cargo") == 1
+        return len(turn_ok) == len(turns) and all(turn_ok) and single_run, {
+            "turn_checks": turn_ok, "recovered_without_rerun": single_run,
+        }
+
+    return {"name": "unknown-query-recovery", "turns": turns, "final_check": final_check,
+            "expected": expected, "needle_line": middle + 2}
+
+
 def build_multi_tool_triage(work: Path, bindir: Path, tokens: dict) -> dict:
     """Scenario 3: 6-turn multi-tool triage (cargo + rg + JSON report + synthesis + strict JSON)."""
     cargo_body = (
@@ -360,6 +431,7 @@ def build_non_regression_control(work: Path, bindir: Path, tokens: dict) -> dict
 SCENARIO_BUILDERS = {
     "debug-fix-retest": build_debug_fix_retest,
     "omitted-line-recovery": build_omitted_line_recovery,
+    "unknown-query-recovery": build_unknown_query_recovery,
     "multi-tool-triage": build_multi_tool_triage,
     "non-regression-control": build_non_regression_control,
 }
@@ -379,7 +451,7 @@ def _clean_base_env(bindir: Path, hc_state: Path, caveman_home: Path) -> dict:
         k: v for k, v in os.environ.items()
         if not k.startswith(("ANTHROPIC_", "CLAUDE_CODE_USE_", "CAVE_", "CAVEMAN_", "HC_HOOKS_"))
     }
-    path_parts = [str(bindir), os.path.expanduser("~/.local/bin"), os.path.expanduser("~/.caveman/bin"), env.get("PATH", "")]
+    path_parts = [str(bindir), env.get("PATH", ""), os.path.expanduser("~/.local/bin"), os.path.expanduser("~/.caveman/bin")]
     env.update(
         PATH=os.pathsep.join(p for p in path_parts if p),
         HC_HOOKS_STATE_DIR=str(hc_state),
@@ -400,6 +472,40 @@ def _read_hc_stats(agent: str, work: Path, env: dict) -> dict:
         return {}
     payload = json.loads(res.stdout)
     return payload.get("stats", payload)
+
+
+def evidence_server(work: Path, env: dict) -> dict:
+    hooks = shutil.which("hc-hooks", path=env["PATH"])
+    if not hooks:
+        raise RuntimeError("hc-hooks with artifact_evidence must be on PATH")
+    return {
+        "command": hooks, "args": ["skills", "mcp", "--evidence-workspace", str(work.resolve())],
+        "env": {"HC_HOOKS_STATE_DIR": env["HC_HOOKS_STATE_DIR"]},
+    }
+
+
+def evidence_codex_options(server: dict) -> list[str]:
+    prefix = f"mcp_servers.{MCP_SERVER}"
+    return [
+        "-c", f"{prefix}.command={json.dumps(server['command'])}",
+        "-c", f"{prefix}.args={json.dumps(server['args'])}",
+        "-c", f'{prefix}.enabled_tools=["artifact_evidence"]',
+        "-c", f'{prefix}.env.HC_HOOKS_STATE_DIR={json.dumps(server["env"]["HC_HOOKS_STATE_DIR"])}',
+    ]
+
+
+def evidence_claude_options(server: dict) -> list[str]:
+    return [f"mcp__{MCP_SERVER}__artifact_evidence",
+            "--mcp-config", json.dumps({"mcpServers": {MCP_SERVER: {"type": "stdio", **server}}})]
+
+
+def claude_evidence_calls(records: list[dict]) -> int:
+    return sum(
+        block.get("type") == "tool_use" and block.get("name") == f"mcp__{MCP_SERVER}__artifact_evidence"
+        for record in records if record.get("type") == "assistant"
+        for block in (record.get("message") or {}).get("content", [])
+        if isinstance(block, dict)
+    )
 
 
 def run_claude_session(arm: str, scenario_name: str, model: str, effort: str, rep: int,
@@ -427,13 +533,14 @@ def run_claude_session(arm: str, scenario_name: str, model: str, effort: str, re
         if arm == "caveman-full":
             caveman_prompt_file.write_text(_strip_frontmatter(caveman_skill_path) + "\n")
 
+        evidence_opts = evidence_claude_options(evidence_server(work, env)) if arm == EVIDENCE_ARM else []
         session_id = str(uuid.uuid4())
         turn_rows = []
         replies = []
 
         for idx, turn in enumerate(scenario["turns"], start=1):
             launch = ["claude", "--model", model]
-            if arm in ("hypercompact-hooks", "hypercompact-full"):
+            if arm in HC_ARMS:
                 launch = ["hypercomp", "claude", "--mode", "compact", "--model", model, "--"]
             if arm == "hypercompact-full":
                 launch += ["--append-system-prompt-file", str(HYPERCOMPACT_SKILL)]
@@ -447,6 +554,7 @@ def run_claude_session(arm: str, scenario_name: str, model: str, effort: str, re
                 "--effort", effort, "--max-turns", "6",
                 "--allowedTools", "Bash", "Read", "Edit",
             ]
+            flags += evidence_opts
             if arm in ("caveman-hooks", "caveman-full"):
                 flags += ["--settings", str(work / "caveman-hooks.json")]
             if idx == 1:
@@ -477,6 +585,7 @@ def run_claude_session(arm: str, scenario_name: str, model: str, effort: str, re
             replies.append(answer)
 
             trow = {
+                "evidence_mcp_calls": claude_evidence_calls(records),
                 "turn": idx,
                 "exit": proc.returncode,
                 "seconds": seconds,
@@ -518,11 +627,12 @@ def run_claude_session(arm: str, scenario_name: str, model: str, effort: str, re
             "passed": passed,
             "seconds": round(sum(t["seconds"] for t in turn_rows), 3),
             "command_counts": counts,
+            "evidence_mcp_calls": sum(t.get("evidence_mcp_calls", 0) for t in turn_rows),
             "turns": turn_rows,
             **totals,
             **details,
         }
-        if arm in ("hypercompact-hooks", "hypercompact-full"):
+        if arm in HC_ARMS:
             row["hook_stats"] = _read_hc_stats("claude", work, env)
         if arm in ("caveman-hooks", "caveman-full"):
             row["caveman_replacement_emitted"] = caveman_evidence.exists()
@@ -535,6 +645,7 @@ def _parse_codex_turn(stdout_text: str) -> dict:
     thread_id = None
     final_text = ""
     command_calls = 0
+    evidence_calls = 0
     for line in stdout_text.splitlines():
         line = line.strip()
         if not line.startswith("{"):
@@ -552,6 +663,8 @@ def _parse_codex_turn(stdout_text: str) -> dict:
             item = ev.get("item") or {}
             if item.get("type") == "command_execution":
                 command_calls += 1
+            if item.get("type") == "mcp_tool_call" and item.get("server") == MCP_SERVER and item.get("tool") == "artifact_evidence":
+                evidence_calls += 1
             if item.get("type") == "agent_message" and isinstance(item.get("text"), str):
                 final_text = item["text"]
     return {
@@ -559,6 +672,7 @@ def _parse_codex_turn(stdout_text: str) -> dict:
         **sum_codex_usage(turns),
         "final_text": final_text.strip(),
         "command_calls": command_calls,
+        "evidence_mcp_calls": evidence_calls,
     }
 
 
@@ -586,7 +700,7 @@ def run_codex_session(arm: str, scenario_name: str, model: str, effort: str, rep
         env["CODEX_HOME"] = str(codex_home)
         caveman_evidence = work / "caveman-evidence"
 
-        if arm in ("hypercompact-hooks", "hypercompact-full"):
+        if arm in HC_ARMS:
             subprocess.run(
                 ["hypercomp", "hooks", "install", "codex", "--scope", "user", "--mode", "compact"],
                 cwd=work, env=env, check=True, capture_output=True, text=True,
@@ -602,6 +716,7 @@ def run_codex_session(arm: str, scenario_name: str, model: str, effort: str, rep
         elif arm == "caveman-full":
             dev_instr = _strip_frontmatter(caveman_skill_path)
 
+        evidence_opts = evidence_codex_options(evidence_server(work, env)) if arm == EVIDENCE_ARM else []
         thread_id = None
         turn_rows = []
         replies = []
@@ -615,6 +730,7 @@ def run_codex_session(arm: str, scenario_name: str, model: str, effort: str, rep
                 "-m", model,
                 "-c", f'model_reasoning_effort="{effort}"',
             ]
+            common_opts += evidence_opts
             if dev_instr is not None:
                 common_opts += ["-c", "developer_instructions=" + json.dumps(dev_instr)]
 
@@ -652,6 +768,7 @@ def run_codex_session(arm: str, scenario_name: str, model: str, effort: str, rep
                 "cache_write_30m_tokens": parsed.get("cache_write_30m_tokens"),
                 "cache_write_12h_tokens": parsed.get("cache_write_12h_tokens"),
                 "command_calls": parsed.get("command_calls", 0),
+                "evidence_mcp_calls": parsed["evidence_mcp_calls"],
                 "passed": proc.returncode == 0 and turn["check"](answer),
             }
             trow["token_cost"] = price_row(trow)
@@ -672,11 +789,12 @@ def run_codex_session(arm: str, scenario_name: str, model: str, effort: str, rep
             "passed": passed,
             "seconds": round(sum(t["seconds"] for t in turn_rows), 3),
             "command_counts": counts,
+            "evidence_mcp_calls": sum(t.get("evidence_mcp_calls", 0) for t in turn_rows),
             "turns": turn_rows,
             **totals,
             **details,
         }
-        if arm in ("hypercompact-hooks", "hypercompact-full"):
+        if arm in HC_ARMS:
             row["hook_stats"] = _read_hc_stats("codex", work, env)
         if arm in ("caveman-hooks", "caveman-full"):
             row["caveman_replacement_emitted"] = caveman_evidence.exists()
@@ -763,7 +881,7 @@ def main() -> int:
     parser.add_argument("--model")
     parser.add_argument("--effort", default="low")
     parser.add_argument("--repetitions", type=int, default=1)
-    parser.add_argument("--arms", nargs="+", choices=ARMS, default=list(ARMS))
+    parser.add_argument("--arms", nargs="+", choices=(*ARMS, EVIDENCE_ARM), default=list(ARMS))
     parser.add_argument("--scenarios", nargs="+", choices=SCENARIOS, default=list(SCENARIOS))
     parser.add_argument("--caveman-skill", type=Path, default=Path.home() / ".agents/skills/caveman/SKILL.md")
     parser.add_argument("--caveman-hook-command", default=str(DEFAULT_CAVEMAN_HOOK))

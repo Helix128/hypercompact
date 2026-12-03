@@ -45,7 +45,7 @@ Long-running coding agents pay for context twice: once as raw input tokens, and 
 | *ReCAP*, Yang et al., Sep 2026 | Swaps LLM-based summarization for a persistent graph of message importance, cutting compaction latency by about 95%. |
 | *SealKV* and *Contexture*, Nov–Dec 2026 | Low-bit trellis-coded KV quantization (`SealKV`, up to 6.6× less memory) paired with multi-tenant runtime eviction (`Contexture`) at the serving layer. |
 
-Earlier work we already track: *Token Reduction Is Not Cost Reduction*, *Context Has a Price*, *CompactionBench*, *The Complexity Trap* and *LLMLingua*. [Related research](compaction-evaluation.md#related-research)
+Earlier work we already track: *Token Reduction Is Not Cost Reduction*, *Context Has a Price*, *CompactionBench*, *The Complexity Trap* and *LLMLingua*. [Related research](../benchmarks/evaluation.md#related-research)
 
 ---
 

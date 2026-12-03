@@ -4,6 +4,7 @@ import (
 	"go/parser"
 	"go/token"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -37,6 +38,51 @@ func TestInwardDependencies(t *testing.T) {
 					!strings.HasPrefix(dependency, project+"internal/domain/") &&
 					!(layer == "application" && strings.HasPrefix(dependency, project+"internal/application/")) {
 					t.Errorf("%s imports outer layer %q", path, dependency)
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// TestNoExternalDependencies enforces zero third-party Go dependencies so
+// distributed binaries stay strictly stdlib-only and GPL-3.0 compatible.
+func TestNoExternalDependencies(t *testing.T) {
+	goMod, err := os.ReadFile(filepath.Join("..", "go.mod"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(string(goMod), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "require ") || trimmed == "require (" {
+			t.Fatalf("go.mod contains external require directive: %q", trimmed)
+		}
+	}
+
+	const project = "hypercompact/"
+	for _, root := range []string{"../cmd", "../internal", "../skills"} {
+		err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if entry.IsDir() || filepath.Ext(path) != ".go" {
+				return nil
+			}
+			file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.ImportsOnly)
+			if err != nil {
+				return err
+			}
+			for _, spec := range file.Imports {
+				dep, err := strconv.Unquote(spec.Path.Value)
+				if err != nil {
+					return err
+				}
+				firstSeg, _, _ := strings.Cut(dep, "/")
+				if strings.Contains(firstSeg, ".") && !strings.HasPrefix(dep, project) {
+					t.Errorf("%s imports external package %q", path, dep)
 				}
 			}
 			return nil

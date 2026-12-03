@@ -1,6 +1,6 @@
 # Claude Code hook reference
 
-Claude Code calls `hc-hooks handle claude` for lifecycle events. A regular session loads the configuration written by `hypercomp hooks install claude`. The one-run launcher supplies a smaller set of hooks through `--settings`. [Claude Code setup](claude-usage.md)
+Claude Code calls `hc-hooks handle claude` for lifecycle events. A regular session loads the configuration written by `hypercomp hooks install claude`. The one-run launcher supplies a smaller set of hooks through `--settings`. [Claude Code setup](../guides/claude.md)
 
 ---
 
@@ -37,8 +37,8 @@ The parser handles build and test logs, searches, web boilerplate, JSON, and rep
 
 | Area | Code |
 | --- | --- |
-| Event parsing and output shaping | [Claude protocol adapter](../internal/adapters/protocol/claude/hooks.go) |
-| Command eligibility and wrapping | [Policy](../internal/domain/policy/command.go) |
-| Hook installation and config paths | [Installer](../internal/adapters/installer/install.go) |
-| Session persistence and exact recovery | [Filesystem store](../internal/adapters/storage/fs/store.go) |
-| CLI commands | [hookscli](../internal/adapters/cli/hookscli/cli.go) |
+| Event parsing and output shaping | [Claude protocol adapter](../../internal/adapters/protocol/claude/hooks.go) |
+| Command eligibility and wrapping | [Policy](../../internal/domain/policy/command.go) |
+| Hook installation and config paths | [Installer](../../internal/adapters/installer/install.go) |
+| Session persistence and exact recovery | [Filesystem store](../../internal/adapters/storage/fs/store.go) |
+| CLI commands | [hookscli](../../internal/adapters/cli/hookscli/cli.go) |

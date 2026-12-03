@@ -6,9 +6,12 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"text/tabwriter"
 
+	"hypercompact/internal/adapters/cli/cliargs"
 	"hypercompact/internal/adapters/protocol/mcp"
 	"hypercompact/internal/adapters/storage/skillsfs"
 	"hypercompact/internal/domain/skills"
@@ -22,7 +25,7 @@ Usage:
   hc-hooks skills search <query> [--limit N] [--roots CSV] [--db PATH] [--json]
   hc-hooks skills tree <skill> [--roots CSV] [--db PATH] [--json]
   hc-hooks skills open <skill> [--nodes CSV] [--max-tokens N] [--roots CSV] [--db PATH] [--json]
-  hc-hooks skills mcp [--roots CSV] [--db PATH]
+  hc-hooks skills mcp [--roots CSV] [--db PATH] [--evidence-workspace ABS_DIR]
   hc-hooks skills vault [--roots CSV] [--keep CSV] [--vault-dir PATH] [--dry-run]
   hc-hooks skills unvault [--vault-dir PATH]
 `
@@ -127,7 +130,7 @@ func skillsListCmd(args []string, out io.Writer) error {
 }
 
 func skillsSearchCmd(args []string, out io.Writer) error {
-	pos, flagArgs := splitPositionalAndFlags(args, map[string]bool{
+	pos, flagArgs := cliargs.SplitPositionalAndFlags(args, map[string]bool{
 		"--limit": true, "--roots": true, "--db": true,
 	})
 	f := flag.NewFlagSet("skills search", flag.ContinueOnError)
@@ -154,7 +157,7 @@ func skillsSearchCmd(args []string, out io.Writer) error {
 }
 
 func skillsTreeCmd(args []string, out io.Writer) error {
-	pos, flagArgs := splitPositionalAndFlags(args, map[string]bool{
+	pos, flagArgs := cliargs.SplitPositionalAndFlags(args, map[string]bool{
 		"--roots": true, "--db": true,
 	})
 	f := flag.NewFlagSet("skills tree", flag.ContinueOnError)
@@ -185,7 +188,7 @@ func skillsTreeCmd(args []string, out io.Writer) error {
 }
 
 func skillsOpenCmd(args []string, out io.Writer) error {
-	pos, flagArgs := splitPositionalAndFlags(args, map[string]bool{
+	pos, flagArgs := cliargs.SplitPositionalAndFlags(args, map[string]bool{
 		"--nodes": true, "--max-tokens": true, "--roots": true, "--db": true,
 	})
 	f := flag.NewFlagSet("skills open", flag.ContinueOnError)
@@ -221,6 +224,7 @@ func skillsMCPCmd(ctx context.Context, args []string, in io.Reader, out io.Write
 	f := flag.NewFlagSet("skills mcp", flag.ContinueOnError)
 	rootsCSV := f.String("roots", "", "comma-separated skill root directories")
 	dbPath := f.String("db", "", "skill index path")
+	workspace := f.String("evidence-workspace", "", "absolute workspace directory for artifact evidence")
 	if err := f.Parse(args); err != nil {
 		return err
 	}
@@ -228,7 +232,27 @@ func skillsMCPCmd(ctx context.Context, args []string, in io.Reader, out io.Write
 		dbPath: *dbPath,
 		roots:  splitCSV(*rootsCSV),
 	}
-	return mcp.ServeStdio(ctx, in, out, svc)
+	var reader mcp.OriginalReader
+	if *workspace != "" {
+		if !filepath.IsAbs(*workspace) {
+			return fmt.Errorf("--evidence-workspace requires an absolute directory")
+		}
+		dir, err := filepath.EvalSymlinks(*workspace)
+		if err != nil {
+			return err
+		}
+		info, err := os.Stat(dir)
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() {
+			return fmt.Errorf("--evidence-workspace requires a directory")
+		}
+		reader = func(ref, sid, agent string) (string, error) {
+			return readWorkspaceOriginal(dir, ref, sid, agent)
+		}
+	}
+	return mcp.ServeStdio(ctx, in, out, svc, reader)
 }
 
 func skillsVaultCmd(args []string, out io.Writer) error {
@@ -272,21 +296,4 @@ func splitCSV(csv string) []string {
 		}
 	}
 	return out
-}
-
-// splitPositionalAndFlags lets callers pass positional args before or after flags.
-func splitPositionalAndFlags(args []string, valueFlags map[string]bool) (pos []string, flags []string) {
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if strings.HasPrefix(arg, "-") {
-			flags = append(flags, arg)
-			if !strings.Contains(arg, "=") && valueFlags[arg] && i+1 < len(args) {
-				i++
-				flags = append(flags, args[i])
-			}
-			continue
-		}
-		pos = append(pos, arg)
-	}
-	return pos, flags
 }
