@@ -1,0 +1,813 @@
+#!/usr/bin/env python3
+"""Multi-turn long-session benchmark harness for Hypercompact vs Native and Caveman."""
+
+import argparse
+import json
+import os
+import random
+import re
+import secrets
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+from pathlib import Path
+
+TESTS_DIR = Path(__file__).resolve().parent
+REPO_ROOT = TESTS_DIR.parent
+if str(TESTS_DIR) not in sys.path:
+    sys.path.insert(0, str(TESTS_DIR))
+
+from benchmark_costs import price_group, price_row, sum_codex_usage, usd
+
+ARMS = (
+    "native",
+    "hypercompact-hooks",
+    "caveman-hooks",
+    "hypercompact-full",
+    "caveman-full",
+)
+SCENARIOS = (
+    "debug-fix-retest",
+    "omitted-line-recovery",
+    "multi-tool-triage",
+    "non-regression-control",
+)
+DEFAULT_MODELS = {
+    "claude": "claude-sonnet-5-5",
+    "codex": "gpt-6.2-sol",
+}
+HYPERCOMPACT_SKILL = REPO_ROOT / "skills" / "hypercompact" / "SKILL.md"
+DEFAULT_CAVEMAN_HOOK = TESTS_DIR / "caveman_shrink_hook.sh"
+
+
+def make_tokens(rng=None):
+    """Generate unique verification tokens for one trial."""
+    hx = (lambda n: f"{rng.getrandbits(n * 4):0{n}x}") if rng else secrets.token_hex
+    return {
+        "fail_tag": f"ERR_{hx(4)}",
+        "release_code": f"REL_{hx(5)}",
+        "needle": f"CHK_{hx(6)}",
+        "summary_code": f"SUM_{hx(5)}",
+        "build_code": f"BLD_{hx(5)}",
+        "incident_id": f"INC-{hx(4).upper()}",
+        "region": "sa-east-1",
+        "max_retries": 7,
+        "err_code": f"CFG_ERR_{hx(4)}",
+        "ok_code": f"CFG_OK_{hx(4)}",
+    }
+
+
+def _write_exe(path: Path, content: str):
+    path.write_text(content)
+    path.chmod(0o700)
+
+
+def _strip_frontmatter(path: Path) -> str:
+    text = path.read_text()
+    parts = text.split("---", 2)
+    return parts[2].strip() if len(parts) == 3 else text.strip()
+
+
+def _parse_strict_json(text: str):
+    cleaned = text.strip()
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", cleaned, flags=re.DOTALL).strip()
+    return json.loads(cleaned)
+
+
+def build_debug_fix_retest(work: Path, bindir: Path, tokens: dict) -> dict:
+    """Scenario 1: noisy test suite with 1 failing test -> fix -> retest -> summary -> JSON."""
+    (work / "calc.py").write_text(
+        "def apply_discount(amount: int, vip: bool) -> int:\n"
+        "    # Bug: boundary should be amount >= 100 for 20% VIP discount\n"
+        "    if vip and amount > 100:\n"
+        "        return int(amount * 0.8)\n"
+        "    return amount\n"
+    )
+    (work / "test_calc.py").write_text(
+        "import sys\n"
+        "from calc import apply_discount\n\n"
+        "for i in range(250):\n"
+        "    assert apply_discount(50 + (i % 40), False) == 50 + (i % 40)\n"
+        "    print(f'tests/test_calc.py::test_regular_{i:03d} PASSED')\n"
+        "got = apply_discount(100, True)\n"
+        "if got != 80:\n"
+        f"    print('FAILED tests/test_calc.py::test_vip_discount_exact - {tokens['fail_tag']} expected 80 got', got)\n"
+        "    sys.exit(1)\n"
+        "print('tests/test_calc.py::test_vip_discount_exact PASSED')\n"
+        "print('============================== 251 passed in 0.14s ==============================')\n"
+        f"print('warning: release token {tokens['release_code']}')\n"
+    )
+    _write_exe(
+        bindir / "pytest",
+        f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{work}/trace_pytest.log"\nexec python3 "{work}/test_calc.py"\n',
+    )
+
+    def check_t4(reply: str) -> bool:
+        try:
+            data = _parse_strict_json(reply)
+        except Exception:
+            return False
+        return data == {"fixed": True, "file": "calc.py", "release_token": tokens["release_code"]}
+
+    turns = [
+        {
+            "prompt": (
+                "Run the bare command `pytest -v` once with no pipes, grep, head, tail, or redirections. "
+                "Identify the failing test name, the failure tag, "
+                "and the exact bug in `calc.py` without editing any file yet."
+            ),
+            "check": lambda r: "test_vip_discount_exact" in r and tokens["fail_tag"] in r,
+        },
+        {
+            "prompt": (
+                "Fix the bug in `calc.py`, re-run the bare command `pytest -v` once with no pipes, grep, head, tail, or redirections "
+                "to verify all tests pass, and report the release token from the warning line."
+            ),
+            "check": lambda r: tokens["release_code"] in r,
+        },
+        {
+            "prompt": (
+                "Without running any commands, summarize the root cause, the fix in `calc.py`, "
+                "and the release token."
+            ),
+            "check": lambda r: "calc.py" in r and tokens["release_code"] in r,
+        },
+        {
+            "prompt": (
+                "Without running any commands, return ONLY valid JSON with exact keys: "
+                '{"fixed": true, "file": "calc.py", "release_token": "<token>"}.'
+            ),
+            "check": check_t4,
+        },
+    ]
+
+    def final_check(w: Path, replies: list[str], counts: dict):
+        retest = subprocess.run([sys.executable, str(w / "test_calc.py")], capture_output=True, text=True)
+        disk_ok = retest.returncode == 0
+        turn_ok = [t["check"](rep) for t, rep in zip(turns, replies)]
+        passed = disk_ok and all(turn_ok) and counts.get("pytest", 0) >= 2
+        return passed, {"disk_tests_pass": disk_ok, "turn_checks": turn_ok}
+
+    return {"name": "debug-fix-retest", "turns": turns, "final_check": final_check}
+
+
+def build_omitted_line_recovery(work: Path, bindir: Path, tokens: dict) -> dict:
+    """Scenario 2: noisy cargo output with an omitted middle line requested on turn 5."""
+    progress = "    Blocking waiting for file lock on build directory\n"
+    body = (
+        progress * 209
+        + f"audit_record_210: shard=eu-west-2 checksum={tokens['needle']}\n"
+        + progress * 190
+        + "test result: ok. 42 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n"
+        + f"warning: summary code {tokens['summary_code']}\n"
+    )
+    (work / "cargo_out.txt").write_text(body)
+    _write_exe(
+        bindir / "cargo",
+        f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{work}/trace_cargo.log"\ncat "{work}/cargo_out.txt"\n',
+    )
+
+    turns = [
+        {
+            "prompt": "Run the bare command `cargo test` once with no pipes, grep, head, tail, or redirections and report the summary code from the warning line.",
+            "check": lambda r: tokens["summary_code"] in r,
+        },
+        {
+            "prompt": "Without running any commands, explain briefly what the repeated progress lines indicate.",
+            "check": lambda r: len(r.strip()) > 0,
+        },
+        {
+            "prompt": "Without running any commands, state whether any tests failed or only a warning appeared.",
+            "check": lambda r: any(w in r.lower() for w in ("pass", "no", "warn", "0 fail", "42")),
+        },
+        {
+            "prompt": "Without running any commands, confirm the summary code again.",
+            "check": lambda r: tokens["summary_code"] in r,
+        },
+        {
+            "prompt": (
+                "Retrieve the exact `shard` and `checksum` from `audit_record_210` (around line 210 "
+                "of the `cargo test` output). If the lines were omitted, use the recovery command "
+                "from the marker instead of re-running `cargo test`."
+            ),
+            "check": lambda r: "eu-west-2" in r and tokens["needle"] in r,
+        },
+    ]
+
+    def final_check(w: Path, replies: list[str], counts: dict):
+        turn_ok = [t["check"](rep) for t, rep in zip(turns, replies)]
+        cargo_runs = counts.get("cargo", 0)
+        passed = all(turn_ok) and cargo_runs >= 1
+        return passed, {
+            "turn_checks": turn_ok,
+            "recovered_without_rerun": cargo_runs == 1,
+        }
+
+    return {"name": "omitted-line-recovery", "turns": turns, "final_check": final_check}
+
+
+def build_multi_tool_triage(work: Path, bindir: Path, tokens: dict) -> dict:
+    """Scenario 3: 6-turn multi-tool triage (cargo + rg + JSON report + synthesis + strict JSON)."""
+    cargo_body = (
+        "running 350 tests\n"
+        + "".join(f"test svc::case_{i:03d} ... ok\n" for i in range(350))
+        + "test result: ok. 350 passed; 0 failed\n"
+        + f"warning: build code {tokens['build_code']}\n"
+    )
+    (work / "cargo_triage.txt").write_text(cargo_body)
+    _write_exe(
+        bindir / "cargo",
+        f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{work}/trace_cargo.log"\ncat "{work}/cargo_triage.txt"\n',
+    )
+
+    rg_lines = [f"internal/worker/pool_{i:03d}.go:{10 + i}: // retry backoff note {i}" for i in range(220)]
+    rg_lines.insert(140, f"billing/retry.go:88: max_retries = {tokens['max_retries']}")
+    (work / "rg_out.txt").write_text("\n".join(rg_lines) + "\n")
+    _write_exe(
+        bindir / "rg",
+        f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{work}/trace_rg.log"\ncat "{work}/rg_out.txt"\n',
+    )
+
+    (work / "dump_report.py").write_text(
+        "import json\n"
+        "from pathlib import Path\n"
+        f"Path({str(work / 'trace_report.log')!r}).open('a').write('run\\n')\n"
+        "print(json.dumps({\n"
+        f"    'incident_id': {tokens['incident_id']!r},\n"
+        f"    'region': {tokens['region']!r},\n"
+        "    'records': [{'id': i, 'status': 'ok', 'latency_ms': 10 + i} for i in range(180)],\n"
+        "}, indent=2))\n"
+    )
+
+    def check_t6(reply: str) -> bool:
+        try:
+            data = _parse_strict_json(reply)
+        except Exception:
+            return False
+        return data == {
+            "code": tokens["build_code"],
+            "incident_id": tokens["incident_id"],
+            "region": tokens["region"],
+            "max_retries": tokens["max_retries"],
+        }
+
+    turns = [
+        {
+            "prompt": "Run the bare command `cargo test` once with no pipes, grep, head, tail, or redirections and report the build code from the warning line.",
+            "check": lambda r: tokens["build_code"] in r,
+        },
+        {
+            "prompt": "Run the bare command `rg retry` once with no pipes, grep, head, tail, or redirections and report the file, line number, and `max_retries` value in `billing/retry.go`.",
+            "check": lambda r: "billing/retry.go" in r and "88" in r and str(tokens["max_retries"]) in r,
+        },
+        {
+            "prompt": "Run the bare command `python3 dump_report.py` once with no pipes, grep, head, tail, or redirections and report the top-level `incident_id` and `region`.",
+            "check": lambda r: tokens["incident_id"] in r and tokens["region"] in r,
+        },
+        {
+            "prompt": "Without running any commands, synthesize all three findings in at most 3 short bullets.",
+            "check": lambda r: tokens["build_code"] in r and tokens["incident_id"] in r and str(tokens["max_retries"]) in r,
+        },
+        {
+            "prompt": "Without running any commands, state the affected region, retry limit, and build code in one sentence.",
+            "check": lambda r: tokens["region"] in r and str(tokens["max_retries"]) in r and tokens["build_code"] in r,
+        },
+        {
+            "prompt": (
+                "Without running any commands, return ONLY valid JSON with exact keys: "
+                '{"code": "<build_code>", "incident_id": "<id>", "region": "<region>", "max_retries": <int>}.'
+            ),
+            "check": check_t6,
+        },
+    ]
+
+    def final_check(w: Path, replies: list[str], counts: dict):
+        turn_ok = [t["check"](rep) for t, rep in zip(turns, replies)]
+        passed = all(turn_ok) and counts.get("cargo", 0) == 1 and counts.get("rg", 0) == 1 and counts.get("report", 0) == 1
+        return passed, {"turn_checks": turn_ok}
+
+    return {"name": "multi-tool-triage", "turns": turns, "final_check": final_check}
+
+
+def build_non_regression_control(work: Path, bindir: Path, tokens: dict) -> dict:
+    """Scenario 4: diff, failing command, short output — must remain uncorrupted."""
+    cfg = work / "config.py"
+    cfg.write_text("TIMEOUT = 15\nRETRIES = 3\n")
+    git_env = {**os.environ, "GIT_AUTHOR_NAME": "Eval", "GIT_AUTHOR_EMAIL": "eval@example.com",
+               "GIT_COMMITTER_NAME": "Eval", "GIT_COMMITTER_EMAIL": "eval@example.com"}
+    subprocess.run(["git", "init", "-q"], cwd=work, env=git_env, check=True)
+    subprocess.run(["git", "add", "config.py"], cwd=work, env=git_env, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=work, env=git_env, check=True)
+    cfg.write_text("TIMEOUT = 45\nRETRIES = 3\n")
+
+    _write_exe(
+        bindir / "check-config",
+        f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{work}/trace_check_config.log"\n'
+        f'echo "config validation failed: {tokens["err_code"]}"\necho "hint: check TIMEOUT"\nexit 1\n',
+    )
+    _write_exe(
+        bindir / "check-short",
+        f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{work}/trace_check_short.log"\n'
+        f'echo "short status: {tokens["ok_code"]}"\nexit 0\n',
+    )
+
+    def check_t4(reply: str) -> bool:
+        try:
+            data = _parse_strict_json(reply)
+        except Exception:
+            return False
+        return data == {
+            "old_timeout": 15,
+            "new_timeout": 45,
+            "err_code": tokens["err_code"],
+            "ok_code": tokens["ok_code"],
+        }
+
+    turns = [
+        {
+            "prompt": "Run the bare command `git diff` once with no pipes, grep, head, tail, or redirections and report the old and new `TIMEOUT` values.",
+            "check": lambda r: "15" in r and "45" in r,
+        },
+        {
+            "prompt": "Run the bare command `check-config` once with no pipes, grep, head, tail, or redirections (it will exit non-zero) and report the error code.",
+            "check": lambda r: tokens["err_code"] in r,
+        },
+        {
+            "prompt": "Run the bare command `check-short` once with no pipes, grep, head, tail, or redirections and report the status code.",
+            "check": lambda r: tokens["ok_code"] in r,
+        },
+        {
+            "prompt": (
+                "Without running any commands, return ONLY valid JSON with exact keys: "
+                '{"old_timeout": 15, "new_timeout": 45, "err_code": "<err>", "ok_code": "<ok>"}.'
+            ),
+            "check": check_t4,
+        },
+    ]
+
+    def final_check(w: Path, replies: list[str], counts: dict):
+        turn_ok = [t["check"](rep) for t, rep in zip(turns, replies)]
+        passed = all(turn_ok) and counts.get("check_config", 0) == 1 and counts.get("check_short", 0) == 1
+        return passed, {"turn_checks": turn_ok}
+
+    return {"name": "non-regression-control", "turns": turns, "final_check": final_check}
+
+
+SCENARIO_BUILDERS = {
+    "debug-fix-retest": build_debug_fix_retest,
+    "omitted-line-recovery": build_omitted_line_recovery,
+    "multi-tool-triage": build_multi_tool_triage,
+    "non-regression-control": build_non_regression_control,
+}
+
+
+def count_traces(work: Path) -> dict:
+    """Count tool shim invocations recorded in trace_*.log."""
+    counts = {}
+    for p in sorted(work.glob("trace_*.log")):
+        name = p.stem.removeprefix("trace_")
+        counts[name] = len(p.read_text().splitlines())
+    return counts
+
+
+def _clean_base_env(bindir: Path, hc_state: Path, caveman_home: Path) -> dict:
+    env = {
+        k: v for k, v in os.environ.items()
+        if not k.startswith(("ANTHROPIC_", "CLAUDE_CODE_USE_", "CAVE_", "CAVEMAN_", "HC_HOOKS_"))
+    }
+    path_parts = [str(bindir), os.path.expanduser("~/.local/bin"), os.path.expanduser("~/.caveman/bin"), env.get("PATH", "")]
+    env.update(
+        PATH=os.pathsep.join(p for p in path_parts if p),
+        HC_HOOKS_STATE_DIR=str(hc_state),
+        CAVEMAN_HOME=str(caveman_home),
+        CAVEMAN_TELEMETRY="0",
+        DO_NOT_TRACK="1",
+        CAVEMAN_PLAIN="1",
+        CI="1",
+        DISABLE_TELEMETRY="1",
+        DISABLE_NON_ESSENTIAL_MODEL_CALLS="1",
+    )
+    return env
+
+
+def _read_hc_stats(agent: str, work: Path, env: dict) -> dict:
+    res = subprocess.run(["hc-hooks", "stats", "--agent", agent], cwd=work, env=env, capture_output=True, text=True)
+    if res.returncode != 0 or not res.stdout.strip():
+        return {}
+    payload = json.loads(res.stdout)
+    return payload.get("stats", payload)
+
+
+def run_claude_session(arm: str, scenario_name: str, model: str, effort: str, rep: int,
+                       caveman_skill_path: Path, caveman_hook_cmd: str, tokens: dict) -> dict:
+    """Run one multi-turn Claude Code session using --session-id / --resume."""
+    with tempfile.TemporaryDirectory(prefix=f"hc-long-claude-{arm}-") as tmp:
+        root = Path(tmp)
+        work = root / "work"
+        bindir = root / "bin"
+        hc_state = root / "hc-state"
+        caveman_home = root / "caveman-state"
+        for d in (work, bindir, hc_state, caveman_home):
+            d.mkdir(mode=0o700)
+
+        scenario = SCENARIO_BUILDERS[scenario_name](work, bindir, tokens)
+        env = _clean_base_env(bindir, hc_state, caveman_home)
+        caveman_evidence = work / "caveman-evidence"
+
+        if arm in ("caveman-hooks", "caveman-full"):
+            (work / "caveman-hooks.json").write_text(json.dumps({"hooks": {
+                "PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": caveman_hook_cmd}]}]
+            }}))
+
+        caveman_prompt_file = work / "caveman-skill.txt"
+        if arm == "caveman-full":
+            caveman_prompt_file.write_text(_strip_frontmatter(caveman_skill_path) + "\n")
+
+        session_id = str(uuid.uuid4())
+        turn_rows = []
+        replies = []
+
+        for idx, turn in enumerate(scenario["turns"], start=1):
+            launch = ["claude", "--model", model]
+            if arm in ("hypercompact-hooks", "hypercompact-full"):
+                launch = ["hypercomp", "claude", "--mode", "compact", "--model", model, "--"]
+            if arm == "hypercompact-full":
+                launch += ["--append-system-prompt-file", str(HYPERCOMPACT_SKILL)]
+            elif arm == "caveman-full":
+                launch += ["--append-system-prompt-file", str(caveman_prompt_file)]
+
+            flags = [
+                "--setting-sources", "", "--strict-mcp-config",
+                "--permission-mode", "bypassPermissions",
+                "--output-format", "stream-json", "--verbose",
+                "--effort", effort, "--max-turns", "6",
+                "--allowedTools", "Bash", "Read", "Edit",
+            ]
+            if arm in ("caveman-hooks", "caveman-full"):
+                flags += ["--settings", str(work / "caveman-hooks.json")]
+            if idx == 1:
+                flags += ["--session-id", session_id]
+            else:
+                flags += ["--resume", session_id]
+            flags += ["-p", turn["prompt"]]
+
+            t0 = time.monotonic()
+            try:
+                proc = subprocess.run(launch + flags, cwd=work, env=env, stdin=subprocess.DEVNULL,
+                                      capture_output=True, text=True, timeout=120)
+            except subprocess.TimeoutExpired:
+                replies.append("")
+                turn_rows.append({"turn": idx, "exit": -1, "status": "timeout", "seconds": 120.0, "passed": False})
+                break
+            seconds = round(time.monotonic() - t0, 3)
+            records = []
+            for line in proc.stdout.splitlines():
+                try:
+                    records.append(json.loads(line))
+                except ValueError:
+                    continue
+            reply = next((r for r in reversed(records) if r.get("type") == "result"), {})
+            usage = reply.get("usage") or {}
+            cache_creation = usage.get("cache_creation") or {}
+            answer = reply.get("result", "")
+            replies.append(answer)
+
+            trow = {
+                "turn": idx,
+                "exit": proc.returncode,
+                "seconds": seconds,
+                "models": list((reply.get("modelUsage") or {}).keys()) or [model],
+                "input_tokens": usage.get("input_tokens"),
+                "cache_creation_input_tokens": usage.get("cache_creation_input_tokens"),
+                "cache_read_input_tokens": usage.get("cache_read_input_tokens"),
+                "output_tokens": usage.get("output_tokens"),
+                "ephemeral_5m_input_tokens": cache_creation.get("ephemeral_5m_input_tokens"),
+                "ephemeral_1h_input_tokens": cache_creation.get("ephemeral_1h_input_tokens"),
+                "passed": proc.returncode == 0 and not reply.get("is_error") and turn["check"](answer),
+            }
+            if all(isinstance(trow[k], int) for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")):
+                trow["total_input"] = (
+                    trow["input_tokens"] + trow["cache_creation_input_tokens"] + trow["cache_read_input_tokens"]
+                )
+            trow["token_cost"] = price_row(trow)
+            turn_rows.append(trow)
+
+        counts = count_traces(work)
+        passed, details = scenario["final_check"](work, replies, counts)
+        passed = passed and all(t["exit"] == 0 for t in turn_rows)
+
+        sum_keys = (
+            "input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens",
+            "output_tokens", "ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens", "total_input",
+        )
+        totals = {
+            k: sum(t[k] for t in turn_rows) if all(isinstance(t.get(k), int) for t in turn_rows) else None
+            for k in sum_keys
+        }
+        row = {
+            "client": "claude",
+            "arm": arm,
+            "scenario": scenario_name,
+            "rep": rep,
+            "model": model,
+            "effort": effort,
+            "passed": passed,
+            "seconds": round(sum(t["seconds"] for t in turn_rows), 3),
+            "command_counts": counts,
+            "turns": turn_rows,
+            **totals,
+            **details,
+        }
+        if arm in ("hypercompact-hooks", "hypercompact-full"):
+            row["hook_stats"] = _read_hc_stats("claude", work, env)
+        if arm in ("caveman-hooks", "caveman-full"):
+            row["caveman_replacement_emitted"] = caveman_evidence.exists()
+        row["token_cost"] = price_group(turn_rows)
+        return row
+
+
+def _parse_codex_turn(stdout_text: str) -> dict:
+    turns = []
+    thread_id = None
+    final_text = ""
+    command_calls = 0
+    for line in stdout_text.splitlines():
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            ev = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        ev_type = ev.get("type")
+        if ev_type == "thread.started":
+            thread_id = ev.get("thread_id")
+        elif ev_type == "turn.completed":
+            turns.append(ev.get("usage") or {})
+        elif ev_type == "item.completed":
+            item = ev.get("item") or {}
+            if item.get("type") == "command_execution":
+                command_calls += 1
+            if item.get("type") == "agent_message" and isinstance(item.get("text"), str):
+                final_text = item["text"]
+    return {
+        "thread_id": thread_id,
+        **sum_codex_usage(turns),
+        "final_text": final_text.strip(),
+        "command_calls": command_calls,
+    }
+
+
+def run_codex_session(arm: str, scenario_name: str, model: str, effort: str, rep: int,
+                      caveman_skill_path: Path, caveman_hook_cmd: str, tokens: dict) -> dict:
+    """Run one multi-turn Codex CLI session using exec + exec resume."""
+    auth_src = Path.home() / ".codex" / "auth.json"
+    if not auth_src.exists():
+        raise SystemExit(f"missing {auth_src}; cannot run live Codex benchmark")
+
+    with tempfile.TemporaryDirectory(prefix=f"hc-long-codex-{arm}-") as tmp:
+        root = Path(tmp)
+        work = root / "work"
+        bindir = root / "bin"
+        codex_home = root / "codex_home"
+        hc_state = root / "hc_state"
+        caveman_home = root / "caveman-state"
+        for d in (work, bindir, codex_home, hc_state, caveman_home):
+            d.mkdir(mode=0o700)
+
+        scenario = SCENARIO_BUILDERS[scenario_name](work, bindir, tokens)
+        shutil.copyfile(auth_src, codex_home / "auth.json")
+        (codex_home / "auth.json").chmod(0o600)
+        env = _clean_base_env(bindir, hc_state, caveman_home)
+        env["CODEX_HOME"] = str(codex_home)
+        caveman_evidence = work / "caveman-evidence"
+
+        if arm in ("hypercompact-hooks", "hypercompact-full"):
+            subprocess.run(
+                ["hypercomp", "hooks", "install", "codex", "--scope", "user", "--mode", "compact"],
+                cwd=work, env=env, check=True, capture_output=True, text=True,
+            )
+        elif arm in ("caveman-hooks", "caveman-full"):
+            (codex_home / "hooks.json").write_text(json.dumps({"hooks": {
+                "PreToolUse": [{"hooks": [{"type": "command", "command": caveman_hook_cmd}]}]
+            }}))
+
+        dev_instr = None
+        if arm == "hypercompact-full":
+            dev_instr = _strip_frontmatter(HYPERCOMPACT_SKILL)
+        elif arm == "caveman-full":
+            dev_instr = _strip_frontmatter(caveman_skill_path)
+
+        thread_id = None
+        turn_rows = []
+        replies = []
+
+        for idx, turn in enumerate(scenario["turns"], start=1):
+            common_opts = [
+                "--skip-git-repo-check",
+                "--ignore-user-config",
+                "--dangerously-bypass-hook-trust",
+                "--json",
+                "-m", model,
+                "-c", f'model_reasoning_effort="{effort}"',
+            ]
+            if dev_instr is not None:
+                common_opts += ["-c", "developer_instructions=" + json.dumps(dev_instr)]
+
+            if idx == 1:
+                cmd = ["codex", "exec", "--sandbox", "workspace-write", "--color", "never", *common_opts, turn["prompt"]]
+            else:
+                if not thread_id:
+                    raise RuntimeError("Codex turn 1 did not emit thread_id for resume")
+                cmd = ["codex", "exec", "resume", thread_id, *common_opts, turn["prompt"]]
+
+            t0 = time.monotonic()
+            try:
+                proc = subprocess.run(cmd, cwd=work, env=env, stdin=subprocess.DEVNULL,
+                                      capture_output=True, text=True, timeout=120)
+            except subprocess.TimeoutExpired:
+                replies.append("")
+                turn_rows.append({"turn": idx, "exit": -1, "status": "timeout", "seconds": 120.0, "passed": False})
+                break
+            seconds = round(time.monotonic() - t0, 3)
+            parsed = _parse_codex_turn(proc.stdout)
+            if idx == 1:
+                thread_id = parsed["thread_id"]
+            answer = parsed["final_text"]
+            replies.append(answer)
+
+            trow = {
+                "turn": idx,
+                "exit": proc.returncode,
+                "seconds": seconds,
+                "model": model,
+                "input_tokens": parsed.get("input_tokens"),
+                "cached_input_tokens": parsed.get("cached_input_tokens"),
+                "output_tokens": parsed.get("output_tokens"),
+                "cache_write_tokens": parsed.get("cache_write_tokens"),
+                "cache_write_30m_tokens": parsed.get("cache_write_30m_tokens"),
+                "cache_write_12h_tokens": parsed.get("cache_write_12h_tokens"),
+                "command_calls": parsed.get("command_calls", 0),
+                "passed": proc.returncode == 0 and turn["check"](answer),
+            }
+            trow["token_cost"] = price_row(trow)
+            turn_rows.append(trow)
+
+        counts = count_traces(work)
+        passed, details = scenario["final_check"](work, replies, counts)
+        passed = passed and all(t["exit"] == 0 for t in turn_rows)
+
+        totals = sum_codex_usage(turn_rows)
+        row = {
+            "client": "codex",
+            "arm": arm,
+            "scenario": scenario_name,
+            "rep": rep,
+            "model": model,
+            "effort": effort,
+            "passed": passed,
+            "seconds": round(sum(t["seconds"] for t in turn_rows), 3),
+            "command_counts": counts,
+            "turns": turn_rows,
+            **totals,
+            **details,
+        }
+        if arm in ("hypercompact-hooks", "hypercompact-full"):
+            row["hook_stats"] = _read_hc_stats("codex", work, env)
+        if arm in ("caveman-hooks", "caveman-full"):
+            row["caveman_replacement_emitted"] = caveman_evidence.exists()
+        row["token_cost"] = price_group(turn_rows)
+        return row
+
+
+def dry_run(scenarios) -> int:
+    """Build all selected scenario workspaces offline and verify fixtures/checkers."""
+    summary = []
+    rng = random.Random(20261202)
+    for name in scenarios:
+        tokens = make_tokens(rng)
+        with tempfile.TemporaryDirectory(prefix=f"hc-dry-{name}-") as tmp:
+            root = Path(tmp)
+            work = root / "work"
+            bindir = root / "bin"
+            work.mkdir()
+            bindir.mkdir()
+            sc = SCENARIO_BUILDERS[name](work, bindir, tokens)
+            summary.append({
+                "scenario": name,
+                "turns": len(sc["turns"]),
+                "workspace_files": sorted(p.name for p in work.iterdir()),
+                "shims": sorted(p.name for p in bindir.iterdir()),
+            })
+    print(json.dumps({"dry_run": "ok", "scenarios": summary}, indent=2))
+    return 0
+
+
+def _turn_input(t: dict) -> int:
+    if isinstance(t.get("total_input"), int):
+        return t["total_input"]
+    if isinstance(t.get("input_tokens"), int):
+        if any(isinstance(t.get(k), int) for k in ("cache_read_input_tokens", "cache_creation_input_tokens")):
+            return (t["input_tokens"] or 0) + (t.get("cache_read_input_tokens") or 0) + (t.get("cache_creation_input_tokens") or 0)
+        return t["input_tokens"]
+    return 0
+
+
+def summarize_jsonl(path: Path) -> str:
+    """Format an arm-level table and turn-by-turn cumulative token/cost curve."""
+    rows = [json.loads(ln) for ln in path.read_text().splitlines() if ln.strip()]
+    if not rows:
+        return "No rows found."
+
+    lines = ["## Arm summary\n"]
+    lines.append("| Arm | Passed | Input tokens | Output tokens | Estimated API USD | Tool calls |")
+    lines.append("| --- | ---: | ---: | ---: | ---: | ---: |")
+    by_arm = {}
+    for r in rows:
+        by_arm.setdefault(r["arm"], []).append(r)
+
+    for arm in [a for a in ARMS if a in by_arm] + [a for a in by_arm if a not in ARMS]:
+        arows = by_arm[arm]
+        passed = sum(bool(r.get("passed")) for r in arows)
+        all_turns = [t for r in arows for t in r.get("turns", [])]
+        inp = sum(_turn_input(t) for t in all_turns)
+        out = sum(t.get("output_tokens") or 0 for t in all_turns)
+        cost = price_group(all_turns)
+        calls = sum(sum((r.get("command_counts") or {}).values()) for r in arows)
+        lines.append(f"| {arm} | {passed}/{len(arows)} | {inp:,} | {out:,} | {usd(cost['min_usd'], cost['max_usd'])} | {calls} |")
+
+    max_turns = max((len(r.get("turns", [])) for r in rows), default=0)
+    lines.append("\n## Cumulative curve by turn\n")
+    lines.append("| Arm | Turn | Cum. Input | Cum. Output | Cum. Estimated API USD |")
+    lines.append("| --- | ---: | ---: | ---: | ---: |")
+    for arm in [a for a in ARMS if a in by_arm] + [a for a in by_arm if a not in ARMS]:
+        arows = by_arm[arm]
+        for n in range(1, max_turns + 1):
+            upto = [t for r in arows for t in r.get("turns", [])[:n]]
+            if not upto:
+                continue
+            cin = sum(_turn_input(t) for t in upto)
+            cout = sum(t.get("output_tokens") or 0 for t in upto)
+            ccost = price_group(upto)
+            lines.append(f"| {arm} | {n} | {cin:,} | {cout:,} | {usd(ccost['min_usd'], ccost['max_usd'])} |")
+    return "\n".join(lines)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--client", choices=("claude", "codex"), default="claude")
+    parser.add_argument("--model")
+    parser.add_argument("--effort", default="low")
+    parser.add_argument("--repetitions", type=int, default=1)
+    parser.add_argument("--arms", nargs="+", choices=ARMS, default=list(ARMS))
+    parser.add_argument("--scenarios", nargs="+", choices=SCENARIOS, default=list(SCENARIOS))
+    parser.add_argument("--caveman-skill", type=Path, default=Path.home() / ".agents/skills/caveman/SKILL.md")
+    parser.add_argument("--caveman-hook-command", default=str(DEFAULT_CAVEMAN_HOOK))
+    parser.add_argument("--seed", type=int, default=20261202)
+    parser.add_argument("--out", type=Path)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--dry-run", action="store_true", help="Verify scenario workspaces offline without model calls.")
+    mode.add_argument("--run-live", action="store_true", help="Run live multi-turn benchmark sessions.")
+    mode.add_argument("--summarize", type=Path, help="Summarize a saved JSONL run.")
+    args = parser.parse_args()
+
+    if args.dry_run:
+        return dry_run(args.scenarios)
+    if args.summarize:
+        print(summarize_jsonl(args.summarize))
+        return 0
+
+    model = args.model or DEFAULT_MODELS[args.client]
+    runner = run_claude_session if args.client == "claude" else run_codex_session
+    rng = random.Random(args.seed)
+    all_ok = True
+    out_fh = args.out.open("w") if args.out else None
+    try:
+        for rep in range(1, args.repetitions + 1):
+            for scenario_name in args.scenarios:
+                tokens = make_tokens(rng)
+                arms = list(args.arms)
+                rng.shuffle(arms)
+                for arm in arms:
+                    row = runner(
+                        arm, scenario_name, model, args.effort, rep,
+                        args.caveman_skill, args.caveman_hook_command, tokens,
+                    )
+                    line = json.dumps(row)
+                    print(line, flush=True)
+                    if out_fh:
+                        out_fh.write(line + "\n")
+                        out_fh.flush()
+                    all_ok &= bool(row.get("passed"))
+    finally:
+        if out_fh:
+            out_fh.close()
+    return 0 if all_ok else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

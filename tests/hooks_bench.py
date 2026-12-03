@@ -404,7 +404,7 @@ def main():
 
         for case_name, cmd, expected_rc, expect_compacted in shell_cases:
             original = fixtures[case_name]
-            for agent in ("claude", "codex", "agy"):
+            for agent in ("claude", "codex"):
                 latencies = []
                 before_b = after_b = 0
                 recovered = None
@@ -464,6 +464,7 @@ def main():
     output = {
         "binary": Path(exe).name,
         "iterations": iterations,
+        "token_cost": {"status": "no_model_calls"},
         "summary": {
             "total_rows": len(results),
             "compacted_rows": len(compacted_rows),

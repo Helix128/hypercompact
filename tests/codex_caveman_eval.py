@@ -6,6 +6,7 @@ from collections import defaultdict
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+from math import isfinite
 import os
 from pathlib import Path
 import random
@@ -21,6 +22,8 @@ import sys
 import tempfile
 from threading import Thread
 import time
+
+from benchmark_costs import RATES, Rates, ordinary_codex_input, price_group, price_row, sum_codex_usage
 
 MODEL = "gpt-5.4"
 EFFORT = "low"
@@ -187,21 +190,6 @@ def parse_codex_jsonl(stdout):
     return last_msg, usage_turns, cmd_calls
 
 
-def sum_turn_usage(turns):
-    if not turns:
-        return {}
-    keys = ("input_tokens", "cached_input_tokens", "output_tokens")
-    totals = {}
-    for k in keys:
-        vals = [t.get(k) for t in turns]
-        totals[k] = sum(vals) if all(isinstance(v, int) for v in vals) else None
-    if totals["input_tokens"] is not None and totals["cached_input_tokens"] is not None:
-        totals["ordinary_input_tokens"] = max(0, totals["input_tokens"] - totals["cached_input_tokens"])
-    else:
-        totals["ordinary_input_tokens"] = None
-    return totals
-
-
 def run_trial(arm, case, work, env, model, effort, sandbox, simulated, expected):
     fx = fixture(case, expected)
     (work / "cargo-output").write_text(fx)
@@ -257,7 +245,6 @@ def run_trial(arm, case, work, env, model, effort, sandbox, simulated, expected)
     answer_ok = last_msg.strip() == expected
     passed = completed.returncode == 0 and invoked == 1 and answer_ok
 
-    usage = sum_turn_usage(turns)
     row = {
         "case": case,
         "eligible_case": case in ELIGIBLE_CASES,
@@ -273,11 +260,7 @@ def run_trial(arm, case, work, env, model, effort, sandbox, simulated, expected)
         "fixture_bytes": len(fx.encode()),
         "answer_correct": answer_ok,
         "passed": passed,
-        "input_tokens": usage.get("input_tokens"),
-        "ordinary_input_tokens": usage.get("ordinary_input_tokens"),
-        "cached_input_tokens": usage.get("cached_input_tokens"),
-        "cache_write_tokens": None,
-        "output_tokens": usage.get("output_tokens"),
+        **sum_codex_usage(turns),
         "reasoning_tokens": None,
     }
 
@@ -289,27 +272,35 @@ def run_trial(arm, case, work, env, model, effort, sandbox, simulated, expected)
             if st.returncode == 0:
                 counters = json.loads(st.stdout)
                 for k in ("eligible_tool_outputs", "projected_tool_outputs", "eligible_stdout_bytes",
-                          "presented_stdout_bytes", "input_tokens", "cached_input_tokens",
-                          "cache_write_tokens", "output_tokens", "reasoning_tokens", "api_attempts"):
+                          "presented_stdout_bytes", "reasoning_tokens", "api_attempts"):
                     if k in counters:
                         row[k] = counters[k]
-                if row.get("input_tokens") is not None and row.get("cached_input_tokens") is not None:
-                    ord_in = row["input_tokens"] - row["cached_input_tokens"] - (row.get("cache_write_tokens") or 0)
-                    row["ordinary_input_tokens"] = max(0, ord_in)
+                attempts = counters.get("api_attempts", 0)
+                if attempts:
+                    row["usage_incomplete"] = bool(counters.get("attempts_without_complete_token_totals"))
+                    for key in ("input_tokens", "cached_input_tokens", "output_tokens"):
+                        if key in counters:
+                            row[key] = counters[key]
+                    if counters.get("attempts_with_cache_write_tokens") == attempts:
+                        row["cache_write_tokens"] = counters.get("cache_write_tokens", 0)
+                    if counters.get("attempts_with_cache_write_ttls") == attempts:
+                        for key in ("cache_write_30m_tokens", "cache_write_12h_tokens"):
+                            row[key] = counters.get(key, 0)
 
     if arm == "wrap":
         row["caveman_local_route"] = (work / "local-route").exists()
 
+    row["ordinary_input_tokens"] = ordinary_codex_input(row)
     return row
 
 
-def summarize(path, in_price, cached_price, out_price):
+def summarize(path, prices=None):
     groups = defaultdict(list)
     for line in Path(path).read_text().splitlines():
         if not line.strip():
             continue
         row = json.loads(line)
-        bucket = "eligible" if row.get("eligible_case") else "control"
+        bucket = "eligible" if row.get("eligible_case", row.get("case") in ELIGIBLE_CASES) else "control"
         groups[(bucket, row["arm"])].append(row)
         groups[("all", row["arm"])].append(row)
 
@@ -319,16 +310,23 @@ def summarize(path, in_price, cached_price, out_price):
 
     for (bucket, arm), rows in sorted(groups.items()):
         passed = sum(1 for r in rows if r.get("passed"))
-        fx_bytes = sum(r["fixture_bytes"] for r in rows)
+        fx_bytes = sum_opt(rows, "fixture_bytes")
         ord_in = sum_opt(rows, "ordinary_input_tokens")
         cached = sum_opt(rows, "cached_input_tokens")
         out_tok = sum_opt(rows, "output_tokens")
         extra = sum(r.get("extra_calls", 0) for r in rows)
-        med_s = median([r["seconds"] for r in rows])
-        cost_per_solved = None
-        if passed > 0 and None not in (ord_in, cached, out_tok, in_price, cached_price, out_price):
-            total_cost = (ord_in * in_price + cached * cached_price + out_tok * out_price) / 1_000_000.0
-            cost_per_solved = round(total_cost / passed, 6)
+        times = [r["seconds"] for r in rows if r.get("seconds") is not None]
+        rates = None
+        if prices:
+            model = rows[0].get("model")
+            if all(row.get("model") == model for row in rows):
+                rates = Rates(*prices, RATES[model].writes if model in RATES else ())
+            else:
+                raise ValueError("Custom prices require one model per group")
+        cost = price_group(rows, rates)
+        per_solve = None
+        if passed and cost["priced_attempts"] == len(rows):
+            per_solve = [round(cost[key] / passed, 9) for key in ("min_usd", "max_usd")]
         print(json.dumps({
             "group": bucket,
             "arm": arm,
@@ -338,8 +336,10 @@ def summarize(path, in_price, cached_price, out_price):
             "cached_input_tokens": cached,
             "output_tokens": out_tok,
             "extra_calls": extra,
-            "median_seconds": round(med_s, 3),
-            "cost_per_solved_usd": cost_per_solved,
+            "median_seconds": round(median(times), 3) if times else None,
+            "token_cost": cost,
+            "cost_per_solved_usd": per_solve[0] if per_solve and per_solve[0] == per_solve[1] else None,
+            "cost_per_solved_range_usd": per_solve,
         }))
 
 
@@ -362,7 +362,12 @@ def main():
     args = parser.parse_args()
 
     if args.summarize:
-        summarize(args.summarize, args.input_price, args.cached_input_price, args.output_price)
+        prices = (args.input_price, args.cached_input_price, args.output_price)
+        if any(price is not None for price in prices) and any(
+            price is None or not isfinite(price) or price < 0 for price in prices
+        ):
+            parser.error("Provide all three nonnegative prices to override the standard rates")
+        summarize(args.summarize, prices if prices[0] is not None else None)
         return 0
 
     if args.run_live:
@@ -392,7 +397,7 @@ def main():
         repo_bin = repo_root / "bin"
         hc_bin = work / "hc-bin"
         hc_bin.mkdir()
-        if (repo_root / "hypercomp").exists() and (repo_bin / "hc-proxy").exists():
+        if not shutil.which("hc-proxy") and (repo_root / "hypercomp").exists() and (repo_bin / "hc-proxy").exists():
             (hc_bin / "hypercomp").symlink_to(repo_root / "hypercomp")
             (hc_bin / "hc-proxy").symlink_to(repo_bin / "hc-proxy")
         (work / "codex-home").mkdir(mode=0o700)
@@ -429,8 +434,10 @@ def main():
                         try:
                             row = run_trial(arm, case, work, env, args.model, args.effort, args.sandbox, args.simulated, expected)
                         except subprocess.TimeoutExpired:
-                            row = {"arm": arm, "case": case, "passed": False, "status": "timeout"}
+                            row = {"arm": arm, "case": case, "model": args.model,
+                                   "simulated": args.simulated, "passed": False, "status": "timeout"}
                         row["repeat"] = rep + 1
+                        row["token_cost"] = price_row(row)
                         print(json.dumps(row), flush=True)
                         success &= bool(row.get("passed")) and (arm != "wrap" or bool(row.get("caveman_local_route")))
             if "wrap" in arms:

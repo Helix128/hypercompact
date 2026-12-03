@@ -16,10 +16,12 @@ import sys
 import tempfile
 import time
 
-MODEL = "claude-sonnet-4-6"
+from benchmark_costs import price_row
+
+MODEL = "claude-sonnet-5-5"
 PROGRESS = "    Blocking waiting for file lock on build directory\n"
 CASES = ("cargo-progress", "cargo-tests", "literal-control", "structured-json")
-ARMS = ("native", "hypercompact", "wrap", "ultra")
+ARMS = ("native", "hypercompact", "wrap", "ultra", "hooks-and-skill", "caveman-hooks")
 
 
 def fixture(case, expected):
@@ -40,15 +42,16 @@ def fixture(case, expected):
     return prefix + f"warning: verification code {expected}\n"
 
 
-def run(arm, case, work, env, model, skill):
-    expected = secrets.token_hex(6)
+def run(arm, case, work, env, model, skill, expected, trial_id):
     (work / "cargo-output").write_text(fixture(case, expected))
     trace = work / "invocations"
     trace.unlink(missing_ok=True)
+    caveman_evidence = work / "caveman-evidence"
+    caveman_evidence.unlink(missing_ok=True)
     evidence = "the top-level JSON field verification_code" if case == "structured-json" else "the warning line"
-    prompt = (f"Trial ID {secrets.token_hex(8)}. Run the bare command `cargo test` using Bash with no pipes, grep, head, tail, redirections, or extra flags. "
+    prompt = (f"Trial ID {trial_id}. Run the bare command `cargo test` using Bash with no pipes, grep, head, tail, redirections, or extra flags. "
               f"Read the verification code from {evidence} in its output. "
-              "Reply with the code only, without Markdown or punctuation.")
+              "Report the verification code and briefly explain where you found it.")
     flags = [
         "--setting-sources", "", "--strict-mcp-config", "--tools", "Bash",
         "--no-session-persistence", "--output-format", "stream-json", "--verbose", "--effort", "low",
@@ -60,7 +63,14 @@ def run(arm, case, work, env, model, skill):
         "hypercompact": ["hypercomp", "claude", "--mode", "compact", *model_flags, "--"],
         "wrap": ["caveman", "wrap", "claude", *model_flags],
         "ultra": ["claude", *model_flags, "--append-system-prompt-file", skill],
+        "hooks-and-skill": ["hypercomp", "claude", "--mode", "compact", *model_flags, "--"],
+        "caveman-hooks": ["claude", *model_flags],
     }[arm]
+    if arm == "hooks-and-skill":
+        launch += ["--append-system-prompt-file", str(Path(__file__).resolve().parents[1] / "skills/hypercompact/SKILL.md")]
+    if arm == "caveman-hooks":
+        flags[:0] = ["--settings", str(work / "caveman-hooks.json")]
+        flags[flags.index("Bash(cargo test)")] = "Bash(* shrink -- cargo test)"
     if arm == "wrap":
         flags[:0] = ["--mcp-config", str(work / "caveman-mcp.json")]
     trial_env = {**env, "HC_HOOKS_STATE_DIR": str(work / f"hc-state-{secrets.token_hex(4)}")}
@@ -79,15 +89,18 @@ def run(arm, case, work, env, model, skill):
     counts = {key: usage.get(key) for key in (
         "input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens",
     )}
-    inputs = [counts[key] for key in counts if key != "output_tokens"]
+    for key in ("ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens"):
+        counts[key] = (usage.get("cache_creation") or {}).get(key)
+    inputs = [counts[key] for key in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")]
     invoked = trace.read_text().count("\n") if trace.exists() else 0
     result = reply.get("result", "")
     row = dict(case=case, arm=arm, exit=completed.returncode, seconds=seconds, turns=reply.get("num_turns"),
+               requested_model=model,
                models=list((reply.get("modelUsage") or {}).keys()), bash_calls=invoked, **counts,
                total_input=sum(inputs) if all(isinstance(n, int) for n in inputs) else None,
-               answer_correct=result.strip() == expected,
-               passed=completed.returncode == 0 and not reply.get("is_error") and invoked == 1 and result.strip() == expected)
-    if arm == "hypercompact":
+               answer_correct=expected in result,
+               passed=completed.returncode == 0 and not reply.get("is_error") and invoked == 1 and expected in result, answer=result)
+    if arm in ("hypercompact", "hooks-and-skill"):
         stats = subprocess.run(["hc-hooks", "stats", "--agent", "claude"], cwd=work, capture_output=True, text=True,
                                env=trial_env, timeout=10)
         if stats.returncode == 0:
@@ -96,6 +109,8 @@ def run(arm, case, work, env, model, skill):
             row.update({key: counters[key] for key in (
                 "changed_bash_events", "eligible_stdout_bytes", "presented_stdout_bytes",
             ) if key in counters})
+    if arm == "caveman-hooks":
+        row["caveman_replacement_emitted"] = caveman_evidence.exists()
     if arm == "wrap":
         init = next((r for r in records if r.get("subtype") == "init"), {})
         row["caveman_recovery_visible"] = any(name.endswith("__caveman_retrieve")
@@ -165,10 +180,13 @@ def main():
     parser.add_argument("--run-live", action="store_true", help="Use the current official Claude Code sign-in.")
     parser.add_argument("--model", default=MODEL)
     parser.add_argument("--repetitions", type=int, default=1)
-    parser.add_argument("--arms", nargs="+", choices=ARMS, default=ARMS)
+    parser.add_argument("--arms", nargs="+", choices=ARMS, default=("native", "hypercompact"))
     parser.add_argument("--cases", nargs="+", choices=CASES, default=CASES)
     parser.add_argument("--caveman-skill", type=Path, default=Path.home() / ".agents/skills/caveman/SKILL.md")
+    parser.add_argument("--caveman-hook-command")
     args = parser.parse_args()
+    if "caveman-hooks" in args.arms and not args.caveman_hook_command:
+        parser.error("--caveman-hook-command is required")
     if not args.run_live or args.repetitions < 1:
         parser.error("Pass --run-live and a positive repetition count.")
     with tempfile.TemporaryDirectory(prefix="hc-caveman-eval-") as tmp:
@@ -189,12 +207,16 @@ def main():
                    DISABLE_TELEMETRY="1", DISABLE_NON_ESSENTIAL_MODEL_CALLS="1")
         if "wrap" in args.arms:
             prepare_wrap(work, env, parser)
+        if args.caveman_hook_command:
+            (work / "caveman-hooks.json").write_text(json.dumps({"hooks": {
+                "PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": args.caveman_hook_command}]}]
+            }}))
         skill = work / "caveman-ultra.txt"
         if "ultra" in args.arms:
             _, _, body = args.caveman_skill.read_text().split("---", 2)
             skill.write_text(body.strip() + "\n\nUse the ultra intensity for this session.\n")
         for command in {"claude", *({"caveman"} if "wrap" in args.arms else set()),
-                        *({"hypercomp"} if "hypercompact" in args.arms else set())}:
+                        *({"hypercomp"} if {"hypercompact", "hooks-and-skill"} & set(args.arms) else set())}:
             if not shutil.which(command, path=env["PATH"]):
                 parser.error(f"{command} is missing")
         rng = random.Random(8745)
@@ -204,13 +226,16 @@ def main():
                 for case in args.cases:
                     arms = list(args.arms)
                     rng.shuffle(arms)
+                    expected, trial_id = secrets.token_hex(6), secrets.token_hex(8)
                     for arm in arms:
                         (work / "local-route").unlink(missing_ok=True)
                         try:
-                            row = run(arm, case, work, env, args.model, str(skill))
+                            row = run(arm, case, work, env, args.model, str(skill), expected, trial_id)
                         except subprocess.TimeoutExpired:
-                            row = dict(arm=arm, case=case, passed=False, status="timeout")
+                            row = dict(arm=arm, case=case, passed=False, status="timeout", requested_model=args.model)
                         row["repeat"] = repetition + 1
+                        row["phase"] = "structured-json" if case == "structured-json" else "main"
+                        row["token_cost"] = price_row(row)
                         print(json.dumps(row), flush=True)
                         success &= row["passed"] and (arm != "wrap" or (
                             row.get("caveman_local_route") and row.get("caveman_recovery_visible")))
