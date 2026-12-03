@@ -15,6 +15,9 @@ cd hypercompact
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
+Or install prebuilt binaries from [GitHub Releases](https://github.com/Helix128/hypercompact/releases) without Go using [scripts/install-release.sh](scripts/install-release.sh):
+`./scripts/install-release.sh` (supports `--dry-run`, `HYPERCOMPACT_VERSION`, and `HYPERCOMPACT_INSTALL_DIR`).
+
 Install the hooks once, then open your client as usual.
 
 | Client | Set up once | Start a session |
@@ -52,7 +55,7 @@ The hooks can shorten repetitive build output, passing test logs, search results
 
 ## Benchmarks
 
-In local tests, Hypercompact reduced compacted tool output by **62.51%** and recovered every original exactly. In single-command Claude comparisons, all tasks passed (`8/8`) and Hypercompact used **21.1% fewer input tokens** with Opus 5.5 and **21.5% fewer** with Sonnet 5.5. In 4–6 turn long sessions on Sonnet 5.5, Hypercompact cut total estimated API cost by **33.7%** (`$0.2214` vs. `$0.3340` native) and up to **53.7%** on 6-turn multi-tool triage. [See the results and trade-offs](docs/benchmark-costs.md).
+In local tests, Hypercompact reduced compacted tool output by **63.86%** and recovered every original exactly. In single-command Claude comparisons, all tasks passed (`8/8`) and Hypercompact used **21.1% fewer input tokens** with Opus 5.5 and **21.5% fewer** with Sonnet 5.5. In 4–6 turn long sessions on Sonnet 5.5, Hypercompact cut total estimated API cost by **34.1%** (`$0.2200` hooks + skill vs. `$0.3339` native) and up to **53.6%** on 6-turn multi-tool triage. [See the results and trade-offs](docs/benchmark-costs.md).
 
 ![Matched tool-output comparisons with task passes, input tokens and estimated API cost.](docs/assets/benchmark-tools.png)
 

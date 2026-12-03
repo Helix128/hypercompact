@@ -51,3 +51,5 @@ Start with the [published benchmark results](benchmark-costs.md) and their per-a
 Keep the fixture revision, prompts, verifier, command lines, arm order, and per-attempt data together. Record the platform and client versions when they affect reproduction. Publish repo-relative paths and synthetic inputs so someone else can use the record without your local catalog or state.
 
 Close each run with the question it answered, the evidence behind the decision, and one follow-up experiment. If a run stopped early or a field was unavailable, record where and why.
+
+For a deeper survey of provider-specific prefix/KV caching rules (Claude, OpenAI, Gemini) and 2025–2026 cache-aware compaction papers, see [Prompt compaction and provider cache research](cache-and-compaction-research.md).

@@ -78,34 +78,33 @@ Token prices are standard Claude API equivalents as of December 2, 2026. These r
 
 | Setup | Passed | Input tokens | Output tokens | Estimated API USD | Tool calls |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Native | 4/4 | 693,602 | 3,107 | $0.334020 | 8 |
-| Hypercompact hooks | 4/4 | 560,767 | 3,285 | $0.221362 | 8 |
-| Caveman shrink hook | 4/4 | 584,153 | 3,203 | $0.244074 | 8 |
-| Hypercompact hooks + skill | 4/4 | 595,295 | 2,615 | $0.222241 | 8 |
-| Caveman hooks + skill | 4/4 | 649,921 | 2,443 | $0.276969 | 8 |
+| Native | 4/4 | 694,269 | 3,061 | $0.333923 | 8 |
+| Hypercompact hooks | 4/4 | 561,448 | 3,468 | $0.223916 | 8 |
+| Caveman shrink hook | 4/4 | 583,964 | 3,173 | $0.243587 | 8 |
+| Hypercompact hooks + skill | 4/4 | 573,763 | 2,501 | $0.220017 | 8 |
+| Caveman hooks + skill | 4/4 | 650,980 | 2,673 | $0.280279 | 8 |
 
 ### Estimated API USD by scenario
 
 | Scenario | Native | Hypercompact hooks | Caveman shrink hook | Hypercompact hooks + skill | Caveman hooks + skill |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `debug-fix-retest` (4 turns) | $0.099345 | $0.078247 | **$0.056574** | $0.080090 | $0.063196 |
-| `omitted-line-recovery` (5 turns) | $0.072944 | **$0.044458** | $0.045818 | $0.044619 | $0.053430 |
-| `multi-tool-triage` (6 turns) | $0.120579 | $0.057482 | $0.100938 | **$0.055771** | $0.109364 |
-| `non-regression-control` (4 turns) | $0.041153 | $0.041175 | **$0.040744** | $0.041762 | $0.050979 |
+| `debug-fix-retest` (4 turns) | $0.098614 | $0.080339 | **$0.056216** | $0.075143 | $0.065846 |
+| `omitted-line-recovery` (5 turns) | $0.073327 | **$0.044171** | $0.045631 | $0.046288 | $0.054104 |
+| `multi-tool-triage` (6 turns) | $0.121046 | $0.057348 | $0.100505 | **$0.056170** | $0.109511 |
+| `non-regression-control` (4 turns) | **$0.040936** | $0.042058 | $0.041235 | $0.042416 | $0.050818 |
 
 [Per-attempt data](benchmarks/long-sonnet.jsonl)
 
 ## Local recovery
 
-The local suite feeds synthetic tool events to the Claude and Codex hooks and verifies that compacted output can be recovered byte for byte. Controls check that short output and failures are preserved. Across 31 test rows (25 compacted, 6 untouched controls), compacted output shrank by **62.51%** (`212,376` to `79,627` bytes) with **100%** exact recovery and **4.88 ms** median latency. This suite makes zero model calls. [Local results](benchmarks/hooks-local.json)
+The local suite feeds synthetic tool events to the Claude and Codex hooks and verifies that compacted output can be recovered byte for byte. Controls check that short output and failures are preserved, while noisy failing test suites fold passing lines without hiding errors. Across 31 test rows (27 compacted, 4 untouched controls), compacted output shrank by **63.86%** (`221,952` to `80,211` bytes) with **100%** exact recovery and **9.13 ms** median latency. This suite makes zero model calls. [Local results](benchmarks/hooks-local.json)
 
 ## Where each approach wins
 
-- **Multi-tool long sessions and overall session cost (Hypercompact):** In the 4-scenario Sonnet 5.5 suite, Hypercompact cut total estimated cost by **33.7%** (`$0.2214` hooks / `$0.2222` hooks + skill vs. `$0.3340` native), outperforming Caveman (`$0.2441` hooks / `$0.2770` hooks + skill). The widest gap appeared in `multi-tool-triage` (`$0.0558` vs. `$0.1009`), where Hypercompact compacted `cargo`, `rg`, and large JSON outputs together (`35,556` to `3,102` bytes) and amortized its concise skill prompt across 6 turns.
-- **Standalone response skills (Hypercompact):** Hypercompact's 188-word skill passed **8/8** on both Opus 5.5 and Sonnet 5.5 (vs. **7/8** for Caveman's skill), cut output tokens by **60.5%** on Opus and **38.6%** on Sonnet vs. native, and kept total cost below native on both models because its shorter instructions added far less input-token overhead.
-- **Lossless recovery and strict controls (Hypercompact):** In `omitted-line-recovery`, Hypercompact shrank a 21.7 KB log to 641 bytes and recovered line 210 via `hc-hooks show` without re-running `cargo`, while leaving `git diff`, failing checks, and short outputs untouched in `non-regression-control`.
-- **Single-command fixtures and failing-test debugging (Caveman):** Caveman's shrink hook achieved lower cost on single-command Claude benchmarks (`$0.1057` vs. `$0.1790` on Opus; `$0.0499` vs. `$0.0787` on Sonnet) and in `debug-fix-retest` (`$0.0566` vs. `$0.0782`). A primary reason is policy difference: `caveman shrink` also compresses noisy output from *failing* commands (such as Turn 1 of `pytest -v`), whereas Hypercompact intentionally preserves failed command output verbatim so error traces are never hidden.
-- **Raw output length when combining hooks + skill (Caveman):** `caveman-full` emitted slightly fewer output tokens overall (`2,443` vs. `2,615`), though its larger system-prompt overhead outweighed that saving in total API cost.
+- **Multi-tool long sessions and overall session cost (Hypercompact):** In the 4-scenario Sonnet 5.5 suite, Hypercompact cut total estimated cost by **34.1%** (`$0.2200` hooks + skill / `$0.2239` hooks vs. `$0.3339` native), outperforming Caveman (`$0.2436` hooks / `$0.2803` hooks + skill) and emitting the fewest output tokens overall (`2,501` vs. `2,673` for `caveman-full`). The widest gap appeared in `multi-tool-triage` (`$0.0562` vs. `$0.1005`), where Hypercompact compacted `cargo`, `rg`, and large JSON outputs together (`35,556` to `3,102` bytes) and amortized its concise skill prompt across 6 turns.
+- **Standalone response skills (Hypercompact):** Hypercompact's skill passed **8/8** on both Opus 5.5 and Sonnet 5.5 (vs. **7/8** for Caveman's skill), cut output tokens by **60.5%** on Opus and **38.6%** on Sonnet vs. native, and kept total cost below native on both models because its shorter instructions added far less input-token overhead.
+- **Lossless recovery and strict controls (Hypercompact):** In `omitted-line-recovery`, Hypercompact shrank a 21.7 KB log to 641 bytes and recovered line 210 via `hc-hooks show` without re-running `cargo`, while leaving `git diff`, short failures, and short outputs untouched in `non-regression-control`.
+- **Single-command fixtures and failing-test debugging (Caveman):** Caveman's shrink hook achieved lower cost on single-command Claude benchmarks (`$0.1057` vs. `$0.1790` on Opus; `$0.0499` vs. `$0.0787` on Sonnet) and in `debug-fix-retest` (`$0.0562` vs. `$0.0751` hooks + skill). On Claude Code, `PreToolUse` command rewrites apply before execution regardless of exit code, whereas `PostToolUse` hooks only run when a command exits `0` (failing commands fire `PostToolUseFailure`), so Caveman's `shrink` wrapper compressed Turn 1's failing `pytest -v` output while Hypercompact's `PostToolUse` hook only saw Turn 2's passing run.
 
 ## Reproduce
 
