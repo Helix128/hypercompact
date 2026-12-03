@@ -210,8 +210,8 @@ func TestExpandedEventsAcrossClaudeCodexAndAgy(t *testing.T) {
 	if err := claude.Handle("/usr/local/bin/hc-hooks", "compact", bytes.NewReader(ssIn), &out); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "hc-hooks show") {
-		t.Fatalf("expected SessionStart hint, got %s", out.String())
+	if !strings.Contains(out.String(), "hc-hooks show") || !strings.Contains(out.String(), "skill_search") {
+		t.Fatalf("expected SessionStart hint with recovery and skills guidance, got %s", out.String())
 	}
 
 	var mcpPayload strings.Builder

@@ -48,7 +48,8 @@ func CanonAbsDir(dir string) (string, bool) {
 	return c, true
 }
 
-const SessionRecoveryHint = "Hypercompact active: folded tool outputs include `hc-hooks show <id>` (or `--lines FIRST:LAST`) to recover exact originals."
+const SessionRecoveryHint = "Hypercompact active: folded tool outputs include `hc-hooks show <id>` (or `--lines FIRST:LAST`) to recover exact originals. " +
+	"For skills, use the hypercompact-skills MCP tools (`skill_search`, then `skill_open`; load their schemas via ToolSearch if deferred) to list, find and read skills instead of loading full bodies with the Skill tool or answering from the native skill list."
 
 func OpenSession(root, cwd, id, writer string, create bool) app.Open {
 	return func() (app.Handle, error) {
