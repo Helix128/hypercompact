@@ -3,9 +3,16 @@ package hooks
 import (
 	"errors"
 
+	"hypercompact/internal/domain/compact"
 	"hypercompact/internal/domain/policy"
 	"hypercompact/internal/domain/session"
+	"hypercompact/internal/domain/trajectory"
 )
+
+// RoutedHandle is an optional Handle capability for cost-policy-driven projection.
+type RoutedHandle interface {
+	ProjectRoutedWithPolicy(id, kind, original string, costPolicy compact.CostPolicy) (string, error)
+}
 
 type Handle interface {
 	ProjectAuto(string, string) (string, error)
@@ -20,6 +27,12 @@ type Open func() (Handle, error)
 
 // Project preserves the original output when state cannot be persisted.
 func Project(open Open, mode, id, kind, original string, failOpen bool) (string, error) {
+	return ProjectWithOptions(open, mode, id, kind, original, failOpen, false)
+}
+
+// ProjectWithOptions preserves the original output when state cannot be persisted,
+// optionally opting into cost-policy-driven codec routing when router is true.
+func ProjectWithOptions(open Open, mode, id, kind, original string, failOpen, router bool) (string, error) {
 	s, err := open()
 	if err != nil {
 		return original, err
@@ -27,7 +40,19 @@ func Project(open Open, mode, id, kind, original string, failOpen bool) (string,
 	defer s.Close()
 	result := original
 	if mode == "compact" {
-		if kind == "" {
+		if router {
+			if rh, ok := s.(RoutedHandle); ok {
+				routedKind := kind
+				if routedKind == "" {
+					routedKind = "auto"
+				}
+				result, err = rh.ProjectRoutedWithPolicy(id, routedKind, original, compact.DefaultCostPolicy())
+			} else if kind == "" {
+				result, err = s.ProjectAuto(id, original)
+			} else {
+				result, err = s.ProjectKind(id, kind, original)
+			}
+		} else if kind == "" {
 			result, err = s.ProjectAuto(id, original)
 		} else {
 			result, err = s.ProjectKind(id, kind, original)
@@ -51,9 +76,16 @@ func Project(open Open, mode, id, kind, original string, failOpen bool) (string,
 }
 
 func Event(open Open, event string) []string {
+	refs, _ := EventWithCheckpoint(open, event, false)
+	return refs
+}
+
+// EventWithCheckpoint records lifecycle events and, when router is true, builds
+// an anchored Checkpoint manifest on PreCompact and PostCompact.
+func EventWithCheckpoint(open Open, event string, router bool) ([]string, string) {
 	s, err := open()
 	if err != nil {
-		return nil
+		return nil, ""
 	}
 	defer s.Close()
 	_ = s.UpdateStats(func(v *session.Stats) {
@@ -66,11 +98,26 @@ func Event(open Open, event string) []string {
 			v.ToolFailures++
 		}
 	})
-	if event == "PostCompact" {
-		refs, _ := s.RecentRefs(8)
-		return refs
+	if event != "PreCompact" && event != "PostCompact" {
+		return nil, ""
 	}
-	return nil
+	refs, _ := s.RecentRefs(8)
+	if !router {
+		if event == "PostCompact" {
+			return refs, ""
+		}
+		return nil, ""
+	}
+	var manifest []string
+	for _, ref := range refs {
+		manifest = append(manifest, "hc-hooks show "+ref)
+	}
+	cp := trajectory.Checkpoint{
+		UserIntent:       "Preserve recoverable artifacts across compaction",
+		ArtifactManifest: manifest,
+		NextStep:         "Recover originals with hc-hooks show <REF_ID> as needed",
+	}
+	return refs, cp.Render()
 }
 
 func Report(open Open) (session.Stats, bool) {

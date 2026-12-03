@@ -47,6 +47,7 @@ Every compactor must keep the original output recoverable. Recovery recomputes t
 - [ ] Add tests for new non-trivial behavior and update the affected documentation.
 - [ ] Run the relevant Go checks and the smoke tests available in your environment.
 - [ ] Leave out secrets, session state and generated benchmark output, unless the change needs them.
+- [ ] Confirm any new third-party dependency or bundled asset is compatible with GPL-3.0.
 
 ---
 

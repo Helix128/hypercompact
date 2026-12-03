@@ -37,9 +37,10 @@ type rpcError struct {
 }
 
 type toolDef struct {
-	Name        string         `json:"name"`
-	Description string         `json:"description"`
-	InputSchema map[string]any `json:"inputSchema"`
+	Name        string          `json:"name"`
+	Description string          `json:"description"`
+	InputSchema map[string]any  `json:"inputSchema"`
+	Annotations map[string]bool `json:"annotations,omitempty"`
 }
 
 type toolCallParams struct {
@@ -57,8 +58,8 @@ type callToolResult struct {
 	IsError bool          `json:"isError,omitempty"`
 }
 
-// ServeStdio runs a newline-delimited JSON-RPC 2.0 MCP server exposing skill_search and skill_open.
-func ServeStdio(ctx context.Context, in io.Reader, out io.Writer, svc SkillService) error {
+// ServeStdio runs a newline-delimited JSON-RPC 2.0 MCP server exposing skills and optionally workspace evidence.
+func ServeStdio(ctx context.Context, in io.Reader, out io.Writer, svc SkillService, evidence OriginalReader) error {
 	scanner := bufio.NewScanner(in)
 	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 	enc := json.NewEncoder(out)
@@ -90,7 +91,7 @@ func ServeStdio(ctx context.Context, in io.Reader, out io.Writer, svc SkillServi
 			continue
 		}
 
-		resp := handleRequest(req, svc)
+		resp := handleRequest(req, svc, evidence)
 		if err := enc.Encode(resp); err != nil {
 			return err
 		}
@@ -98,7 +99,7 @@ func ServeStdio(ctx context.Context, in io.Reader, out io.Writer, svc SkillServi
 	return scanner.Err()
 }
 
-func handleRequest(req rpcRequest, svc SkillService) rpcResponse {
+func handleRequest(req rpcRequest, svc SkillService, evidence OriginalReader) rpcResponse {
 	resp := rpcResponse{
 		JSONRPC: "2.0",
 		ID:      req.ID,
@@ -119,58 +120,64 @@ func handleRequest(req rpcRequest, svc SkillService) rpcResponse {
 	case "ping":
 		resp.Result = map[string]any{}
 	case "tools/list":
-		resp.Result = map[string]any{
-			"tools": []toolDef{
-				{
-					Name:        "skill_search",
-					Description: "Search installed skills using full-body BM25 and return compact Level-1 module trees without loading full skill bodies.",
-					InputSchema: map[string]any{
-						"type": "object",
-						"properties": map[string]any{
-							"query": map[string]any{
-								"type":        "string",
-								"description": "Task or topic query to match against installed skills.",
-							},
-							"limit": map[string]any{
-								"type":        "integer",
-								"description": "Maximum number of matching skills to return (default 5).",
-							},
+		definitions := []toolDef{
+			{
+				Name:        "skill_search",
+				Description: "Search installed skills using full-body BM25 and return compact Level-1 module trees without loading full skill bodies.",
+				InputSchema: map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"query": map[string]any{
+							"type":        "string",
+							"description": "Task or topic query to match against installed skills.",
 						},
-						"required": []string{"query"},
+						"limit": map[string]any{
+							"type":        "integer",
+							"description": "Maximum number of matching skills to return (default 5).",
+						},
 					},
+					"required": []string{"query"},
 				},
-				{
-					Name:        "skill_open",
-					Description: "Load only the selected Level-2 module nodes from a skill (defaulting to overview + first 2 sections) plus remaining node outlines.",
-					InputSchema: map[string]any{
-						"type": "object",
-						"properties": map[string]any{
-							"skill": map[string]any{
-								"type":        "string",
-								"description": "Skill ID or name returned by skill_search.",
-							},
-							"nodes": map[string]any{
-								"type":        "array",
-								"items":       map[string]any{"type": "string"},
-								"description": "Specific node IDs to load. Omit to load overview + first 2 sections.",
-							},
-							"max_tokens": map[string]any{
-								"type":        "integer",
-								"description": "Optional token cap across loaded nodes.",
-							},
+			},
+			{
+				Name:        "skill_open",
+				Description: "Load only the selected Level-2 module nodes from a skill (defaulting to overview + first 2 sections) plus remaining node outlines.",
+				InputSchema: map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"skill": map[string]any{
+							"type":        "string",
+							"description": "Skill ID or name returned by skill_search.",
 						},
-						"required": []string{"skill"},
+						"nodes": map[string]any{
+							"type":        "array",
+							"items":       map[string]any{"type": "string"},
+							"description": "Specific node IDs to load. Omit to load overview + first 2 sections.",
+						},
+						"max_tokens": map[string]any{
+							"type":        "integer",
+							"description": "Optional token cap across loaded nodes.",
+						},
 					},
+					"required": []string{"skill"},
 				},
 			},
 		}
+		if evidence != nil {
+			definitions = append(definitions, evidenceTool())
+		}
+		resp.Result = map[string]any{"tools": definitions}
 	case "tools/call":
 		var params toolCallParams
 		if err := json.Unmarshal(req.Params, &params); err != nil {
 			resp.Error = &rpcError{Code: -32602, Message: "invalid tools/call params"}
 			return resp
 		}
-		resp.Result = callTool(params, svc)
+		if evidence != nil && params.Name == "artifact_evidence" {
+			resp.Result = callEvidence(params.Arguments, evidence)
+		} else {
+			resp.Result = callTool(params, svc)
+		}
 	default:
 		resp.Error = &rpcError{Code: -32601, Message: fmt.Sprintf("method not found: %s", req.Method)}
 	}

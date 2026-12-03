@@ -11,7 +11,7 @@
 
 | Command | Purpose |
 | --- | --- |
-| `hc-proxy run codex --profile api [--mode observe\|compact] [--model MODEL] [--session ID] [--upstream URL] [--api-key-env VAR] [--] [args...]` | Start the relay and point Codex at it. The default API mode is `observe`. |
+| `hc-proxy run codex --profile api [--mode observe\|compact] [--model MODEL] [--session ID] [--upstream URL] [--api-key-env VAR] [--router] [--] [args...]` | Start the relay and point Codex at it. The default API mode is `observe`; `--router` (or `HC_ROUTER=1`) opts into the experimental cost-aware router. |
 | `hc-proxy run codex --profile native -- [args...]` | Start Codex with its configured provider and authentication. |
 | `hc-proxy show ID [--lines FIRST:LAST] [--session ID]` | Recover the exact original or an inclusive line range. |
 | `hc-proxy stats [--session ID]` | Show request, output, byte, and provider token counters. |
@@ -34,9 +34,16 @@ Observe mode forwards the request body unchanged and records available usage. Co
 
 The relay saves each decision and any changed original before forwarding. Retries reuse the saved views, including when Codex sends `/v1/responses/compact`. Model mismatch, divergent transformed history, and loss of required state return HTTP 409 locally. The session holds up to 64 MiB and closed sessions expire after 24 hours. [Storage and credential handling](../SECURITY.md)
 
+When `--router` (or `HC_ROUTER=1`) is enabled in compact mode, the coordinator uses `NewWithRouter` to evaluate versioned `codec/v1/*` candidates with `CostPolicy` and `VerifyProtectedInvariants` (default OFF; legacy projections remain the default). `PressureTelemetry()` separates `ProviderPrefixMetrics` (prefix stability, cache writes, bust events) from `LocalStoreMetrics` (`LocalStoreReads`, `LocalStoreHits`, `LocalStoreBytesScanned`). [Adoption Decision Matrix](context-router-adoption.md)
+
 Run `hc-proxy show ID --session SESSION_ID` in the same workspace to recover a result. Use the output ID from the marker and the session ID printed when the relay starts.
 
 ---
+
+Use `hc-proxy facts <REF_ID>`, `hc-proxy search <REF_ID> QUERY`, and
+`hc-proxy around <REF_ID> QUERY --context 2` for progressive recovery.
+These commands use the same session selection as `hc-proxy show` and
+accept the [shared evidence options](hooks-cli.md#commands).
 
 ## Evaluation
 

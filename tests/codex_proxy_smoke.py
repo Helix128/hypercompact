@@ -231,6 +231,13 @@ def main():
                                        cwd=root / "work", env=base_env, capture_output=True, text=True, check=True)
             assert lines_res.stdout == LINE * 3, repr(lines_res.stdout)
 
+            evidence = subprocess.run(util_cmd("around", ref_id, "codex_sentinel_1",
+                                               "--context", "1", "--session", cmp_sid),
+                                      cwd=root / "work", env=base_env, capture_output=True, text=True, check=True)
+            assert json.loads(evidence.stdout) == {"matches": [{
+                "line": 151, "first": 150, "last": 151, "text": LINE + "warning: codex_sentinel_1\n",
+            }]}
+
             st = subprocess.run(util_cmd("stats", "--session", cmp_sid), cwd=root / "work", env=base_env,
                                 capture_output=True, text=True, check=True)
             cmp_stats = json.loads(st.stdout)

@@ -3,6 +3,7 @@ package fs
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -577,5 +578,107 @@ func TestExpiredMetadataRecreatesDeterministicSession(t *testing.T) {
 	}
 	if calls, err := recreated.KnownCalls(); err != nil || len(calls) != 0 {
 		t.Fatalf("recreated session retained calls: calls=%v err=%v", calls, err)
+	}
+}
+
+func BenchmarkFindByRef(b *testing.B) {
+	root := filepath.Join(b.TempDir(), "store")
+	workspace := b.TempDir()
+	original := strings.Repeat(cargoProgress, 2048) + "warning: keep exact\n"
+	refs := make([]string, 24)
+	for i := range refs {
+		s, err := OpenOrCreate(root, workspace, fmt.Sprintf("%032x", i+1), "codex|compact", "hc-hooks show")
+		if err != nil {
+			b.Fatal(err)
+		}
+		if _, err := s.Project("call", original); err != nil {
+			b.Fatal(err)
+		}
+		refs[i] = s.data.Decisions["call"].ID
+		if err := s.Close(); err != nil {
+			b.Fatal(err)
+		}
+	}
+	for _, i := range []int{0, len(refs) - 1} {
+		b.Run(fmt.Sprintf("session-%02d", i+1), func(b *testing.B) {
+			b.ReportAllocs()
+			for range b.N {
+				got, sid, err := FindByRef(root, workspace, refs[i])
+				if err != nil || got != original || sid != fmt.Sprintf("%032x", i+1) {
+					b.Fatalf("wrong artifact: session=%s, err=%v", sid, err)
+				}
+			}
+		})
+	}
+}
+
+func TestVersionedProjectionReopensAndKeepsOriginal(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "store")
+	workspace := t.TempDir()
+	s, sid, err := Create(root, workspace, "codex|compact")
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := strings.Repeat("src/generated/diagnostics/compiler_fixture.rs:10001:4: error[E0308]: expected u64, found u32\n", 100)
+	cost := func(c compact.Candidate) (compact.Costs, bool) {
+		switch c.Kind {
+		case "literal":
+			return compact.Costs{Text: compact.TokenCount{Tokens: 3600}}, true
+		case compact.DiagnosticsColumnarV1:
+			return compact.Costs{Text: compact.TokenCount{Tokens: 900}}, true
+		}
+		return compact.Costs{}, false
+	}
+	view, err := s.ProjectRouted("versioned", "auto", original, 1, cost)
+	if err != nil || !strings.Contains(view, "File: src/generated/diagnostics/compiler_fixture.rs") {
+		t.Fatalf("unexpected versioned view: %q, %v", view, err)
+	}
+	ref := s.data.Decisions["versioned"].ID
+	if s.data.Decisions["versioned"].Kind != compact.DiagnosticsColumnarV1 {
+		t.Fatalf("selected codec was not pinned: %q", s.data.Decisions["versioned"].Kind)
+	}
+	literal, err := s.ProjectRouted("literal", "auto", original, 3600, cost)
+	if err != nil || literal != original || s.data.Decisions["literal"].ID != "" {
+		t.Fatalf("unprofitable result did not stay literal: %v", err)
+	}
+	legacy, err := s.Project("legacy", strings.Repeat(cargoProgress, 150))
+	if err != nil || !strings.Contains(legacy, "recover:") {
+		t.Fatalf("expected legacy fold: %v", err)
+	}
+	if err := s.VerifyPersisted(); err != nil {
+		t.Fatalf("verify persisted decisions: %v", err)
+	}
+	legacyRef := s.data.Decisions["legacy"].ID
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = Open(root, workspace, sid, "codex|compact")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if got, err := s.ProjectRouted("literal", "auto", original, 1, cost); err != nil || got != original {
+		t.Fatalf("persisted literal decision drifted: %v", err)
+	}
+	for _, input := range []string{original, view} {
+		got, err := s.Project("versioned", input)
+		if err != nil || got != view {
+			t.Fatalf("replay drifted: %v", err)
+		}
+	}
+	if got, err := s.Show(ref); err != nil || got != original {
+		t.Fatalf("versioned recovery differs: %v", err)
+	}
+	if got, err := s.Show(legacyRef); err != nil || got != strings.Repeat(cargoProgress, 150) {
+		t.Fatalf("legacy recovery differs: %v", err)
+	}
+	unknown, err := s.ProjectKind("unknown", "codec/v99/future", original)
+	if err != nil || unknown != original || s.data.Decisions["unknown"].ID != "" {
+		t.Fatalf("unknown codec must remain literal: %v", err)
+	}
+	tampered := s.data.Decisions["versioned"]
+	tampered.Kind = "codec/v99/future"
+	if domain.VerifyDecision(tampered, "hc-hooks show") {
+		t.Fatal("unknown saved codec passed verification")
 	}
 }

@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"hypercompact/internal/domain/compact"
 	domain "hypercompact/internal/domain/session"
 )
 
@@ -388,53 +389,67 @@ type SessionSummary struct {
 	Stats     Stats     `json:"stats"`
 }
 
-// ListSessions returns non-expired sessions in root (filtered by workspace if non-empty).
-func ListSessions(root, workspace string) ([]SessionSummary, error) {
+// visitSessions opens each workspace-scoped session at most once, in ID order.
+// Returning false stops the walk after the current read-only handle is closed.
+func visitSessions(root, workspace string, visit func(string, *Store) bool) error {
 	p, err := filepath.Abs(root)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	resolved, err := filepath.EvalSymlinks(p)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil
+			return nil
 		}
-		return nil, err
+		return err
 	}
 	if resolved != p || privateDir(p) != nil {
-		return nil, errors.New("session root unavailable")
+		return errors.New("session root unavailable")
 	}
 	if workspace != "" {
 		workspace, err = canonical(workspace)
 		if err != nil {
-			return nil, err
+			return err
 		}
 	}
 	entries, err := os.ReadDir(p)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	var out []SessionSummary
+	if workspace == "" {
+		return nil
+	}
 	for _, entry := range entries {
 		if !entry.IsDir() || !identifier.MatchString(entry.Name()) {
 			continue
 		}
-		if workspace != "" {
-			s, err := OpenReadOnly(p, workspace, entry.Name())
-			if err != nil {
-				continue
-			}
-			out = append(out, SessionSummary{
-				ID:        entry.Name(),
-				Workspace: s.data.Workspace,
-				Writer:    s.data.Writer,
-				Expires:   s.data.Expires,
-				Stats:     s.data.Stats,
-			})
-			_ = s.Close()
+		s, err := OpenReadOnly(p, workspace, entry.Name())
+		if err != nil {
+			continue
+		}
+		more := visit(entry.Name(), s)
+		_ = s.Close()
+		if !more {
+			break
 		}
 	}
-	return out, nil
+	return nil
+}
+
+// ListSessions returns non-expired sessions in the given workspace.
+func ListSessions(root, workspace string) ([]SessionSummary, error) {
+	var out []SessionSummary
+	err := visitSessions(root, workspace, func(id string, s *Store) bool {
+		out = append(out, SessionSummary{
+			ID:        id,
+			Workspace: s.data.Workspace,
+			Writer:    s.data.Writer,
+			Expires:   s.data.Expires,
+			Stats:     s.data.Stats,
+		})
+		return true
+	})
+	return out, err
 }
 
 // FindByRef searches workspace-scoped sessions under root for a stored original reference ID.
@@ -442,23 +457,24 @@ func FindByRef(root, workspace, refID string) (string, string, error) {
 	if !identifier.MatchString(refID) {
 		return "", "", errors.New("invalid reference")
 	}
-	sessions, err := ListSessions(root, workspace)
+	var original, sessionID string
+	err := visitSessions(root, workspace, func(id string, s *Store) bool {
+		orig, err := s.Show(refID)
+		if err != nil {
+			return true
+		}
+		original, sessionID = orig, id
+		return false
+	})
 	if err != nil {
 		return "", "", err
 	}
-	for _, info := range sessions {
-		s, err := OpenReadOnly(root, workspace, info.ID)
-		if err != nil {
-			continue
-		}
-		orig, err := s.Show(refID)
-		_ = s.Close()
-		if err == nil {
-			return orig, info.ID, nil
-		}
+	if sessionID == "" {
+		return "", "", errors.New("reference unavailable")
 	}
-	return "", "", errors.New("reference unavailable")
+	return original, sessionID, nil
 }
+
 func Open(root, workspace, id, writer string) (*Store, error) {
 	if !identifier.MatchString(id) || (writer != "" && !validWriter(writer)) {
 		return nil, errors.New("invalid session")
@@ -704,22 +720,47 @@ func (s *Store) ProjectWeb(id, original string) (string, error) {
 
 // ProjectKind compacts one tool output using the specified compactor family.
 func (s *Store) ProjectKind(id, kind, original string) (string, error) {
-	out, err := s.projectBatchWithKind(map[string]string{id: original}, kind)
+	out, err := s.projectBatchWithKind(map[string]string{id: original}, kind, nil)
 	return out[id], err
 }
 
-func (s *Store) ProjectBatch(inputs map[string]string) (map[string]string, error) {
-	return s.projectBatchWithKind(inputs, "")
+// ProjectRouted opts into token-aware projection for pinned experimental codecs.
+func (s *Store) ProjectRouted(id, kind, original string, minimumSavings float64, cost func(compact.Candidate) (compact.Costs, bool)) (string, error) {
+	out, err := s.projectBatchWithKind(map[string]string{id: original}, kind, func(original, ref string) (string, string) {
+		return compact.SelectReplay(kind, original, ref, s.recoverCmd(), minimumSavings, cost)
+	})
+	return out[id], err
 }
 
-func (s *Store) projectBatchWithKind(inputs map[string]string, kind string) (map[string]string, error) {
+// ProjectRoutedWithPolicy opts into cost-policy-driven projection across approved codec/v1/* codecs.
+func (s *Store) ProjectRoutedWithPolicy(id, kind, original string, policy compact.CostPolicy) (string, error) {
+	out, err := s.ProjectBatchRoutedWithPolicy(map[string]string{id: original}, kind, policy)
+	return out[id], err
+}
+
+// ProjectBatchRoutedWithPolicy projects a batch of tool outputs using compact.CostPolicy.
+func (s *Store) ProjectBatchRoutedWithPolicy(inputs map[string]string, kind string, policy compact.CostPolicy) (map[string]string, error) {
+	approved := policy.Approved
+	if len(approved) == 0 {
+		approved = compact.AllCodecKindsV1()
+	}
+	return s.projectBatchWithKind(inputs, kind, func(original, ref string) (string, string) {
+		return compact.SelectReplayWithApproved(kind, original, ref, s.recoverCmd(), policy.MinimumSavings, approved, policy.Evaluate)
+	})
+}
+
+func (s *Store) ProjectBatch(inputs map[string]string) (map[string]string, error) {
+	return s.projectBatchWithKind(inputs, "", nil)
+}
+
+func (s *Store) projectBatchWithKind(inputs map[string]string, kind string, route func(string, string) (string, string)) (map[string]string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.checkWritable(); err != nil {
 		return nil, err
 	}
 	d := s.data
-	out, changed, err := domain.Project(&d, inputs, kind, s.recoverCmd(), randomID)
+	out, changed, err := domain.Project(&d, inputs, kind, s.recoverCmd(), randomID, route)
 	if err != nil {
 		return nil, err
 	}
@@ -752,13 +793,26 @@ func (s *Store) Show(id string) (string, error) {
 		return "", errors.New("invalid reference")
 	}
 	recCmd := s.recoverCmd()
+	s.data.Stats.LocalStoreReads++
+	var scanned int64
 	for _, v := range s.data.Decisions {
+		scanned += int64(len(v.Original))
 		if v.ID == id {
 			if !domain.VerifyDecision(v, recCmd) {
+				s.data.Stats.LocalStoreBytesScanned += scanned
 				return "", errors.New("session integrity failure")
+			}
+			s.data.Stats.LocalStoreHits++
+			s.data.Stats.LocalStoreBytesScanned += scanned
+			if !s.readOnly && s.data.Version == stateVersion {
+				_ = s.saveMetadata(s.data)
 			}
 			return v.Original, nil
 		}
+	}
+	s.data.Stats.LocalStoreBytesScanned += scanned
+	if !s.readOnly && s.data.Version == stateVersion {
+		_ = s.saveMetadata(s.data)
 	}
 	return "", errors.New("reference unavailable")
 }

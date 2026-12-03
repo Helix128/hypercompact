@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"hypercompact/internal/adapters/cli/evidencecli"
 	"hypercompact/internal/adapters/httpproxy"
 	"hypercompact/internal/adapters/protocol/responses"
 	session "hypercompact/internal/adapters/storage/fs"
@@ -23,8 +24,10 @@ import (
 
 const help = `hc-proxy — reversible local compaction relay for Codex CLI
   run codex [--profile native|api] [--mode observe|compact] [--model MODEL]
-            [--session ID] [--upstream URL] [--api-key-env VAR] [--] [codex args...]
+            [--session ID] [--upstream URL] [--api-key-env VAR] [--router] [--] [codex args...]
   show ID [--lines FIRST:LAST] [--session SESSION_ID]     recover original output
+  search|around ID [--session SESSION_ID] [options] [--] [QUERY]
+  facts ID [--session SESSION_ID]                         describe original output
   stats [--session SESSION_ID]                            show session counters
   report [--session SESSION_ID]                           report session or stdin Responses usage
   doctor [codex]                                          inspect Codex CLI, auth, and hook support
@@ -76,6 +79,10 @@ func Run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 		return runCmd(ctx, rest)
 	case "show":
 		return showCmd(rest, out)
+	case "search", "around", "facts":
+		return evidencecli.Run(verb, rest, out, false, func(ref, sid, _ string) (string, error) {
+			return readOriginal(ref, sid)
+		})
 	case "stats":
 		return statsCmd(rest, out)
 	case "report":
@@ -99,6 +106,7 @@ func runCmd(ctx context.Context, args []string) error {
 	sessID := f.String("session", "", "resume existing hc-proxy session ID")
 	upstream := f.String("upstream", httpproxy.DefaultUpstream, "upstream Responses API base URL")
 	apiKeyEnv := f.String("api-key-env", "OPENAI_API_KEY", "environment variable holding the upstream API key")
+	router := f.Bool("router", os.Getenv("HC_ROUTER") == "1", "opt into cost-aware context router (experimental)")
 	if err := f.Parse(args); err != nil {
 		return err
 	}
@@ -157,6 +165,7 @@ func runCmd(ctx context.Context, args []string) error {
 		APIKey:      apiKey,
 		Mode:        *mode,
 		Model:       *model,
+		Router:      *router,
 		Store:       store,
 	})
 	if err != nil {
@@ -352,12 +361,7 @@ func showCmd(args []string, out io.Writer) error {
 	if id == "" {
 		return errors.New("usage: hc-proxy show ID [--lines FIRST:LAST] [--session SESSION_ID]")
 	}
-	s, _, err := openSessionFlag(sessID)
-	if err != nil {
-		return err
-	}
-	defer s.Close()
-	v, err := s.Show(id)
+	v, err := readOriginal(id, sessID)
 	if err != nil {
 		return err
 	}
@@ -369,6 +373,15 @@ func showCmd(args []string, out io.Writer) error {
 	}
 	_, err = io.WriteString(out, v)
 	return err
+}
+
+func readOriginal(id, sessID string) (string, error) {
+	s, _, err := openSessionFlag(sessID)
+	if err != nil {
+		return "", err
+	}
+	defer s.Close()
+	return s.Show(id)
 }
 
 func statsCmd(args []string, out io.Writer) error {

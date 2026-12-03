@@ -12,6 +12,10 @@ import (
 
 // HandleCodex consumes Codex CLI lifecycle JSON and emits official hook responses.
 func Handle(selfBin, mode string, in io.Reader, out io.Writer) error {
+	return HandleWithRouter(selfBin, mode, false, in, out)
+}
+
+func HandleWithRouter(selfBin, mode string, router bool, in io.Reader, out io.Writer) error {
 	neutral := func() error { _, e := io.WriteString(out, "{}\n"); return e }
 	body, err := hookenv.ReadBounded(in)
 	if err != nil || strictjson.ValidateJSON(body) != nil {
@@ -49,7 +53,15 @@ func Handle(selfBin, mode string, in io.Reader, out io.Writer) error {
 		})
 	case "PreCompact", "PostCompact":
 		if root, err := hookenv.StateRootForAgent("codex"); err == nil {
-			app.Event(hookenv.OpenSession(root, ".", sid, "codex|"+mode, true), event.Event)
+			_, manifest := app.EventWithCheckpoint(hookenv.OpenSession(root, ".", sid, "codex|"+mode, true), event.Event, router)
+			if router && manifest != "" {
+				return json.NewEncoder(out).Encode(map[string]any{
+					"hookSpecificOutput": map[string]any{
+						"hookEventName":     event.Event,
+						"additionalContext": manifest,
+					},
+				})
+			}
 		}
 		return neutral()
 	case "PreToolUse":

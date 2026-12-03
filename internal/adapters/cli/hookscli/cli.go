@@ -11,6 +11,7 @@ import (
 	"strings"
 	"text/tabwriter"
 
+	"hypercompact/internal/adapters/cli/evidencecli"
 	"hypercompact/internal/adapters/hookenv"
 	"hypercompact/internal/adapters/installer"
 	"hypercompact/internal/adapters/protocol/agy"
@@ -31,10 +32,13 @@ Usage:
   hc-hooks uninstall <claude|codex|agy|all> [--scope user|project] [--dir PATH]
   hc-hooks doctor [--json]
   hc-hooks show <REF_ID> [--lines FIRST:LAST] [--session ID] [--agent claude|codex|agy]
+  hc-hooks search <REF_ID> [--regex|--related] [--kind diagnostics|paths|symbols] [--limit N] [--after LINE] [--] [QUERY]
+  hc-hooks around <REF_ID> [--context N] [search options] [--] [QUERY]
+  hc-hooks facts <REF_ID> [--session ID] [--agent claude|codex|agy]
   hc-hooks stats [--session ID] [--agent claude|codex|agy]
   hc-hooks sessions [--agent claude|codex|agy] [--json]
-  hc-hooks handle <claude|codex|agy> [--mode observe|compact]
-  hc-hooks exec --agent <codex|agy> --session ID --call-id ID [--mode observe|compact] [--merge-stderr] -- CMD [ARGS...]
+  hc-hooks handle <claude|codex|agy> [--mode observe|compact] [--router]
+  hc-hooks exec --agent <codex|agy> --session ID --call-id ID [--mode observe|compact] [--merge-stderr] [--router] -- CMD [ARGS...]
   hc-hooks skills <sync|list|search|tree|open|mcp|vault|unvault> ...
 `
 
@@ -59,6 +63,8 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer
 		return runner.Exec(rest, out, errOut)
 	case "show":
 		return showCmd(rest, out)
+	case "search", "around", "facts":
+		return evidencecli.Run(verb, rest, out, true, readOriginal)
 	case "stats":
 		return statsCmd(rest, out)
 	case "sessions":
@@ -244,6 +250,7 @@ func handleCmd(args []string, in io.Reader, out io.Writer) error {
 	}
 	f := flag.NewFlagSet("handle", flag.ContinueOnError)
 	mode := f.String("mode", "compact", "observe or compact")
+	router := f.Bool("router", os.Getenv("HC_ROUTER") == "1", "opt into cost-aware context router (experimental)")
 	if err := f.Parse(flagArgs); err != nil {
 		return err
 	}
@@ -256,9 +263,9 @@ func handleCmd(args []string, in io.Reader, out io.Writer) error {
 	}
 	switch target {
 	case "claude":
-		return claude.Handle(selfBin, *mode, in, out)
+		return claude.HandleWithRouter(selfBin, *mode, *router, in, out)
 	case "codex":
-		return codex.Handle(selfBin, *mode, in, out)
+		return codex.HandleWithRouter(selfBin, *mode, *router, in, out)
 	case "agy":
 		return agy.Handle(selfBin, *mode, in, out)
 	}
@@ -305,29 +312,7 @@ func showCmd(args []string, out io.Writer) error {
 	if refID == "" {
 		return errors.New("usage: hc-hooks show <REF_ID> [--lines FIRST:LAST] [--session ID] [--agent claude|codex|agy]")
 	}
-	agents := []string{"claude", "codex", "agy"}
-	if agent != "" {
-		if !policy.ValidAgent(agent) {
-			return fmt.Errorf("unknown agent %q", agent)
-		}
-		agents = []string{agent}
-	}
-	text, err := app.Show(agents, refID, sessID, func(a, ref, sid string) (string, error) {
-		root, err := hookenv.StateRootForAgent(a)
-		if err != nil {
-			return "", err
-		}
-		if sid == "" {
-			text, _, err := session.FindByRef(root, ".", ref)
-			return text, err
-		}
-		s, err := session.OpenReadOnly(root, ".", sid)
-		if err != nil {
-			return "", err
-		}
-		defer s.Close()
-		return s.Show(ref)
-	})
+	text, err := readOriginal(refID, sessID, agent)
 	if err != nil {
 		return err
 	}
@@ -340,6 +325,36 @@ func showCmd(args []string, out io.Writer) error {
 	}
 	_, err = io.WriteString(out, text)
 	return err
+}
+
+func readOriginal(refID, sessID, agent string) (string, error) {
+	return readWorkspaceOriginal(".", refID, sessID, agent)
+}
+
+func readWorkspaceOriginal(workspace, refID, sessID, agent string) (string, error) {
+	agents := []string{"claude", "codex", "agy"}
+	if agent != "" {
+		if !policy.ValidAgent(agent) {
+			return "", fmt.Errorf("unknown agent %q", agent)
+		}
+		agents = []string{agent}
+	}
+	return app.Show(agents, refID, sessID, func(a, ref, sid string) (string, error) {
+		root, err := hookenv.StateRootForAgent(a)
+		if err != nil {
+			return "", err
+		}
+		if sid == "" {
+			text, _, err := session.FindByRef(root, workspace, ref)
+			return text, err
+		}
+		s, err := session.OpenReadOnly(root, workspace, sid)
+		if err != nil {
+			return "", err
+		}
+		defer s.Close()
+		return s.Show(ref)
+	})
 }
 
 func statsCmd(args []string, out io.Writer) error {
