@@ -73,13 +73,18 @@ func Inspect(body []byte) (RequestInfo, error) {
 	return info, nil
 }
 
-// Prepare patches only the selected function_call_output.output string values,
-// preserving all other bytes (reasoning, encrypted_content, compaction, whitespace).
+// Prepare canonicalizes tool schemas and patches only the selected
+// function_call_output.output string values, preserving all other bytes
+// (reasoning, encrypted_content, compaction, whitespace).
 func Prepare(body []byte, replacements map[string]string) ([]byte, error) {
-	if len(replacements) == 0 {
-		return body, nil
+	canonicalBody, err := CanonicalizeTools(body)
+	if err != nil {
+		return nil, err
 	}
-	_, indexed, seenOutputs, err := inspectIndexed(body)
+	if len(replacements) == 0 {
+		return canonicalBody, nil
+	}
+	_, indexed, seenOutputs, err := inspectIndexed(canonicalBody)
 	if err != nil {
 		return nil, err
 	}
@@ -102,7 +107,7 @@ func Prepare(body []byte, replacements map[string]string) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		out.Write(body[cursor:item.outputVal.Start])
+		out.Write(canonicalBody[cursor:item.outputVal.Start])
 		out.Write(encoded)
 		cursor = item.outputVal.End
 		if out.Len() > MaxBytes {
@@ -115,9 +120,9 @@ func Prepare(body []byte, replacements map[string]string) ([]byte, error) {
 		}
 	}
 	if cursor == 0 {
-		return body, nil
+		return canonicalBody, nil
 	}
-	out.Write(body[cursor:])
+	out.Write(canonicalBody[cursor:])
 	if out.Len() > MaxBytes {
 		return nil, ErrDiverged
 	}

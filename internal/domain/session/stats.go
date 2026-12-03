@@ -21,6 +21,11 @@ type Stats struct {
 	ProjectedOutputs          int64   `json:"projected_tool_outputs,omitempty"`
 	InputTokens               int64   `json:"input_tokens,omitempty"`
 	CachedInputTokens         int64   `json:"cached_input_tokens,omitempty"`
+	CacheHitRatio             float64 `json:"cache_hit_ratio,omitempty"`
+	CacheBustAlerts           int64   `json:"cache_bust_alerts,omitempty"`
+	PrefixBelowFloorWarnings  int64   `json:"prefix_below_floor_warnings,omitempty"`
+	ToolBurstLookbackWarnings int64   `json:"tool_burst_lookback_warnings,omitempty"`
+	ConfigFlipWarnings        int64   `json:"config_flip_warnings,omitempty"`
 	CacheWriteTokens          int64   `json:"cache_write_tokens,omitempty"`
 	CacheWrite30mTokens       int64   `json:"cache_write_30m_tokens,omitempty"`
 	CacheWrite12hTokens       int64   `json:"cache_write_12h_tokens,omitempty"`

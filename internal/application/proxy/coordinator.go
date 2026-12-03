@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"encoding/json"
 	"sync"
 
 	"hypercompact/internal/domain/session"
@@ -36,8 +37,12 @@ type Coordinator struct {
 	mode        string
 	pinnedModel string
 
-	sessionMu   sync.Mutex
-	observeSeen map[string]bool
+	sessionMu         sync.Mutex
+	observeSeen       map[string]bool
+	lastCacheRatio    float64
+	hasCacheBaseline  bool
+	skipNextBustCheck bool
+	pinnedConfig      string
 }
 
 func New(store Store, codec Codec, mode, model string) *Coordinator {
@@ -85,6 +90,9 @@ func (r *Coordinator) PrepareOutbound(compactEndpoint bool, body []byte) ([]byte
 					v.AfterBytes += before
 				})
 			}
+			if !compactEndpoint {
+				r.checkOutboundCacheGuards(body, info)
+			}
 		}
 		return body, 0, "", ""
 	}
@@ -107,6 +115,9 @@ func (r *Coordinator) PrepareOutbound(compactEndpoint bool, body []byte) ([]byte
 	if info.PreviousResponseID != "" {
 		if r.store.HasTransformed() {
 			return nil, Conflict, "unsupported_stateful_history", "previous_response_id cannot be used after local compaction"
+		}
+		if !compactEndpoint {
+			r.checkOutboundCacheGuards(body, info)
 		}
 		return body, 0, "", ""
 	}
@@ -148,6 +159,7 @@ func (r *Coordinator) PrepareOutbound(compactEndpoint bool, body []byte) ([]byte
 		return priorBody, 0, "", ""
 	}
 	if !info.HasInputArray {
+		r.checkOutboundCacheGuards(priorBody, info)
 		return priorBody, 0, "", ""
 	}
 
@@ -220,7 +232,55 @@ func (r *Coordinator) PrepareOutbound(compactEndpoint bool, body []byte) ([]byte
 			v.AfterBytes += after
 		})
 	}
+	r.checkOutboundCacheGuards(outbound, info)
 	return outbound, 0, "", ""
+}
+
+type outboundConfigProbe struct {
+	Reasoning struct {
+		Effort string `json:"effort"`
+	} `json:"reasoning"`
+	Text struct {
+		Format struct {
+			Type string `json:"type"`
+		} `json:"format"`
+	} `json:"text"`
+}
+
+func extractConfigFingerprint(body []byte) string {
+	var probe outboundConfigProbe
+	if err := json.Unmarshal(body, &probe); err != nil {
+		return ""
+	}
+	if probe.Reasoning.Effort == "" && probe.Text.Format.Type == "" {
+		return ""
+	}
+	return probe.Reasoning.Effort + "|" + probe.Text.Format.Type
+}
+
+func (r *Coordinator) checkOutboundCacheGuards(body []byte, info RequestInfo) {
+	toolBurst := len(info.Results) > 20 && info.CompactionBoundary == ""
+	configFlip := false
+	if fp := extractConfigFingerprint(body); fp != "" {
+		if info.CompactionBoundary != "" {
+			r.pinnedConfig = fp
+		} else if r.pinnedConfig == "" {
+			r.pinnedConfig = fp
+		} else if fp != r.pinnedConfig {
+			configFlip = true
+			r.pinnedConfig = fp
+		}
+	}
+	if toolBurst || configFlip {
+		_ = r.store.UpdateStats(func(v *session.Stats) {
+			if toolBurst {
+				v.ToolBurstLookbackWarnings++
+			}
+			if configFlip {
+				v.ConfigFlipWarnings++
+			}
+		})
+	}
 }
 
 func (r *Coordinator) RecordResponse(compactEndpoint bool, parsed ParsedResponse) {
@@ -228,6 +288,20 @@ func (r *Coordinator) RecordResponse(compactEndpoint bool, parsed ParsedResponse
 	defer r.sessionMu.Unlock()
 
 	if parsed.UsagePresent {
+		bustDetected := false
+		belowFloor := false
+		if parsed.Usage.InputTokens != nil && *parsed.Usage.InputTokens > 0 && parsed.Usage.CachedInputTokens != nil {
+			turnRatio := float64(*parsed.Usage.CachedInputTokens) / float64(*parsed.Usage.InputTokens)
+			if r.hasCacheBaseline && !r.skipNextBustCheck && r.lastCacheRatio >= 0.50 && *parsed.Usage.InputTokens >= 1024 && turnRatio < 0.15 {
+				bustDetected = true
+			}
+			if *parsed.Usage.CachedInputTokens == 0 && *parsed.Usage.InputTokens < 1024 {
+				belowFloor = true
+			}
+			r.lastCacheRatio = turnRatio
+			r.hasCacheBaseline = true
+			r.skipNextBustCheck = false
+		}
 		_ = r.store.UpdateStats(func(v *session.Stats) {
 			if parsed.Usage.TotalTokens != nil {
 				v.Unmeasured--
@@ -238,6 +312,15 @@ func (r *Coordinator) RecordResponse(compactEndpoint bool, parsed ParsedResponse
 			}
 			if parsed.Usage.CachedInputTokens != nil {
 				v.CachedInputTokens += *parsed.Usage.CachedInputTokens
+			}
+			if v.InputTokens > 0 {
+				v.CacheHitRatio = float64(v.CachedInputTokens) / float64(v.InputTokens)
+			}
+			if bustDetected {
+				v.CacheBustAlerts++
+			}
+			if belowFloor {
+				v.PrefixBelowFloorWarnings++
 			}
 			if parsed.Usage.CacheWriteTokens != nil {
 				v.CacheWriteTokens += *parsed.Usage.CacheWriteTokens
@@ -264,6 +347,8 @@ func (r *Coordinator) RecordResponse(compactEndpoint bool, parsed ParsedResponse
 		if len(parsed.CompactedWindow) > 0 {
 			_ = r.store.RememberCompactedWindow(parsed.CompactedWindow)
 			_ = r.store.UpdateStats(func(v *session.Stats) { v.PostCompact++ })
+			r.skipNextBustCheck = true
+			r.hasCacheBaseline = false
 		}
 		return
 	}
@@ -274,6 +359,8 @@ func (r *Coordinator) RecordResponse(compactEndpoint bool, parsed ParsedResponse
 		if parsed.CompactionBoundary != "" {
 			_ = r.store.RememberBoundary(parsed.CompactionBoundary, nil)
 			_ = r.store.UpdateStats(func(v *session.Stats) { v.PostCompact++ })
+			r.skipNextBustCheck = true
+			r.hasCacheBaseline = false
 		}
 	}
 }
