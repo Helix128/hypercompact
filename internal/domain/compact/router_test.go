@@ -109,3 +109,20 @@ func TestRouterChargesCacheReadsAndWrites(t *testing.T) {
 		}
 	}
 }
+
+func TestTerseAndMicroCandidates(t *testing.T) {
+	const summary = "The test suite ran 248 tests successfully and 2 tests failed."
+	for _, original := range []string{summary + " Not 3.", summary + "\nFAIL auth.refresh expected 200 got 401"} {
+		if got := CandidatesWithMicro("test-summary", original, "ref", "", true); len(got) != 1 || got[0].Text != original {
+			t.Fatalf("summary codec dropped evidence: %+v", got)
+		}
+	}
+	got := CandidatesWithMicro("test-summary", summary, "ref", "", false)
+	if len(got) != 2 || !strings.HasPrefix(got[1].Text, "Tests: 248 passed, 2 failed.") {
+		t.Fatalf("unexpected terse result: %+v", got)
+	}
+	got = CandidatesWithMicro("test-summary", summary, "ref", "", true)
+	if len(got) != 3 || !strings.HasPrefix(got[2].Text, "T+248 T-2") || got[2].Dictionary == "" {
+		t.Fatalf("unexpected micro-language result: %+v", got)
+	}
+}

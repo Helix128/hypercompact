@@ -3,6 +3,7 @@ package compact
 import (
 	"fmt"
 	"math"
+	"regexp"
 )
 
 // Candidate is a deterministic representation. Verified means the generating
@@ -18,6 +19,11 @@ type Candidate struct {
 // Candidates evaluates representations in isolation from session replay.
 // The caller must persist the original and view before presenting a reference.
 func Candidates(kind, original, id, recoverCmd string) []Candidate {
+	return CandidatesWithMicro(kind, original, id, recoverCmd, false)
+}
+
+// CandidatesWithMicro evaluates representations with optional micro-v1 emission.
+func CandidatesWithMicro(kind, original, id, recoverCmd string, micro bool) []Candidate {
 	if recoverCmd == "" {
 		recoverCmd = defaultRecoverCmd
 	}
@@ -41,6 +47,15 @@ func Candidates(kind, original, id, recoverCmd string) []Candidate {
 	case "failing-test":
 		if mt, ok := mixedTestsView(original, id, recoverCmd, pointer); ok {
 			result = append(result, Candidate{Kind: MixedTestsV1, Text: mt, Recoverable: true, Verified: true})
+		}
+	case "test-summary":
+		counts := testSummary.FindStringSubmatch(original)
+		if counts != nil {
+			result = append(result, Candidate{Kind: "terse", Text: "Tests: " + counts[1] + " passed, " + counts[2] + " failed." + pointer, Recoverable: true, Verified: true})
+			if micro {
+				result = append(result, Candidate{Kind: "micro-v1", Text: "T+" + counts[1] + " T-" + counts[2] + pointer, Recoverable: true, Verified: true,
+					Dictionary: "Test summary v1. T+ followed by a decimal count means tests passed. T- followed by a decimal count means tests failed."})
+			}
 		}
 	case "", "auto":
 		if col, ok := diagnosticsColumnarView(original, pointer, true); ok {
@@ -66,6 +81,8 @@ func Candidates(kind, original, id, recoverCmd string) []Candidate {
 	}
 	return result
 }
+
+var testSummary = regexp.MustCompile(`^The test suite ran ([0-9]+) tests successfully and ([0-9]+) tests failed\.\n?$`)
 
 type TokenCount struct {
 	Tokens    int
