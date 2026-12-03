@@ -241,6 +241,12 @@ func (r *Coordinator) RecordResponse(compactEndpoint bool, parsed ParsedResponse
 			}
 			if parsed.Usage.CacheWriteTokens != nil {
 				v.CacheWriteTokens += *parsed.Usage.CacheWriteTokens
+				v.CacheWriteMeasurements++
+			}
+			if parsed.Usage.CacheWrite30mTokens != nil && parsed.Usage.CacheWrite12hTokens != nil {
+				v.CacheWrite30mTokens += *parsed.Usage.CacheWrite30mTokens
+				v.CacheWrite12hTokens += *parsed.Usage.CacheWrite12hTokens
+				v.CacheWriteTTLMeasurements++
 			}
 			if parsed.Usage.OutputTokens != nil {
 				v.OutputTokens += *parsed.Usage.OutputTokens

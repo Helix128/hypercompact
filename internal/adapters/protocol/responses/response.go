@@ -238,11 +238,17 @@ func parseUsageNode(u *strictjson.Value) Usage {
 	out.InputTokens = intPtr(u.Get("input_tokens"))
 	out.OutputTokens = intPtr(u.Get("output_tokens"))
 	out.TotalTokens = intPtr(u.Get("total_tokens"))
-	if details := u.Get("input_tokens_details"); details.Is('{') {
-		out.CachedInputTokens = intPtr(details.Get("cached_tokens"))
+	details := u.Get("input_tokens_details")
+	out.CachedInputTokens = intPtr(details.Get("cached_tokens"))
+	out.CacheWriteTokens = intPtr(details.Get("cache_write_tokens"))
+	if out.CacheWriteTokens == nil {
+		out.CacheWriteTokens = intPtr(u.Get("cache_write_tokens"))
 	}
-	out.CacheWriteTokens = intPtr(u.Get("cache_write_tokens"))
-	if wDetails := u.Get("cache_write_tokens_details"); wDetails.Is('{') {
+	wDetails := details.Get("cache_write_tokens_details")
+	if !wDetails.Is('{') {
+		wDetails = u.Get("cache_write_tokens_details")
+	}
+	if wDetails.Is('{') {
 		out.CacheWrite30mTokens = intPtr(wDetails.Get("ttl_30m_tokens"))
 		out.CacheWrite12hTokens = intPtr(wDetails.Get("ttl_12h_tokens"))
 	}

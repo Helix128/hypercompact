@@ -71,7 +71,13 @@ func TestRelayObserveAndAuthGuards(t *testing.T) {
 		seenBody, _ = io.ReadAll(r.Body)
 		w.Header().Set("Content-Type", "text/event-stream")
 		item := map[string]any{"id": "msg_1", "type": "message", "role": "assistant", "status": "completed", "content": []any{}}
-		_, _ = w.Write(ssePayload("resp_1", item, map[string]any{"input_tokens": 50, "output_tokens": 5, "total_tokens": 55}))
+		_, _ = w.Write(ssePayload("resp_1", item, map[string]any{
+			"input_tokens": 50, "output_tokens": 5, "total_tokens": 55,
+			"input_tokens_details": map[string]any{
+				"cached_tokens": 10, "cache_write_tokens": 30,
+				"cache_write_tokens_details": map[string]any{"ttl_30m_tokens": 30, "ttl_12h_tokens": 0},
+			},
+		}))
 	}))
 	defer up.Close()
 
@@ -101,7 +107,10 @@ func TestRelayObserveAndAuthGuards(t *testing.T) {
 	if seenAuth != "Bearer real-secret-key" || !bytes.Equal(seenBody, payload) {
 		t.Fatalf("observe altered request or auth: auth=%q", seenAuth)
 	}
-	if stats := store.Stats(); stats.Attempts != 1 || stats.MeasuredTokens != 55 {
+	stats := store.Stats()
+	if stats.Attempts != 1 || stats.MeasuredTokens != 55 ||
+		stats.CacheWriteMeasurements != 1 || stats.CacheWriteTTLMeasurements != 1 ||
+		stats.CacheWriteTokens != 30 || stats.CacheWrite30mTokens != 30 || stats.CacheWrite12hTokens != 0 {
 		t.Fatalf("unexpected stats: %+v", stats)
 	}
 }

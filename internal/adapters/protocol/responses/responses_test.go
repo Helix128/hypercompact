@@ -143,3 +143,29 @@ func TestParseSSEResponseAndPartial(t *testing.T) {
 		t.Fatalf("expected partial SSE without attributed calls, got %+v", partial)
 	}
 }
+
+func TestParseCacheWriteUsage(t *testing.T) {
+	parsed, err := ParseResponse([]byte(`{"status":"completed","usage":{
+		"input_tokens":1000,"output_tokens":20,"total_tokens":1020,
+		"input_tokens_details":{"cached_tokens":200,"cache_write_tokens":300,
+			"cache_write_tokens_details":{"ttl_30m_tokens":300,"ttl_12h_tokens":0}}
+	}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	usage := parsed.Usage
+	for _, check := range []struct {
+		name string
+		got  *int64
+		want int64
+	}{
+		{"ordinary input", usage.OrdinaryInputTokens, 500},
+		{"cache writes", usage.CacheWriteTokens, 300},
+		{"30m writes", usage.CacheWrite30mTokens, 300},
+		{"12h writes", usage.CacheWrite12hTokens, 0},
+	} {
+		if check.got == nil || *check.got != check.want {
+			t.Errorf("%s: expected %d in %+v", check.name, check.want, usage)
+		}
+	}
+}
