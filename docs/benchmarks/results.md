@@ -3,7 +3,7 @@
 These benchmarks test two separate parts of Hypercompact on Claude Opus 5.5 and Claude Sonnet 5.5: **tool-output hooks** (which shorten what the model reads from a command) and **response skills** (which keep what it writes concise), plus a multi-turn suite that combines both. Every suite compares against the unmodified native client on the exact same tasks, fixtures, and seeded order.
 
 > [!NOTE]
-> **Currency:** The local recovery suite ([hooks-local.json](hooks-local.json)) and 7-arm local matrix ([router-local-matrix.json](router-local-matrix.json)) were refreshed on the `v0.2.0` codebase (zero paid API calls). The live Claude Opus 5.5 and Sonnet 5.5 runs below are from December 2, 2026 (`v0.1.x` hooks); live paid runs for `--router` and the `artifact_evidence` MCP tool remain gated until separately authorized.
+> **Currency:** Live side-by-side **Native vs. Hypercompact `v0.1.7` vs. `v0.2.0` (`--router` & `artifact_evidence` MCP)** runs across Claude Opus 5.5, Claude Sonnet 5.5, and Codex CLI (`gpt-6.2-sol`) were added on December 3, 2026 ([v0.1.7 vs v0.2.0 results](#live-v017-vs-v020-comparison-december-3-2026)). The local recovery suite ([hooks-local.json](hooks-local.json)) and 7-arm local matrix ([router-local-matrix.json](router-local-matrix.json)) were also measured on `v0.2.0` (zero paid API calls). The historical Caveman comparison tables further below are from December 2, 2026 (`v0.1.x` hooks).
 
 ## How to read the results
 
@@ -13,7 +13,77 @@ Token prices use standard Claude API equivalents as of December 2, 2026 ([pricin
 - **Response skills:** Four tasks (an incident update, a developer diagnosis, an operator handoff, and a strict JSON reply) checked for key details and exact JSON formatting. Skill bodies are supplied directly as instructions, so these runs do not test client discovery.
 - **Long multi-turn sessions:** Four 4–6 turn scenarios on Claude Sonnet 5.5 with `--resume`: `debug-fix-retest` (failing pytest, edit `calc.py`, retest, JSON), `omitted-line-recovery` (21 KB Cargo log, follow-ups, recover line 210), `multi-tool-triage` (`cargo` + `rg` + JSON report, synthesis, JSON), and `non-regression-control` (`git diff` + failing check + short check, JSON).
 
-## Tool-output compaction
+## Live v0.1.7 vs. v0.2.0 comparison (December 3, 2026)
+
+![Hypercompact v0.1.7 vs v0.2.0 live comparison on Claude Opus 5.5 and Sonnet 5.5.](../assets/benchmark-v01-vs-v02.png)
+
+All `v0.1.7` vs. `v0.2.0` runs below used the official GitHub Release binaries side by side under identical seeds and tasks.
+
+### Single-command tool output (v0.1.7 vs. v0.2.0)
+
+**Claude Opus 5.5** ([per-attempt data](tools-opus-v02.jsonl)):
+
+| Setup | Passed | Input tokens | Output tokens | Estimated API USD |
+| --- | ---: | ---: | ---: | ---: |
+| Native | 8/8 | 108,738 | 1,556 | $0.335482 |
+| Hypercompact `v0.1.7` hooks | 8/8 | 85,301 | 1,952 | $0.202948 |
+| Hypercompact `v0.2.0` hooks | 8/8 | 85,284 | 2,197 | **$0.187049** |
+| Hypercompact `v0.1.7` hooks + skill | 8/8 | 94,293 | 1,816 | $0.206285 |
+| Hypercompact `v0.2.0` hooks + skill | 8/8 | 94,338 | 1,847 | $0.207561 |
+| Hypercompact `v0.2.0` `--router` | 8/8 | 89,889 | 1,849 | $0.237599 |
+
+**Claude Sonnet 5.5** ([per-attempt data](tools-sonnet-v02.jsonl)):
+
+| Setup | Passed | Input tokens | Output tokens | Estimated API USD |
+| --- | ---: | ---: | ---: | ---: |
+| Native | 8/8 | 109,454 | 1,114 | $0.163537 |
+| Hypercompact `v0.1.7` hooks | 8/8 | 86,073 | 1,447 | $0.096673 |
+| Hypercompact `v0.2.0` hooks | 8/8 | 86,025 | 1,392 | **$0.085498** |
+| Hypercompact `v0.1.7` hooks + skill | 8/8 | 95,020 | 1,280 | $0.097851 |
+| Hypercompact `v0.2.0` hooks + skill | 8/8 | 95,047 | 1,312 | $0.098392 |
+| Hypercompact `v0.2.0` `--router` | 8/8 | 90,615 | 1,242 | $0.112810 |
+
+### Response skills (v0.2.0)
+
+| Model | Setup | Passed | Input tokens | Output tokens | Estimated API USD | Data |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| Claude Opus 5.5 | Native | 8/8 | 24,818 | 3,219 | $0.102266 | [skills-opus-v02.jsonl](skills-opus-v02.jsonl) |
+| Claude Opus 5.5 | Hypercompact `v0.2.0` skill | 8/8 | 28,970 | 1,601 | **$0.098091** | [skills-opus-v02.jsonl](skills-opus-v02.jsonl) |
+| Claude Sonnet 5.5 | Native | 8/8 | 24,210 | 2,943 | $0.048039 | [skills-sonnet-v02.jsonl](skills-sonnet-v02.jsonl) |
+| Claude Sonnet 5.5 | Hypercompact `v0.2.0` skill | 8/8 | 28,322 | 2,256 | **$0.043550** | [skills-sonnet-v02.jsonl](skills-sonnet-v02.jsonl) |
+
+### Long multi-turn sessions — Claude Sonnet 5.5 (5 scenarios)
+
+Includes the new `v0.2.0` `unknown-query-recovery` scenario alongside `debug-fix-retest`, `omitted-line-recovery`, `multi-tool-triage`, and `non-regression-control` ([per-attempt data](long-sonnet-v02.jsonl)):
+
+| Setup | Passed | Input tokens | Output tokens | Estimated API USD | Tool calls | MCP calls |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Native | 3/5 | 785,412 | 4,064 | $0.380476 | 9 | 0 |
+| Hypercompact `v0.1.7` hooks | 4/5 | 659,492 | 3,839 | $0.244859 | 9 | 0 |
+| Hypercompact `v0.1.7` hooks + skill | 4/5 | 640,456 | 3,596 | $0.249460 | 9 | 0 |
+| Hypercompact `v0.2.0` hooks\* | 3/5 | 508,464 | 2,547 | $0.184451 | 8 | 0 |
+| Hypercompact `v0.2.0` hooks + skill | 4/5 | 639,132 | 3,206 | $0.244082 | 9 | 0 |
+| Hypercompact `v0.2.0` + MCP | 4/5 | 639,378 | 3,888 | **$0.242039** | 9 | 0 |
+| Hypercompact `v0.2.0` `--router` | 4/5 | 723,369 | 3,691 | $0.295123 | 9 | 0 |
+
+\*`hc-v0.2.0-hooks` timed out on one turn of `debug-fix-retest` (usage incomplete for that turn); it passed the other 3 non-`unknown-query-recovery` scenarios. At `--effort low`, `unknown-query-recovery` failed across all 7 arms (including `native`), and the model did not invoke `artifact_evidence` (`MCP calls = 0`). `--router` passed 4/5 but cost more (`$0.295123`) than default `v0.2.0` (`$0.244082`), confirming why it stays opt-in.
+
+### Long multi-turn sessions — Codex CLI (`gpt-6.2-sol`, 5 scenarios)
+
+Measured across the same 5 scenarios on Codex CLI (`gpt-6.2-sol`, `--effort low`; [per-attempt data](long-codex-v02.jsonl)):
+
+| Setup | Passed | Input tokens | Output tokens | Estimated API USD | Tool calls | MCP calls |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Native | 2/5 | 3,734,560 | 5,468 | $1.331972–$2.950640 | 4 | 0 |
+| Hypercompact `v0.1.7` hooks | 2/5 | 3,486,664 | 4,983 | **$1.139215–$2.486113** | 4 | 0 |
+| Hypercompact `v0.2.0` hooks | 2/5 | 3,525,619 | 4,693 | $1.262392–$2.798929 | 4 | 0 |
+| Hypercompact `v0.2.0` hooks + skill | 2/5 | 3,560,449 | 4,474 | $1.195769–$2.628227 | 4 | 0 |
+| Hypercompact `v0.2.0` + MCP | 2/5 | 3,708,745 | 5,005 | $1.145210–$2.464889 | 4 | 0 |
+| Hypercompact `v0.2.0` `--router` | 1/5 | 3,616,609 | 4,845 | $1.123722–$2.426691 | 4 | 0 |
+
+All default `v0.1.7` and `v0.2.0` arms matched `native`'s 2/5 pass rate (`omitted-line-recovery` and `unknown-query-recovery`), with `hc-v0.2.0-mcp` cutting estimated cost by ~14.0%–16.5% vs. `native`, whereas `--router` dropped to 1/5 by failing `unknown-query-recovery`.
+
+## Tool-output compaction (December 2, 2026 vs. Caveman)
 
 ![Matched tools comparisons with task passes, tokens and estimated API cost.](../assets/benchmark-tools.png)
 

@@ -87,12 +87,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("client", choices=["claude", "codex"])
     parser.add_argument("model")
-    parser.add_argument("caveman_skill", type=Path)
+    parser.add_argument("caveman_skill", type=Path, nargs="?", default=None)
     parser.add_argument("--repetitions", type=int, default=2)
     args = parser.parse_args()
     skills = {"native": ""}
-    for arm, file in (("hypercompact-skill", ROOT / "skills/hypercompact/SKILL.md"),
-                      ("caveman-skill", args.caveman_skill)):
+    skill_pairs = [("hypercompact-skill", ROOT / "skills/hypercompact/SKILL.md")]
+    if args.caveman_skill is not None:
+        skill_pairs.append(("caveman-skill", args.caveman_skill))
+    for arm, file in skill_pairs:
         skills[arm] = file.read_text().split("---", 2)[2].strip()
     rng = random.Random(8745)
     with tempfile.TemporaryDirectory(prefix="hc-skill-eval-") as tmp:

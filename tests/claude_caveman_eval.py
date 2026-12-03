@@ -54,8 +54,9 @@ def run(arm, case, work, env, model, skill, expected, trial_id):
               "Report the verification code and briefly explain where you found it.")
     flags = [
         "--setting-sources", "", "--strict-mcp-config", "--tools", "Bash",
+        "--permission-mode", "bypassPermissions",
         "--no-session-persistence", "--output-format", "stream-json", "--verbose", "--effort", "low",
-        "--max-turns", "4", "--allowedTools", "Bash(cargo test)", "-p", prompt,
+        "--max-turns", "4", "--allowedTools", "Bash", "-p", prompt,
     ]
     model_flags = ["--model", model]
     launch = {
@@ -70,7 +71,6 @@ def run(arm, case, work, env, model, skill, expected, trial_id):
         launch += ["--append-system-prompt-file", str(Path(__file__).resolve().parents[1] / "skills/hypercompact/SKILL.md")]
     if arm == "caveman-hooks":
         flags[:0] = ["--settings", str(work / "caveman-hooks.json")]
-        flags[flags.index("Bash(cargo test)")] = "Bash(* shrink -- cargo test)"
     if arm == "wrap":
         flags[:0] = ["--mcp-config", str(work / "caveman-mcp.json")]
     trial_env = {**env, "HC_HOOKS_STATE_DIR": str(work / f"hc-state-{secrets.token_hex(4)}")}
