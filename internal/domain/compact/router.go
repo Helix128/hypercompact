@@ -58,6 +58,12 @@ func Candidates(kind, original, id, recoverCmd string) []Candidate {
 		if pp, ok := pathPrefixView(original, pointer); ok {
 			result = append(result, Candidate{Kind: PathPrefixV1, Text: pp, Recoverable: true, Verified: true})
 		}
+		if frames, _ := Replay(StackFrameRangesV1, original, id, recoverCmd); frames != original {
+			result = append(result, Candidate{Kind: "stack-frame-ranges", Text: frames, Recoverable: true, Verified: true})
+			if annotated, _ := Replay(StackOffsetExceptionsV1, original, id, recoverCmd); annotated != frames {
+				result = append(result, Candidate{Kind: "stack-offset-exceptions", Text: annotated, Recoverable: true, Verified: true})
+			}
+		}
 	}
 	for i := 1; i < len(result); i++ {
 		if result[i].Verified {

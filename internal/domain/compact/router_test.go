@@ -109,3 +109,47 @@ func TestRouterChargesCacheReadsAndWrites(t *testing.T) {
 		}
 	}
 }
+
+func TestStackCandidateCopiesNonidenticalFrames(t *testing.T) {
+	const panicLine = "panic: 17 ms must not be exceeded\n"
+	const frame = "example.(*worker).run(0x1)\n\t/src/worker.go:381 +0x17\n"
+	neighbor := strings.Replace(frame, "+0x17", "+0x18", 1)
+	const tail = "created by example.main in goroutine 1\n\t/src/main.go:19 +0x90\n"
+	original := panicLine + strings.Repeat(frame, 5) + neighbor + frame + tail
+	want := panicLine + frame + "[frame occurs 5 times in original lines 2:11]\n" +
+		neighbor + frame + tail + "[recover]"
+	if got := repeatStackFramesV1(original, "[recover]"); got != want {
+		t.Fatalf("unexpected stack view: %q", got)
+	}
+}
+
+func TestStackOffsetCandidateRequiresAdjacentMatchingFrames(t *testing.T) {
+	const head = "fatal error: pool stopped\n"
+	const frame = "pool.tick(0x2)\n\t/srv/pool.go:716 +0x7f\n"
+	const label = "[Different instruction offset at /srv/pool.go:716: 0x2a]\n"
+	changed := strings.Replace(frame, "+0x7f", "+0x2a", 1)
+	for _, tc := range []struct {
+		middle string
+		want   bool
+	}{
+		{changed, true},
+		{"goroutine 2 [running]:\n" + changed, false},
+		{strings.Replace(changed, "tick(0x2)", "tick(0x8)", 1), false},
+		{strings.Replace(changed, "pool.go:716", "pool.go:719", 1), false},
+	} {
+		original := head + strings.Repeat(frame, 8) + tc.middle + strings.Repeat(frame, 8)
+		pinned, _ := Replay(StackFrameRangesV1, original, "ref", "")
+		found := false
+		for _, c := range Candidates("auto", original, "ref", "") {
+			if c.Kind == "stack-offset-exceptions" {
+				found = true
+				if strings.Count(c.Text, label) != 1 || strings.Replace(c.Text, label, "", 1) != pinned {
+					t.Fatalf("annotation modified pinned evidence: %q", c.Text)
+				}
+			}
+		}
+		if found != tc.want {
+			t.Fatalf("annotation for %q: got %v, want %v", tc.middle, found, tc.want)
+		}
+	}
+}
