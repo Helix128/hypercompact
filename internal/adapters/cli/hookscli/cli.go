@@ -27,7 +27,7 @@ const help = `hc-hooks — official lifecycle hooks CLI for Claude Code, Codex C
 
 Usage:
   hc-hooks status [--scope user|project] [--dir PATH] [--json]
-  hc-hooks install <claude|codex|agy|all> [--scope user|project] [--dir PATH] [--mode observe|compact]
+  hc-hooks install [claude|codex|agy|all] [--scope user|project] [--dir PATH] [--mode observe|compact] [--skill] [--tui]
   hc-hooks uninstall <claude|codex|agy|all> [--scope user|project] [--dir PATH]
   hc-hooks doctor [--json]
   hc-hooks show <REF_ID> [--lines FIRST:LAST] [--session ID] [--agent claude|codex|agy]
@@ -120,7 +120,7 @@ func statusCmd(args []string, out io.Writer) error {
 	return tw.Flush()
 }
 
-func parseTargetAndFlags(args []string) (target string, flagArgs []string, err error) {
+func parseTargetAndFlags(args []string) (target string, flagArgs []string) {
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		if !strings.HasPrefix(arg, "-") && target == "" {
@@ -129,23 +129,28 @@ func parseTargetAndFlags(args []string) (target string, flagArgs []string, err e
 		}
 		flagArgs = append(flagArgs, arg)
 	}
-	if target == "" {
-		return "", nil, errors.New("specify target: claude, codex, agy, or all")
-	}
-	return target, flagArgs, nil
+	return target, flagArgs
 }
 
 func installCmd(args []string, out io.Writer) error {
-	target, flagArgs, err := parseTargetAndFlags(args)
-	if err != nil {
-		return err
-	}
+	target, flagArgs := parseTargetAndFlags(args)
 	f := flag.NewFlagSet("install", flag.ContinueOnError)
 	scope := f.String("scope", "user", "user or project")
 	dir := f.String("dir", ".", "project directory when --scope project")
 	mode := f.String("mode", "compact", "observe or compact")
+	withSkill := f.Bool("skill", false, "also install the Hypercompact SKILL.md for target agents")
+	useTUI := f.Bool("tui", false, "launch interactive installer TUI")
 	if err := f.Parse(flagArgs); err != nil {
 		return err
+	}
+	if target == "" {
+		if *useTUI || (isTerminal(os.Stdin) && isTerminal(os.Stdout)) {
+			return runInstallTUI(*scope, *dir, *mode, out)
+		}
+		return errors.New("specify target: claude, codex, agy, or all")
+	}
+	if *useTUI {
+		return runInstallTUI(*scope, *dir, *mode, out)
 	}
 	targets, err := expandTargets(target)
 	if err != nil {
@@ -161,14 +166,21 @@ func installCmd(args []string, out io.Writer) error {
 			return err
 		}
 		fmt.Fprintf(out, "installed %s (%s, mode=%s): %s\n", a, *scope, *mode, path)
+		if *withSkill {
+			skillPath, err := installer.InstallSkill(a, *scope, *dir)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(out, "installed %s skill (%s): %s\n", a, *scope, skillPath)
+		}
 	}
 	return nil
 }
 
 func uninstallCmd(args []string, out io.Writer) error {
-	target, flagArgs, err := parseTargetAndFlags(args)
-	if err != nil {
-		return err
+	target, flagArgs := parseTargetAndFlags(args)
+	if target == "" {
+		return errors.New("specify target: claude, codex, agy, or all")
 	}
 	f := flag.NewFlagSet("uninstall", flag.ContinueOnError)
 	scope := f.String("scope", "user", "user or project")

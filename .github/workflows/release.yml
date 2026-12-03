@@ -33,6 +33,10 @@ jobs:
         with:
           go-version-file: go.mod
 
+      - name: Run Go tests
+        if: matrix.goos == 'linux' && matrix.goarch == 'amd64'
+        run: go test ./...
+
       - name: Build release archive
         env:
           GOOS: ${{ matrix.goos }}

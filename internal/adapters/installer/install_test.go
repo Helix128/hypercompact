@@ -94,3 +94,39 @@ func TestInstallAndUninstallRegistersMCPPreservingExisting(t *testing.T) {
 		t.Fatalf("expected only hypercompact-skills removed from gemini: %s", geminiCfg)
 	}
 }
+
+func TestInstallSkillUserAndProjectScopes(t *testing.T) {
+	home := t.TempDir()
+	claudeDir := filepath.Join(home, ".claude-cfg")
+	projectDir := filepath.Join(home, "repo")
+	t.Setenv("HOME", home)
+	t.Setenv("CLAUDE_CONFIG_DIR", claudeDir)
+
+	for _, agent := range []string{"claude", "codex", "agy"} {
+		if IsSkillInstalled(agent, "user", projectDir) {
+			t.Fatalf("expected user skill not installed initially for %s", agent)
+		}
+		path, err := InstallSkill(agent, "user", projectDir)
+		if err != nil {
+			t.Fatalf("InstallSkill(%s, user): %v", agent, err)
+		}
+		if !IsSkillInstalled(agent, "user", projectDir) {
+			t.Fatalf("expected user skill installed at %s", path)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read installed skill %s: %v", path, err)
+		}
+		if !strings.Contains(string(data), "name: hypercompact") {
+			t.Fatalf("unexpected SKILL.md content: %s", data)
+		}
+
+		projPath, err := InstallSkill(agent, "project", projectDir)
+		if err != nil {
+			t.Fatalf("InstallSkill(%s, project): %v", agent, err)
+		}
+		if !IsSkillInstalled(agent, "project", projectDir) {
+			t.Fatalf("expected project skill installed at %s", projPath)
+		}
+	}
+}

@@ -5,7 +5,7 @@ usage() {
     cat <<'HELP'
 Usage: hypercomp <command> [options] [--] [arguments]
 
-  install    Install official hooks for all supported clients (or pass claude|codex|agy).
+  install    Interactive TUI to install hooks, MCP, and skill (or pass claude|codex|agy|all).
   uninstall  Remove Hypercompact hooks from all clients (or pass claude|codex|agy).
   status     Show hook installation status and paths.
   update     Update hypercomp, hc-hooks, and hc-proxy from GitHub Releases.
@@ -59,6 +59,11 @@ case ${1:-} in
         done
         if [ "$has_target" -eq 1 ]; then
             exec "$hooks_bin" "$subcmd" "$@"
+        fi
+        if [ "$subcmd" = "install" ]; then
+            if [ -t 0 ] && [ -t 1 ]; then
+                exec "$hooks_bin" install --tui "$@"
+            fi
         fi
         exec "$hooks_bin" "$subcmd" all "$@"
         ;;
