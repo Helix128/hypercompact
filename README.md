@@ -13,7 +13,7 @@ curl -fsSL https://raw.githubusercontent.com/Helix128/hypercompact/main/scripts/
 hypercomp install
 ```
 
-Add `$HOME/.local/bin` to `PATH` if needed, then open `claude`, `codex`, or Antigravity as usual. Pass a client name (`hypercomp install claude|codex|agy`) to configure one client, `--scope project` for a single repo, or `--mode observe` to measure without compacting. To build from source instead (Go 1.24+): `git clone https://github.com/Helix128/hypercompact.git && cd hypercompact && ./install.sh`. [Hook setup and commands](docs/hooks-cli.md) · [Claude Code](docs/claude-usage.md) · [Codex CLI](docs/codex-usage.md)
+Add `$HOME/.local/bin` to `PATH` if needed, then open `claude`, `codex`, or Antigravity as usual. Pass a client name (`hypercomp install claude|codex|agy`) to configure one client, `--scope project` for a single repo, or `--mode observe` to measure without compacting. Run `hypercomp update` anytime to update to the latest release. To build from source instead (Go 1.24+): `git clone https://github.com/Helix128/hypercompact.git && cd hypercompact && ./install.sh`. [Hook setup and commands](docs/hooks-cli.md) · [Claude Code](docs/claude-usage.md) · [Codex CLI](docs/codex-usage.md)
 
 <h2 id="example"><img alt="Example" src="docs/assets/headings/h2-example.svg" height="44"></h2>
 

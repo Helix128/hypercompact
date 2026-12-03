@@ -189,5 +189,90 @@ class InstallReleaseTests(unittest.TestCase):
         self.assertFalse(install_dir_exists, "install_dir should not be created on checksum mismatch")
 
 
+class HypercompUpdateTests(unittest.TestCase):
+    LAUNCHER_PATH = REPO_ROOT / "hypercomp"
+
+    def test_syntax_and_help(self):
+        self.assertTrue(self.LAUNCHER_PATH.is_file(), f"Missing {self.LAUNCHER_PATH}")
+        self.assertTrue(os.access(self.LAUNCHER_PATH, os.X_OK), "hypercomp must be executable")
+        syntax = subprocess.run(["sh", "-n", str(self.LAUNCHER_PATH)], capture_output=True, text=True)
+        self.assertEqual(syntax.returncode, 0, syntax.stderr)
+
+        help_res = subprocess.run([str(self.LAUNCHER_PATH), "update", "--help"], capture_output=True, text=True)
+        self.assertEqual(help_res.returncode, 0, help_res.stderr)
+        self.assertIn("hypercomp update", help_res.stdout)
+
+    def test_update_dry_run(self):
+        os_name, arch = expected_os_arch()
+        archive = f"hypercompact_{os_name}_{arch}.tar.gz"
+        res = subprocess.run(
+            [str(self.LAUNCHER_PATH), "update", "--dry-run", "--version", "v0.1.0", "--dir", "/tmp/hc-upd"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn(f"Version: v0.1.0", res.stdout)
+        self.assertIn(f"https://github.com/Helix128/hypercompact/releases/download/v0.1.0/{archive}", res.stdout)
+        self.assertIn("Install dir: /tmp/hc-upd", res.stdout)
+
+    def test_end_to_end_self_update(self):
+        if not (shutil.which("curl") or shutil.which("wget")):
+            self.skipTest("curl or wget required")
+
+        os_name, arch = expected_os_arch()
+        archive = f"hypercompact_{os_name}_{arch}.tar.gz"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            serve_dir = tmp_path / "www"
+            dl_dir = serve_dir / "latest" / "download"
+            dl_dir.mkdir(parents=True)
+            install_dir = tmp_path / "bin"
+            install_dir.mkdir()
+
+            # Install current hypercomp launcher + dummy old binaries
+            installed_launcher = install_dir / "hypercomp"
+            shutil.copy2(self.LAUNCHER_PATH, installed_launcher)
+            (install_dir / "hc-hooks").write_bytes(b"old-hooks")
+            (install_dir / "hc-proxy").write_bytes(b"old-proxy")
+
+            new_binaries = {
+                "hypercomp": b"#!/bin/sh\necho hypercomp-v2\n",
+                "hc-hooks": b"#!/bin/sh\necho hc-hooks-v2\n",
+                "hc-proxy": b"#!/bin/sh\necho hc-proxy-v2\n",
+            }
+            digest = make_tarball(dl_dir / archive, new_binaries)
+            (dl_dir / "checksums.txt").write_text(f"{digest}  {archive}\n", encoding="utf-8")
+
+            handler = functools.partial(QuietHandler, directory=str(serve_dir))
+            server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+            port = server.server_address[1]
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                res = subprocess.run(
+                    [str(installed_launcher), "update"],
+                    capture_output=True,
+                    text=True,
+                    env={
+                        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                        "HOME": str(tmp_path),
+                        "HYPERCOMPACT_BASE_URL": f"http://127.0.0.1:{port}",
+                    },
+                )
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join(timeout=2)
+
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertIn(str(install_dir), res.stdout)
+            for name, expected in new_binaries.items():
+                target = install_dir / name
+                self.assertTrue(target.is_file(), f"{name} missing after update")
+                self.assertTrue(os.access(target, os.X_OK), f"{name} not executable after update")
+                self.assertEqual(target.read_bytes(), expected)
+
+
 if __name__ == "__main__":
     unittest.main()
