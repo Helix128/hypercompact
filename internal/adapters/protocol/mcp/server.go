@@ -1,0 +1,230 @@
+package mcp
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"strings"
+
+	"hypercompact/internal/domain/skills"
+)
+
+// SkillService provides auto-synced skill search and selective module opening.
+type SkillService interface {
+	Search(query string, limit int) ([]skills.SearchHit, error)
+	Open(skill string, nodes []string, maxTokens int) (skills.OpenResult, error)
+}
+
+type rpcRequest struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id,omitempty"`
+	Method  string          `json:"method"`
+	Params  json.RawMessage `json:"params,omitempty"`
+}
+
+type rpcResponse struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id"`
+	Result  any             `json:"result,omitempty"`
+	Error   *rpcError       `json:"error,omitempty"`
+}
+
+type rpcError struct {
+	Code    int    `json:"code"`
+	Message string `json:"message"`
+}
+
+type toolDef struct {
+	Name        string         `json:"name"`
+	Description string         `json:"description"`
+	InputSchema map[string]any `json:"inputSchema"`
+}
+
+type toolCallParams struct {
+	Name      string          `json:"name"`
+	Arguments json.RawMessage `json:"arguments"`
+}
+
+type textContent struct {
+	Type string `json:"type"`
+	Text string `json:"text"`
+}
+
+type callToolResult struct {
+	Content []textContent `json:"content"`
+	IsError bool          `json:"isError,omitempty"`
+}
+
+// ServeStdio runs a newline-delimited JSON-RPC 2.0 MCP server exposing skill_search and skill_open.
+func ServeStdio(ctx context.Context, in io.Reader, out io.Writer, svc SkillService) error {
+	scanner := bufio.NewScanner(in)
+	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+	enc := json.NewEncoder(out)
+
+	for scanner.Scan() {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		default:
+		}
+
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+
+		var req rpcRequest
+		if err := json.Unmarshal([]byte(line), &req); err != nil {
+			_ = enc.Encode(rpcResponse{
+				JSONRPC: "2.0",
+				ID:      json.RawMessage("null"),
+				Error:   &rpcError{Code: -32700, Message: "parse error"},
+			})
+			continue
+		}
+
+		// JSON-RPC notifications have no ID and must not receive a response.
+		if len(req.ID) == 0 || string(req.ID) == "null" && strings.HasPrefix(req.Method, "notifications/") {
+			continue
+		}
+
+		resp := handleRequest(req, svc)
+		if err := enc.Encode(resp); err != nil {
+			return err
+		}
+	}
+	return scanner.Err()
+}
+
+func handleRequest(req rpcRequest, svc SkillService) rpcResponse {
+	resp := rpcResponse{
+		JSONRPC: "2.0",
+		ID:      req.ID,
+	}
+
+	switch req.Method {
+	case "initialize":
+		resp.Result = map[string]any{
+			"protocolVersion": "2024-11-05",
+			"capabilities": map[string]any{
+				"tools": map[string]any{},
+			},
+			"serverInfo": map[string]any{
+				"name":    "hypercompact-skills",
+				"version": "0.1.0",
+			},
+		}
+	case "ping":
+		resp.Result = map[string]any{}
+	case "tools/list":
+		resp.Result = map[string]any{
+			"tools": []toolDef{
+				{
+					Name:        "skill_search",
+					Description: "Search installed skills using full-body BM25 and return compact Level-1 module trees without loading full skill bodies.",
+					InputSchema: map[string]any{
+						"type": "object",
+						"properties": map[string]any{
+							"query": map[string]any{
+								"type":        "string",
+								"description": "Task or topic query to match against installed skills.",
+							},
+							"limit": map[string]any{
+								"type":        "integer",
+								"description": "Maximum number of matching skills to return (default 5).",
+							},
+						},
+						"required": []string{"query"},
+					},
+				},
+				{
+					Name:        "skill_open",
+					Description: "Load only the selected Level-2 module nodes from a skill (defaulting to overview + first 2 sections) plus remaining node outlines.",
+					InputSchema: map[string]any{
+						"type": "object",
+						"properties": map[string]any{
+							"skill": map[string]any{
+								"type":        "string",
+								"description": "Skill ID or name returned by skill_search.",
+							},
+							"nodes": map[string]any{
+								"type":        "array",
+								"items":       map[string]any{"type": "string"},
+								"description": "Specific node IDs to load. Omit to load overview + first 2 sections.",
+							},
+							"max_tokens": map[string]any{
+								"type":        "integer",
+								"description": "Optional token cap across loaded nodes.",
+							},
+						},
+						"required": []string{"skill"},
+					},
+				},
+			},
+		}
+	case "tools/call":
+		var params toolCallParams
+		if err := json.Unmarshal(req.Params, &params); err != nil {
+			resp.Error = &rpcError{Code: -32602, Message: "invalid tools/call params"}
+			return resp
+		}
+		resp.Result = callTool(params, svc)
+	default:
+		resp.Error = &rpcError{Code: -32601, Message: fmt.Sprintf("method not found: %s", req.Method)}
+	}
+	return resp
+}
+
+func callTool(params toolCallParams, svc SkillService) callToolResult {
+	switch params.Name {
+	case "skill_search":
+		var args struct {
+			Query string `json:"query"`
+			Limit int    `json:"limit"`
+		}
+		if len(params.Arguments) > 0 {
+			if err := json.Unmarshal(params.Arguments, &args); err != nil {
+				return errorToolResult("invalid arguments: %v", err)
+			}
+		}
+		hits, err := svc.Search(args.Query, args.Limit)
+		if err != nil {
+			return errorToolResult("skill_search failed: %v", err)
+		}
+		return callToolResult{
+			Content: []textContent{{Type: "text", Text: skills.FormatSearchText(hits)}},
+		}
+	case "skill_open":
+		var args struct {
+			Skill     string   `json:"skill"`
+			Nodes     []string `json:"nodes"`
+			MaxTokens int      `json:"max_tokens"`
+		}
+		if len(params.Arguments) > 0 {
+			if err := json.Unmarshal(params.Arguments, &args); err != nil {
+				return errorToolResult("invalid arguments: %v", err)
+			}
+		}
+		if strings.TrimSpace(args.Skill) == "" {
+			return errorToolResult("skill is required")
+		}
+		res, err := svc.Open(args.Skill, args.Nodes, args.MaxTokens)
+		if err != nil {
+			return errorToolResult("skill_open failed: %v", err)
+		}
+		return callToolResult{
+			Content: []textContent{{Type: "text", Text: skills.FormatOpenText(res)}},
+		}
+	default:
+		return errorToolResult("unknown tool %q", params.Name)
+	}
+}
+
+func errorToolResult(format string, args ...any) callToolResult {
+	return callToolResult{
+		IsError: true,
+		Content: []textContent{{Type: "text", Text: fmt.Sprintf(format, args...)}},
+	}
+}

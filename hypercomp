@@ -27,6 +27,8 @@ Usage: hypercomp <command> [options] [--] [arguments]
              Utilities: hypercomp agy install|uninstall|status|show|stats|sessions|doctor
   hooks      Unified official hooks CLI (hc-hooks) for Claude Code, Codex CLI, and AGY.
              Commands: status, install, uninstall, doctor, show, stats, sessions
+  skills     Modular skill-tree index, search, lazy loader, vault, and MCP stdio server.
+             Commands: sync, list, search, tree, open, mcp, vault, unvault
 
 Examples:
   hypercomp install
@@ -186,6 +188,16 @@ case ${1:-} in
             exit 127
         fi
         exec "$hooks_bin" "$@"
+        ;;
+    skills)
+        shift
+        launcher=$(command -v "$0")
+        hooks_bin=$(dirname "$launcher")/hc-hooks
+        if [ ! -x "$hooks_bin" ]; then
+            printf '%s\n' 'hypercomp: hc-hooks is missing beside the launcher. Run ./install.sh from the repository.' >&2
+            exit 127
+        fi
+        exec "$hooks_bin" skills "$@"
         ;;
     agy)
         shift

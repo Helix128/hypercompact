@@ -13,13 +13,14 @@ import (
 )
 
 type AgentStatus struct {
-	Agent       string `json:"agent"`
-	BinaryFound bool   `json:"binary_found"`
-	Version     string `json:"version,omitempty"`
-	HookSurface string `json:"hook_surface"`
-	ConfigPath  string `json:"config_path"`
-	Installed   bool   `json:"installed"`
-	Mode        string `json:"mode,omitempty"`
+	Agent        string `json:"agent"`
+	BinaryFound  bool   `json:"binary_found"`
+	Version      string `json:"version,omitempty"`
+	HookSurface  string `json:"hook_surface"`
+	ConfigPath   string `json:"config_path"`
+	Installed    bool   `json:"installed"`
+	MCPInstalled bool   `json:"mcp_installed"`
+	Mode         string `json:"mode,omitempty"`
 }
 
 func configPath(agent, scope, projectDir string) (string, error) {
@@ -212,6 +213,9 @@ func Install(agent, scope, projectDir, mode, selfBin string) (string, error) {
 		if err := writeAtomicJSON(filepath.Join(path, "hooks.json"), hooksDoc); err != nil {
 			return "", err
 		}
+		if err := installMCP(agent, scope, projectDir, selfBin); err != nil {
+			return "", err
+		}
 		return path, nil
 	}
 
@@ -259,6 +263,9 @@ func Install(agent, scope, projectDir, mode, selfBin string) (string, error) {
 	if err := writeAtomicJSON(path, rootDoc); err != nil {
 		return "", err
 	}
+	if err := installMCP(agent, scope, projectDir, selfBin); err != nil {
+		return "", err
+	}
 	return path, nil
 }
 
@@ -269,6 +276,9 @@ func Uninstall(agent, scope, projectDir string) (string, error) {
 		return "", err
 	}
 	if agent == "agy" {
+		if err := uninstallMCP(agent, scope, projectDir); err != nil {
+			return "", err
+		}
 		manifest := filepath.Join(path, "plugin.json")
 		if _, err := os.Stat(manifest); err != nil {
 			if errors.Is(err, os.ErrNotExist) {
@@ -277,6 +287,9 @@ func Uninstall(agent, scope, projectDir string) (string, error) {
 			return "", err
 		}
 		return path, os.RemoveAll(path)
+	}
+	if err := uninstallMCP(agent, scope, projectDir); err != nil {
+		return "", err
 	}
 	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
 		return path, nil
@@ -352,6 +365,7 @@ func InspectStatus(scope, projectDir string) ([]AgentStatus, error) {
 				}
 			}
 		}
+		st.MCPInstalled = isMCPInstalled(agent, scope, projectDir)
 		out = append(out, st)
 	}
 	return out, nil

@@ -35,9 +35,10 @@ Usage:
   hc-hooks sessions [--agent claude|codex|agy] [--json]
   hc-hooks handle <claude|codex|agy> [--mode observe|compact]
   hc-hooks exec --agent <codex|agy> --session ID --call-id ID [--mode observe|compact] [--merge-stderr] -- CMD [ARGS...]
+  hc-hooks skills <sync|list|search|tree|open|mcp|vault|unvault> ...
 `
 
-func Run(_ context.Context, args []string, in io.Reader, out, errOut io.Writer) error {
+func Run(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer) error {
 	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" || args[0] == "help" {
 		_, err := io.WriteString(out, help)
 		return err
@@ -62,6 +63,8 @@ func Run(_ context.Context, args []string, in io.Reader, out, errOut io.Writer) 
 		return statsCmd(rest, out)
 	case "sessions":
 		return sessionsCmd(rest, out)
+	case "skills":
+		return skillsCmd(ctx, rest, in, out)
 	default:
 		return fmt.Errorf("unknown command %q; see hc-hooks --help", verb)
 	}
@@ -93,7 +96,7 @@ func statusCmd(args []string, out io.Writer) error {
 		return json.NewEncoder(out).Encode(list)
 	}
 	tw := tabwriter.NewWriter(out, 0, 2, 2, ' ', 0)
-	fmt.Fprintln(tw, "AGENT\tCLI\tINSTALLED\tMODE\tHOOK SURFACE\tCONFIG")
+	fmt.Fprintln(tw, "AGENT\tCLI\tINSTALLED\tMCP\tMODE\tHOOK SURFACE\tCONFIG")
 	for _, st := range list {
 		cli := "missing"
 		if st.BinaryFound {
@@ -108,7 +111,11 @@ func statusCmd(args []string, out io.Writer) error {
 			inst = "yes"
 			mode = st.Mode
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", st.Agent, cli, inst, mode, st.HookSurface, st.ConfigPath)
+		mcpSt := "no"
+		if st.MCPInstalled {
+			mcpSt = "yes"
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", st.Agent, cli, inst, mcpSt, mode, st.HookSurface, st.ConfigPath)
 	}
 	return tw.Flush()
 }
