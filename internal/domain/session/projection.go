@@ -18,6 +18,17 @@ func VerifyDecision(d Decision, recoverCmd string) bool {
 	return ok && view == d.View
 }
 
+// FutureKind reports a decision written by a newer build: its kind cannot be
+// replayed here but its original still matches the hash. Its stored view is
+// unverifiable, so callers present or recover the original instead.
+func FutureKind(d Decision, recoverCmd string) bool {
+	if Hash(d.Original) != d.Hash {
+		return false
+	}
+	_, ok := replay(d.Kind, d.Original, d.ID, recoverCmd)
+	return !ok
+}
+
 // replay adds the session-level persistent-effect family in front of the
 // shared compact dispatcher, so Project and VerifyDecision stay byte-identical.
 func replay(kind, original, id, recoverCmd string) (string, bool) {
@@ -56,6 +67,13 @@ func Project(state *State, inputs map[string]string, kind, recCmd string, newID 
 		}
 		if old, ok := d.Decisions[id]; ok {
 			if old.ID != "" {
+				if FutureKind(old, recCmd) {
+					if old.Hash != Hash(original) && original != old.View {
+						return nil, false, ErrDiverged
+					}
+					out[id] = old.Original
+					continue
+				}
 				if !VerifyDecision(old, recCmd) {
 					return nil, false, errors.New("session integrity failure")
 				}
@@ -118,7 +136,7 @@ func VerifyDecisions(memory, disk map[string]Decision, recoverCmd string) error 
 		if !ok || onDisk.ID != mem.ID || onDisk.Kind != mem.Kind || onDisk.Hash != mem.Hash || onDisk.Original != mem.Original || onDisk.View != mem.View {
 			return errors.New("transformed session state missing on disk")
 		}
-		if !VerifyDecision(onDisk, recoverCmd) {
+		if !VerifyDecision(onDisk, recoverCmd) && !FutureKind(onDisk, recoverCmd) {
 			return errors.New("session integrity failure")
 		}
 	}

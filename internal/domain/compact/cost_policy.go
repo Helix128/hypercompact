@@ -210,6 +210,12 @@ func (p CostPolicy) Evaluate(c Candidate) (Costs, bool) {
 
 // SelectWithPolicy selects the lowest-cost verified, approved candidate under
 // the given CostPolicy, falling back to literal if none meets MinimumSavings.
+// MinimumSavings is in raw tokens; Evaluate scales totals by the cache factor
+// f, so the threshold is scaled by f too to keep its meaning when K > 0.
 func SelectWithPolicy(candidates []Candidate, policy CostPolicy) Candidate {
-	return Select(candidates, policy.MinimumSavings, policy.Approved, policy.Evaluate)
+	minimum := policy.MinimumSavings
+	if f := policy.Pricing.cacheFactor(policy.ExpectedRemainingTurns); f > 0 {
+		minimum *= f
+	}
+	return Select(candidates, minimum, policy.Approved, policy.Evaluate)
 }

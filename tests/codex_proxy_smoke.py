@@ -196,7 +196,7 @@ def main():
                     fcos = [i for i in req["input"] if i.get("type") == "function_call_output"]
                     assert len(fcos) == 1
                     seen_views[1] = fcos[0]["output"]
-                    m = re.search(r"hc-proxy show ([0-9a-f]{32})", seen_views[1])
+                    m = re.search(r"hc-proxy show ([0-9a-f]{12,32})", seen_views[1])
                     assert m, f"expected recovery marker in {seen_views[1]!r}"
                     assert "warning: codex_sentinel_1" in seen_views[1]
                     assert "Process exited with code 0" in seen_views[1]
@@ -224,7 +224,7 @@ def main():
             assert run.returncode == 0, (run.stdout, run.stderr)
             assert len(cmp_reqs) == 3, len(cmp_reqs)
             cmp_sid = extract_session_id(run.stderr)
-            ref_id = re.search(r"hc-proxy show ([0-9a-f]{32})", seen_views[1]).group(1)
+            ref_id = re.search(r"hc-proxy show ([0-9a-f]{12,32})", seen_views[1]).group(1)
 
             # Verify --lines range recovery.
             lines_res = subprocess.run(util_cmd("show", ref_id, "--lines", "1:3", "--session", cmp_sid),

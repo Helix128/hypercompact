@@ -479,6 +479,10 @@ func ListSessions(root, workspace string) ([]SessionSummary, error) {
 
 // FindByRef searches workspace-scoped sessions under root for a stored original reference ID.
 // A prefix must match in exactly one session; a full 32-hex ID stops at the first hit.
+// ponytail: opens every live session in the workspace (O(sessions) loads and
+// locks, 12-hex short IDs never stop early). Callers that know the session ID
+// already skip this and use OpenReadOnly+Show (see hookscli.readWorkspaceOriginal);
+// if the unknown-session path gets hot, add a ref->session index file per workspace.
 func FindByRef(root, workspace, refID string) (string, string, error) {
 	if !refPattern.MatchString(refID) {
 		return "", "", errors.New("invalid reference")
@@ -862,7 +866,7 @@ func (s *Store) Show(id string) (string, error) {
 	if matches > 1 {
 		return "", domain.ErrAmbiguousRef
 	}
-	if !domain.VerifyDecision(*match, recCmd) {
+	if !domain.VerifyDecision(*match, recCmd) && !domain.FutureKind(*match, recCmd) {
 		return "", errors.New("session integrity failure")
 	}
 	s.data.Stats.LocalStoreHits++
@@ -935,6 +939,9 @@ func (s *Store) Views() (map[string]string, error) {
 	views := make(map[string]string)
 	for id, d := range s.data.Decisions {
 		if d.ID != "" {
+			if domain.FutureKind(d, recCmd) {
+				continue // unverifiable view from a newer build; never echo it
+			}
 			if !domain.VerifyDecision(d, recCmd) {
 				return nil, errors.New("session integrity failure")
 			}

@@ -159,6 +159,7 @@ func runCmd(ctx context.Context, args []string) error {
 		return err
 	}
 	defer store.Close()
+	store.UseShortRefs()
 
 	relay, err := httpproxy.NewRelay(httpproxy.RelayConfig{
 		UpstreamURL: *upstream,

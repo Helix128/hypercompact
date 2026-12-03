@@ -678,7 +678,11 @@ func TestVersionedProjectionReopensAndKeepsOriginal(t *testing.T) {
 	}
 	tampered := s.data.Decisions["versioned"]
 	tampered.Kind = "codec/v99/future"
-	if domain.VerifyDecision(tampered, "hc-hooks show") {
-		t.Fatal("unknown saved codec passed verification")
+	if domain.VerifyDecision(tampered, "hc-hooks show") || !domain.FutureKind(tampered, "hc-hooks show") {
+		t.Fatal("unknown saved codec must stay recoverable by hash without trusting its view")
+	}
+	tampered.Original += "x"
+	if domain.FutureKind(tampered, "hc-hooks show") {
+		t.Fatal("hash mismatch passed verification")
 	}
 }

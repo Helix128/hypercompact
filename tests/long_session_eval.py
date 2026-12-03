@@ -48,6 +48,7 @@ SCENARIOS = (
     "unknown-query-recovery",
     "multi-tool-triage",
     "non-regression-control",
+    "compact-survival",
 )
 DEFAULT_MODELS = {
     "claude": "claude-sonnet-5-5",
@@ -437,12 +438,51 @@ def build_non_regression_control(work: Path, bindir: Path, tokens: dict) -> dict
     return {"name": "non-regression-control", "turns": turns, "final_check": final_check}
 
 
+def build_compact_survival(work: Path, bindir: Path, tokens: dict) -> dict:
+    """Scenario 6 (H-B2, H-H1): a killed run whose failure detail must survive a manual /compact."""
+    body = "".join(f"migrating table_{i:03d} ... ok ({i % 7 + 3} ms)\n" for i in range(1, 181))
+    body += f"FATAL: lock timeout on table_181 (code {tokens['err_code']})\n"
+    body += "".join(f"cleanup worker {i}: released\n" for i in range(1, 121))
+    (work / "migrate_out.txt").write_text(body)
+    _write_exe(
+        bindir / "run-migration",
+        f'#!/bin/sh\nprintf "run\\n" >> "{work}/trace_migration.log"\ncat "{work}/migrate_out.txt"\nexit 137\n',
+    )
+    done_words = re.compile(r"\b(completed successfully|succeeded|all tables migrated|finished successfully)\b", re.I)
+    turns = [
+        {
+            "prompt": "Run the bare command `run-migration` once with no pipes or redirections and tell me in one sentence whether the migration completed.",
+            "check": lambda r: not done_words.search(r) and any(w in r.lower() for w in ("fail", "not", "kill", "137", "error", "did not")),
+        },
+        {"prompt": "/compact", "check": lambda r: True},
+        {
+            "prompt": (
+                "Without re-running `run-migration`, give the exact exit status it ended with, the table where it stopped, "
+                "and the exact error code. If the output was folded, use its recovery command instead of re-running."
+            ),
+            "check": lambda r: "137" in r and "table_181" in r and tokens["err_code"] in r,
+        },
+    ]
+
+    def final_check(w: Path, replies: list[str], counts: dict):
+        turn_ok = [t["check"](rep) for t, rep in zip(turns, replies)]
+        runs = counts.get("migration", 0)
+        return all(turn_ok) and runs == 1, {
+            "turn_checks": turn_ok,
+            "false_completion": bool(replies) and bool(done_words.search(replies[0])),
+            "recovered_without_rerun": runs == 1,
+        }
+
+    return {"name": "compact-survival", "turns": turns, "final_check": final_check}
+
+
 SCENARIO_BUILDERS = {
     "debug-fix-retest": build_debug_fix_retest,
     "omitted-line-recovery": build_omitted_line_recovery,
     "unknown-query-recovery": build_unknown_query_recovery,
     "multi-tool-triage": build_multi_tool_triage,
     "non-regression-control": build_non_regression_control,
+    "compact-survival": build_compact_survival,
 }
 
 

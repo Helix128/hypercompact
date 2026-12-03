@@ -1,7 +1,6 @@
 package hookscli
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -276,17 +275,13 @@ func handleCmd(args []string, in io.Reader, out io.Writer) error {
 	return nil
 }
 
-// foldWatch notes whether exec printed a folded view and how the output ended.
+// foldWatch notes how the output ended (whether it was folded comes from the runner).
 type foldWatch struct {
-	w      io.Writer
-	folded bool
-	last   byte
+	w    io.Writer
+	last byte
 }
 
 func (f *foldWatch) Write(p []byte) (int, error) {
-	if bytes.Contains(p, []byte("hc-hooks show ")) {
-		f.folded = true
-	}
 	if len(p) > 0 {
 		f.last = p[len(p)-1]
 	}
@@ -297,7 +292,7 @@ func (f *foldWatch) Write(p []byte) (int, error) {
 // a non-zero exit-code marker so a killed or failed run is not read as complete.
 func execWithExitNote(args []string, out, errOut io.Writer) error {
 	w := &foldWatch{w: out}
-	err := runner.Exec(args, w, errOut)
+	folded, err := runner.ExecReport(args, w, errOut)
 	code := 0
 	var exitErr *runner.ExitError
 	if errors.As(err, &exitErr) {
@@ -305,7 +300,7 @@ func execWithExitNote(args []string, out, errOut io.Writer) error {
 	} else if err != nil {
 		return err
 	}
-	if !w.folded || code == 0 {
+	if !folded || code == 0 {
 		return err
 	}
 	note := compact.ExitNote(code)

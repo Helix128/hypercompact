@@ -109,9 +109,16 @@ func TestCompat_DowngradeSafety(t *testing.T) {
 		Original: original,
 		View:     "future-view",
 	}
-	if domain.VerifyDecision(badDecision, defaultRecoverCmd) {
-		t.Fatalf("expected VerifyDecision to reject unknown codec/v99/future")
+	// An unknown kind cannot be replayed: its view is unverified, but its original
+	// stays recoverable while the hash holds.
+	if domain.VerifyDecision(badDecision, defaultRecoverCmd) || !domain.FutureKind(badDecision, defaultRecoverCmd) {
+		t.Fatalf("unknown codec/v99/future must be a future kind, not a verified view")
 	}
+	badDecision.Original += "x"
+	if domain.FutureKind(badDecision, defaultRecoverCmd) {
+		t.Fatalf("expected a hash mismatch to be rejected")
+	}
+	badDecision.Original = original
 
 	root := filepath.Join(t.TempDir(), "sessions")
 	ws := t.TempDir()
@@ -147,7 +154,7 @@ func TestCompat_DowngradeSafety(t *testing.T) {
 		}
 	}
 
-	// Persisted unknown codec/v99/future fails VerifyPersisted.
+	// Persisted unknown codec/v99/future passes VerifyPersisted (hash-only check).
 	s.data.Decisions["call-future"] = badDecision
 	if err := s.save(s.data); err != nil {
 		t.Fatalf("save failed: %v", err)
@@ -159,8 +166,8 @@ func TestCompat_DowngradeSafety(t *testing.T) {
 		t.Fatalf("OpenReadOnly failed: %v", err)
 	}
 	defer ro.Close()
-	if err := ro.VerifyPersisted(); err == nil {
-		t.Fatalf("expected VerifyPersisted to fail on unknown codec/v99/future decision")
+	if err := ro.VerifyPersisted(); err != nil {
+		t.Fatalf("unknown codec/v99/future decision must not break VerifyPersisted: %v", err)
 	}
 }
 

@@ -59,3 +59,25 @@ func TestNamedPricingProfilesUseBenchmarkRates(t *testing.T) {
 		t.Fatalf("1h write should cost more than 5m: %v vs %v", total(cl), total(cs))
 	}
 }
+
+// MinimumSavings is in raw tokens: with K=4 on claude 1h (f=2.2) a candidate
+// saving 10 raw tokens clears a bar of 8, one saving 6 does not.
+func TestMinimumSavingsIsRawTokensUnderCachePricing(t *testing.T) {
+	pol := DefaultCostPolicy()
+	pol.Pricing, _ = NamedPricingProfile("claude-sonnet-5-5-1h")
+	pol.Pricing.FramingOverheadTokens = 0
+	pol.ExpectedRemainingTurns = 4
+	pol.MinimumSavings = 8
+	pol.Approved = map[string]bool{"x": true}
+	pol.Tokenizer = func(s string) (TokenCount, bool) { return TokenCount{Tokens: len(s)}, true }
+	lit := Candidate{Kind: "literal", Text: strings.Repeat("a", 100), Recoverable: true, Verified: true}
+	for _, tc := range []struct {
+		saved int
+		want  string
+	}{{10, "x"}, {6, "literal"}} {
+		cand := Candidate{Kind: "x", Text: strings.Repeat("a", 100-tc.saved), Recoverable: true, Verified: true}
+		if got := SelectWithPolicy([]Candidate{lit, cand}, pol); got.Kind != tc.want {
+			t.Errorf("saved %d raw tokens: got %q want %q", tc.saved, got.Kind, tc.want)
+		}
+	}
+}

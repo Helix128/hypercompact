@@ -604,3 +604,28 @@ func TestExecFoldsPersistentSuccessAndStillFoldsFailure(t *testing.T) {
 		t.Fatalf("failing persistent command must get the failing-test fold, got %d bytes: %q", len(got), got)
 	}
 }
+
+// A literal (unfolded) output that happens to contain the recovery command text
+// must not get an exit note; only a real fold does.
+func TestExecExitNoteIgnoresLiteralRecoveryText(t *testing.T) {
+	work := t.TempDir()
+	origDir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(work); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chdir(origDir) }()
+	t.Setenv("HC_HOOKS_STATE_DIR", t.TempDir())
+	var out bytes.Buffer
+	err = Run(context.Background(), []string{"exec", "--agent", "codex", "--session", "0123456789abcdef0123456789abcdef",
+		"--call-id", "literal-1", "--mode", "compact", "--shell", "--", "echo 'run hc-hooks show abc'; exit 3"}, nil, &out, io.Discard)
+	var exitErr *runner.ExitError
+	if !errors.As(err, &exitErr) || exitErr.Code != 3 {
+		t.Fatalf("unexpected error %v", err)
+	}
+	if got := out.String(); got != "run hc-hooks show abc\n" {
+		t.Fatalf("literal output must pass through without exit note, got %q", got)
+	}
+}

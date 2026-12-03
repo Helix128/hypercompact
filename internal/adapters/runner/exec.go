@@ -57,6 +57,13 @@ func (b *boundedCapture) Write(p []byte) (int, error) {
 // Exec runs an attributed command directly (without a shell) and applies
 // reversible compaction only when exit code == 0 and state persistence succeeds.
 func Exec(args []string, stdout, stderr io.Writer) error {
+	_, err := ExecReport(args, stdout, stderr)
+	return err
+}
+
+// ExecReport is Exec that also reports whether the printed output is a folded
+// view that differs from the command's original output.
+func ExecReport(args []string, stdout, stderr io.Writer) (folded bool, err error) {
 	f := flag.NewFlagSet("exec", flag.ContinueOnError)
 	agent := f.String("agent", "", "claude, codex, or agy")
 	sessionID := f.String("session", "", "deterministic session ID")
@@ -66,11 +73,11 @@ func Exec(args []string, stdout, stderr io.Writer) error {
 	useShell := f.Bool("shell", false, "execute command via /bin/sh -c")
 	router := f.Bool("router", os.Getenv("HC_ROUTER") == "1", "opt into cost-aware context router (experimental)")
 	if err := f.Parse(args); err != nil {
-		return err
+		return false, err
 	}
 	argv := f.Args()
 	if !policy.ValidAgent(*agent) || *sessionID == "" || *callID == "" || (!policy.ValidMode(*mode)) || len(argv) == 0 {
-		return errors.New("usage: hc-hooks exec --agent AGENT --session ID --call-id ID [--mode observe|compact] [--merge-stderr] [--shell] -- CMD [ARGS...]")
+		return false, errors.New("usage: hc-hooks exec --agent AGENT --session ID --call-id ID [--mode observe|compact] [--merge-stderr] [--shell] -- CMD [ARGS...]")
 	}
 
 	var cmd *exec.Cmd
@@ -94,15 +101,15 @@ func Exec(args []string, stdout, stderr io.Writer) error {
 		if errors.As(runErr, &exitErr) {
 			exitCode = exitErr.ExitCode()
 		} else {
-			return runErr
+			return false, runErr
 		}
 	}
 
 	if capOut.overflow {
 		if exitCode != 0 {
-			return &ExitError{Code: exitCode, Err: runErr}
+			return false, &ExitError{Code: exitCode, Err: runErr}
 		}
-		return nil
+		return false, nil
 	}
 
 	original := capOut.buf.String()
@@ -123,10 +130,11 @@ func Exec(args []string, stdout, stderr io.Writer) error {
 	}
 
 	if _, err := io.WriteString(stdout, presented); err != nil {
-		return err
+		return false, err
 	}
+	folded = presented != original
 	if exitCode != 0 {
-		return &ExitError{Code: exitCode, Err: runErr}
+		return folded, &ExitError{Code: exitCode, Err: runErr}
 	}
-	return nil
+	return folded, nil
 }

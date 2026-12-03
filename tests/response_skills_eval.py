@@ -96,6 +96,10 @@ def main():
         skill_pairs.append(("caveman-skill", args.caveman_skill))
     for arm, file in skill_pairs:
         skills[arm] = file.read_text().split("---", 2)[2].strip()
+    # Control for H-A4: same brevity goal, full grammatical sentences, no telegraphic style.
+    skills["concise-prose"] = ("Answer as briefly as the task allows. Use complete, grammatical sentences. "
+                               "Drop filler, pleasantries and restated questions. Keep every number, name, path "
+                               "and condition from the request exactly as written.")
     rng = random.Random(8745)
     with tempfile.TemporaryDirectory(prefix="hc-skill-eval-") as tmp:
         work = Path(tmp)
