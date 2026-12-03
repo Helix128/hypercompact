@@ -44,7 +44,7 @@ Test a scripted multi-turn task with known facts that the final step needs. Comp
 
 ## Caveman comparison
 
-Start with the archived Claude Code pilot and its raw results. For a new run, pin the client, model, effort, workspace, verifier, and versions of both projects. Compare native execution, Hypercompact, Caveman Ultra, and their combination when measuring answer style. Include Caveman Wrap when studying tool-output compaction. Verify that the intended wrapper and recovery path were active and report the observed transformation counts. Compare input, output, cache usage, latency, and retries per task, alongside exact passes and failures. [Claude Code pilot](caveman-benchmark.md) · [Benchmark protocol](compaction-evaluation.md#benchmark-protocol)
+Start with the [published benchmark results](benchmark-costs.md) and their per-attempt data. For a new run, pin the client, model, effort, workspace, verifier, and versions of both projects. Compare native execution and equivalent tool-output integrations. When evaluating response skills, compare them separately and also measure any combined setup. Verify that the intended wrapper and recovery path were active and report the observed transformation counts. Compare input, output, cache usage, latency, and retries per task, alongside exact passes and failures. [Benchmark overview](benchmark-costs.md) · [Benchmark protocol](compaction-evaluation.md#benchmark-protocol)
 
 ## Record a run
 

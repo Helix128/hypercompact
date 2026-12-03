@@ -1,16 +1,19 @@
 {
   "binary": "hc-hooks",
   "iterations": 5,
+  "token_cost": {
+    "status": "no_model_calls"
+  },
   "summary": {
-    "total_rows": 45,
-    "compacted_rows": 36,
-    "control_rows": 9,
+    "total_rows": 31,
+    "compacted_rows": 25,
+    "control_rows": 6,
     "all_recovered_exact": true,
     "all_controls_untouched": true,
-    "aggregate_before_bytes": 303376,
-    "aggregate_after_bytes": 112413,
-    "aggregate_reduction_pct": 62.95,
-    "median_p50_ms": 17.93
+    "aggregate_before_bytes": 212376,
+    "aggregate_after_bytes": 79627,
+    "aggregate_reduction_pct": 62.51,
+    "median_p50_ms": 4.88
   },
   "cases": [
     {
@@ -21,8 +24,8 @@
       "after_bytes": 348,
       "reduction_pct": 94.72,
       "recovered_exact": true,
-      "p50_ms": 7.63,
-      "p95_ms": 8.32
+      "p50_ms": 3.84,
+      "p95_ms": 4.48
     },
     {
       "case": "cargo-progress",
@@ -32,19 +35,8 @@
       "after_bytes": 348,
       "reduction_pct": 94.72,
       "recovered_exact": true,
-      "p50_ms": 18.23,
-      "p95_ms": 19.17
-    },
-    {
-      "case": "cargo-progress",
-      "kind": "shell",
-      "agent": "agy",
-      "before_bytes": 6589,
-      "after_bytes": 348,
-      "reduction_pct": 94.72,
-      "recovered_exact": true,
-      "p50_ms": 18.11,
-      "p95_ms": 19.78
+      "p50_ms": 11.11,
+      "p95_ms": 16.4
     },
     {
       "case": "cargo-tests",
@@ -54,8 +46,8 @@
       "after_bytes": 3887,
       "reduction_pct": 30.15,
       "recovered_exact": true,
-      "p50_ms": 7.99,
-      "p95_ms": 8.41
+      "p50_ms": 4.17,
+      "p95_ms": 4.46
     },
     {
       "case": "cargo-tests",
@@ -65,19 +57,8 @@
       "after_bytes": 3887,
       "reduction_pct": 30.15,
       "recovered_exact": true,
-      "p50_ms": 18.71,
-      "p95_ms": 19.09
-    },
-    {
-      "case": "cargo-tests",
-      "kind": "shell",
-      "agent": "agy",
-      "before_bytes": 5565,
-      "after_bytes": 3887,
-      "reduction_pct": 30.15,
-      "recovered_exact": true,
-      "p50_ms": 18.86,
-      "p95_ms": 19.07
+      "p50_ms": 11.15,
+      "p95_ms": 12.68
     },
     {
       "case": "go-tests",
@@ -87,8 +68,8 @@
       "after_bytes": 1968,
       "reduction_pct": 71.9,
       "recovered_exact": true,
-      "p50_ms": 7.39,
-      "p95_ms": 7.68
+      "p50_ms": 4.48,
+      "p95_ms": 5.2
     },
     {
       "case": "go-tests",
@@ -98,19 +79,8 @@
       "after_bytes": 1968,
       "reduction_pct": 71.9,
       "recovered_exact": true,
-      "p50_ms": 18.13,
-      "p95_ms": 18.24
-    },
-    {
-      "case": "go-tests",
-      "kind": "shell",
-      "agent": "agy",
-      "before_bytes": 7003,
-      "after_bytes": 1968,
-      "reduction_pct": 71.9,
-      "recovered_exact": true,
-      "p50_ms": 18.5,
-      "p95_ms": 19.36
+      "p50_ms": 11.72,
+      "p95_ms": 12.47
     },
     {
       "case": "pytest",
@@ -120,8 +90,8 @@
       "after_bytes": 5810,
       "reduction_pct": 23.96,
       "recovered_exact": true,
-      "p50_ms": 7.92,
-      "p95_ms": 8.8
+      "p50_ms": 4.63,
+      "p95_ms": 4.77
     },
     {
       "case": "pytest",
@@ -131,19 +101,8 @@
       "after_bytes": 5810,
       "reduction_pct": 23.96,
       "recovered_exact": true,
-      "p50_ms": 19.96,
-      "p95_ms": 20.9
-    },
-    {
-      "case": "pytest",
-      "kind": "shell",
-      "agent": "agy",
-      "before_bytes": 7641,
-      "after_bytes": 5810,
-      "reduction_pct": 23.96,
-      "recovered_exact": true,
-      "p50_ms": 18.84,
-      "p95_ms": 19.12
+      "p50_ms": 12.39,
+      "p95_ms": 13.81
     },
     {
       "case": "vitest",
@@ -153,8 +112,8 @@
       "after_bytes": 4269,
       "reduction_pct": 23.51,
       "recovered_exact": true,
-      "p50_ms": 8.18,
-      "p95_ms": 8.32
+      "p50_ms": 4.01,
+      "p95_ms": 4.3
     },
     {
       "case": "vitest",
@@ -164,19 +123,8 @@
       "after_bytes": 4269,
       "reduction_pct": 23.51,
       "recovered_exact": true,
-      "p50_ms": 18.68,
-      "p95_ms": 18.78
-    },
-    {
-      "case": "vitest",
-      "kind": "shell",
-      "agent": "agy",
-      "before_bytes": 5581,
-      "after_bytes": 4269,
-      "reduction_pct": 23.51,
-      "recovered_exact": true,
-      "p50_ms": 19.71,
-      "p95_ms": 20.59
+      "p50_ms": 11.33,
+      "p95_ms": 12.8
     },
     {
       "case": "build-progress",
@@ -186,8 +134,8 @@
       "after_bytes": 368,
       "reduction_pct": 94.14,
       "recovered_exact": true,
-      "p50_ms": 7.93,
-      "p95_ms": 8.98
+      "p50_ms": 3.81,
+      "p95_ms": 3.95
     },
     {
       "case": "build-progress",
@@ -197,19 +145,8 @@
       "after_bytes": 368,
       "reduction_pct": 94.14,
       "recovered_exact": true,
-      "p50_ms": 18.47,
-      "p95_ms": 19.6
-    },
-    {
-      "case": "build-progress",
-      "kind": "shell",
-      "agent": "agy",
-      "before_bytes": 6284,
-      "after_bytes": 368,
-      "reduction_pct": 94.14,
-      "recovered_exact": true,
-      "p50_ms": 18.37,
-      "p95_ms": 18.95
+      "p50_ms": 11.96,
+      "p95_ms": 12.69
     },
     {
       "case": "rg-search",
@@ -219,8 +156,8 @@
       "after_bytes": 4832,
       "reduction_pct": 53.1,
       "recovered_exact": true,
-      "p50_ms": 7.7,
-      "p95_ms": 8.73
+      "p50_ms": 4.73,
+      "p95_ms": 4.86
     },
     {
       "case": "rg-search",
@@ -230,19 +167,8 @@
       "after_bytes": 4832,
       "reduction_pct": 53.1,
       "recovered_exact": true,
-      "p50_ms": 18.49,
-      "p95_ms": 19.34
-    },
-    {
-      "case": "rg-search",
-      "kind": "shell",
-      "agent": "agy",
-      "before_bytes": 10302,
-      "after_bytes": 4832,
-      "reduction_pct": 53.1,
-      "recovered_exact": true,
-      "p50_ms": 18.36,
-      "p95_ms": 19.17
+      "p50_ms": 11.14,
+      "p95_ms": 11.91
     },
     {
       "case": "find-paths",
@@ -252,8 +178,8 @@
       "after_bytes": 1755,
       "reduction_pct": 70.75,
       "recovered_exact": true,
-      "p50_ms": 7.56,
-      "p95_ms": 8.2
+      "p50_ms": 4.03,
+      "p95_ms": 4.68
     },
     {
       "case": "find-paths",
@@ -263,19 +189,8 @@
       "after_bytes": 1755,
       "reduction_pct": 70.75,
       "recovered_exact": true,
-      "p50_ms": 18.08,
-      "p95_ms": 18.91
-    },
-    {
-      "case": "find-paths",
-      "kind": "shell",
-      "agent": "agy",
-      "before_bytes": 6000,
-      "after_bytes": 1755,
-      "reduction_pct": 70.75,
-      "recovered_exact": true,
-      "p50_ms": 17.43,
-      "p95_ms": 17.81
+      "p50_ms": 10.17,
+      "p95_ms": 11.2
     },
     {
       "case": "gh-json",
@@ -285,8 +200,8 @@
       "after_bytes": 2593,
       "reduction_pct": 62.32,
       "recovered_exact": true,
-      "p50_ms": 7.61,
-      "p95_ms": 8.65
+      "p50_ms": 4.79,
+      "p95_ms": 4.98
     },
     {
       "case": "gh-json",
@@ -296,19 +211,8 @@
       "after_bytes": 2593,
       "reduction_pct": 62.32,
       "recovered_exact": true,
-      "p50_ms": 17.93,
-      "p95_ms": 18.13
-    },
-    {
-      "case": "gh-json",
-      "kind": "shell",
-      "agent": "agy",
-      "before_bytes": 6882,
-      "after_bytes": 2593,
-      "reduction_pct": 62.32,
-      "recovered_exact": true,
-      "p50_ms": 18.65,
-      "p95_ms": 19.01
+      "p50_ms": 12.09,
+      "p95_ms": 12.82
     },
     {
       "case": "generic-log",
@@ -318,8 +222,8 @@
       "after_bytes": 441,
       "reduction_pct": 96.46,
       "recovered_exact": true,
-      "p50_ms": 8.64,
-      "p95_ms": 9.06
+      "p50_ms": 4.88,
+      "p95_ms": 4.95
     },
     {
       "case": "generic-log",
@@ -329,19 +233,8 @@
       "after_bytes": 441,
       "reduction_pct": 96.46,
       "recovered_exact": true,
-      "p50_ms": 21.8,
-      "p95_ms": 21.89
-    },
-    {
-      "case": "generic-log",
-      "kind": "shell",
-      "agent": "agy",
-      "before_bytes": 12450,
-      "after_bytes": 441,
-      "reduction_pct": 96.46,
-      "recovered_exact": true,
-      "p50_ms": 20.61,
-      "p95_ms": 21.11
+      "p50_ms": 12.61,
+      "p95_ms": 13.58
     },
     {
       "case": "generic-huge",
@@ -351,8 +244,8 @@
       "after_bytes": 6515,
       "reduction_pct": 61.0,
       "recovered_exact": true,
-      "p50_ms": 7.98,
-      "p95_ms": 8.67
+      "p50_ms": 4.96,
+      "p95_ms": 5.0
     },
     {
       "case": "generic-huge",
@@ -362,19 +255,8 @@
       "after_bytes": 6515,
       "reduction_pct": 61.0,
       "recovered_exact": true,
-      "p50_ms": 21.13,
-      "p95_ms": 21.97
-    },
-    {
-      "case": "generic-huge",
-      "kind": "shell",
-      "agent": "agy",
-      "before_bytes": 16703,
-      "after_bytes": 6515,
-      "reduction_pct": 61.0,
-      "recovered_exact": true,
-      "p50_ms": 21.3,
-      "p95_ms": 21.45
+      "p50_ms": 13.94,
+      "p95_ms": 14.56
     },
     {
       "case": "literal-control",
@@ -384,8 +266,8 @@
       "after_bytes": 59,
       "reduction_pct": 0.0,
       "recovered_exact": null,
-      "p50_ms": 7.32,
-      "p95_ms": 7.51
+      "p50_ms": 3.17,
+      "p95_ms": 3.38
     },
     {
       "case": "literal-control",
@@ -395,19 +277,8 @@
       "after_bytes": 59,
       "reduction_pct": 0.0,
       "recovered_exact": null,
-      "p50_ms": 18.46,
-      "p95_ms": 18.74
-    },
-    {
-      "case": "literal-control",
-      "kind": "control",
-      "agent": "agy",
-      "before_bytes": 59,
-      "after_bytes": 59,
-      "reduction_pct": 0.0,
-      "recovered_exact": null,
-      "p50_ms": 18.36,
-      "p95_ms": 22.63
+      "p50_ms": 10.09,
+      "p95_ms": 11.25
     },
     {
       "case": "git-diff",
@@ -417,8 +288,8 @@
       "after_bytes": 6181,
       "reduction_pct": 0.0,
       "recovered_exact": null,
-      "p50_ms": 3.26,
-      "p95_ms": 3.49
+      "p50_ms": 2.61,
+      "p95_ms": 3.21
     },
     {
       "case": "git-diff",
@@ -428,19 +299,8 @@
       "after_bytes": 6181,
       "reduction_pct": 0.0,
       "recovered_exact": null,
-      "p50_ms": 10.88,
-      "p95_ms": 11.19
-    },
-    {
-      "case": "git-diff",
-      "kind": "control",
-      "agent": "agy",
-      "before_bytes": 6181,
-      "after_bytes": 6181,
-      "reduction_pct": 0.0,
-      "recovered_exact": null,
-      "p50_ms": 10.33,
-      "p95_ms": 10.74
+      "p50_ms": 6.89,
+      "p95_ms": 7.95
     },
     {
       "case": "failing-test",
@@ -450,8 +310,8 @@
       "after_bytes": 4788,
       "reduction_pct": 0.0,
       "recovered_exact": null,
-      "p50_ms": 3.46,
-      "p95_ms": 3.5
+      "p50_ms": 2.87,
+      "p95_ms": 2.96
     },
     {
       "case": "failing-test",
@@ -461,19 +321,8 @@
       "after_bytes": 4788,
       "reduction_pct": 0.0,
       "recovered_exact": null,
-      "p50_ms": 13.97,
-      "p95_ms": 14.6
-    },
-    {
-      "case": "failing-test",
-      "kind": "control",
-      "agent": "agy",
-      "before_bytes": 4788,
-      "after_bytes": 4788,
-      "reduction_pct": 0.0,
-      "recovered_exact": null,
-      "p50_ms": 13.63,
-      "p95_ms": 14.12
+      "p50_ms": 9.43,
+      "p95_ms": 10.23
     },
     {
       "case": "mcp-json",
@@ -483,8 +332,8 @@
       "after_bytes": 8549,
       "reduction_pct": 43.24,
       "recovered_exact": true,
-      "p50_ms": 8.33,
-      "p95_ms": 9.08
+      "p50_ms": 4.67,
+      "p95_ms": 5.5
     },
     {
       "case": "grep-hits",
@@ -494,8 +343,8 @@
       "after_bytes": 4832,
       "reduction_pct": 53.1,
       "recovered_exact": true,
-      "p50_ms": 7.78,
-      "p95_ms": 8.02
+      "p50_ms": 4.06,
+      "p95_ms": 5.15
     },
     {
       "case": "web-boilerplate",
@@ -505,8 +354,8 @@
       "after_bytes": 674,
       "reduction_pct": 86.55,
       "recovered_exact": true,
-      "p50_ms": 7.97,
-      "p95_ms": 8.28
+      "p50_ms": 3.8,
+      "p95_ms": 3.86
     }
   ]
 }

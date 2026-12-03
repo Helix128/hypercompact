@@ -52,10 +52,15 @@ The hooks can shorten repetitive build output, passing test logs, search results
 
 ## Benchmarks
 
-| Run | Result |
-| --- | --- |
-| Local hook suite | **62.95% fewer bytes** across 36 compacted rows, from 303,376 to 112,413. All originals recovered exactly and all nine control rows kept their output. [Method and results](docs/hooks-cli.md#benchmarks) · [Raw data](docs/benchmarks/hooks-local-2026-12-01.json) |
-| Claude Code pilot | **6 of 6 trials passed.** On those workloads, Hypercompact used 5.15% fewer input tokens than Caveman Wrap and 4.34% fewer than native Claude Code. [Pilot methodology and results](docs/caveman-benchmark.md) |
+In local tests, Hypercompact reduced compacted tool output by **62.51%** and recovered every original exactly. In single-command Claude comparisons, all tasks passed (`8/8`) and Hypercompact used **21.1% fewer input tokens** with Opus 5.5 and **21.5% fewer** with Sonnet 5.5. In 4–6 turn long sessions on Sonnet 5.5, Hypercompact cut total estimated API cost by **33.7%** (`$0.2214` vs. `$0.3340` native) and up to **53.7%** on 6-turn multi-tool triage. [See the results and trade-offs](docs/benchmark-costs.md).
+
+![Matched tool-output comparisons with task passes, input tokens and estimated API cost.](docs/assets/benchmark-tools.png)
+
+## Optional response skill
+
+The [Hypercompact skill](skills/hypercompact/SKILL.md) guides concise, complete responses and complements the tool-output hooks. In matched skill evaluations, it passed **8/8** on Opus 5.5 (**60.5% fewer output tokens** vs native) and Sonnet 5.5 (**38.6% fewer**), and combining hooks + skill achieved the lowest cost on 6-turn multi-tool triage. [See the response skill results](docs/benchmark-costs.md#response-skills). It uses model-specific prompting guidance when the model is known and a general approach otherwise.
+
+To make the skill available in a project, copy `skills/hypercompact` into `.agents/skills/` for Codex or `.claude/skills/` for Claude Code. Start a new agent session and ask it to use the Hypercompact skill. [Skill installation](https://developers.openai.com/api/reference/cli)
 
 ## Optional launch modes
 
@@ -66,5 +71,5 @@ The hooks can shorten repetitive build output, passing test logs, search results
 
 - [Hooks and plugins](docs/hooks-cli.md) for setup, recovery, and local state.
 - [Architecture](ARCHITECTURE.md) and the [compaction pipeline](docs/compaction-pipeline.md) for how tool results move through Hypercompact.
-- [Evaluation](docs/compaction-evaluation.md) for the benchmark protocol and related research.
+- [Benchmarks](docs/benchmark-costs.md) for results, examples and cost estimates. [Evaluation](docs/compaction-evaluation.md) covers future testing and related research.
 - [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [GPL 3.0](LICENSE)

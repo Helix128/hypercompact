@@ -45,20 +45,6 @@ python3 tests/codex_proxy_smoke.py /tmp/hypercompact-bin/hypercomp
 python3 tests/hooks_smoke.py /tmp/hypercompact-bin/hypercomp
 ```
 
-## Compare with Caveman Wrap
+## Benchmarks
 
-The comparison script runs native Codex, relay observe and compact modes, and Caveman Wrap under the same model, effort, and sandbox settings. It includes two Cargo workloads and two controls. Run the simulated comparison with a local Responses API fixture.
-
-```sh
-python3 tests/codex_caveman_eval.py --simulated --repetitions 1 > /tmp/codex-sim.jsonl
-python3 tests/codex_caveman_eval.py --summarize /tmp/codex-sim.jsonl
-```
-
-The live comparison uses your API key and requires `--allow-billed`. The prices in this command are inputs for the estimate. Set them for the rates you want to evaluate.
-
-```sh
-python3 tests/codex_caveman_eval.py --run-live --allow-billed --model gpt-5.4 --effort low --repetitions 2 > /tmp/codex-live.jsonl
-python3 tests/codex_caveman_eval.py --summarize /tmp/codex-live.jsonl --input-price 2.50 --cached-input-price 0.25 --output-price 10.00
-```
-
-The saved [hook benchmark](hooks-cli.md#benchmarks) is a separate comparison using Codex's hook integration.
+See the [benchmark results](benchmark-costs.md) for the Codex comparison, examples and estimated costs.

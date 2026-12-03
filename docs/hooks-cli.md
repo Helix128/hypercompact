@@ -55,14 +55,4 @@ python3 tests/hooks_smoke.py /tmp/hc-install-test/hypercomp
 
 ## Benchmarks
 
-The local suite ran 17 cases with five iterations per row. All 36 compacted rows recovered the exact original, and the nine control rows preserved output and exit codes. The compacted payload fell from 303,376 to 112,413 bytes, a 62.95% reduction. Median p50 latency was 17.93 ms. Run `tests/hooks_bench.py` to reproduce the suite and see the per-case breakdown. [Local results](benchmarks/hooks-local-2026-12-01.json)
-
-The live Codex CLI run used `gpt-6.2-sol` at low effort. The Cargo progress case passed with and without the hook. It went from 8,216 to 355 bytes of presented stdout and from 52,615 to 51,264 input tokens. The runs took 8.15 and 8.83 seconds respectively. The remaining three cases exited early when the account hit its usage limit. [Codex raw results](benchmarks/codex-hooks-2026-12-01.jsonl) · [Runner](../tests/codex_hooks_eval.py)
-
-The live Claude Code run used `claude-sonnet-4-6`. All six trials returned exact answers. The table shows the original and compacted result for each workload. [Claude raw results](benchmarks/claude-hooks-2026-12-01.jsonl) · [Runner](../tests/claude_caveman_eval.py)
-
-| Workload | Total input tokens | Presented stdout |
-| --- | --- | --- |
-| Cargo progress | 22,952 to 21,409 | 8,139 to 278 bytes |
-| Cargo tests | 25,780 to 24,214 | 11,754 to 7,076 bytes |
-| Literal control | 23,294 to 23,287 | Unchanged |
+The local tests check that compacted output can be recovered exactly. Live tests also check task success, token use and estimated API costs with Claude Code and Codex. See the [benchmark results](benchmark-costs.md) for examples, comparisons and limitations.

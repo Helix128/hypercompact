@@ -29,7 +29,7 @@ Run `hc-proxy show ID --session SESSION_ID` in the same workspace to recover a r
 
 ## Evaluation
 
-Start with 24 reproducible tasks across six groups: logs, structured data, code search, tools and skills, long sessions, and controls with no eligible content. Hold out at least one task per group. Use three repetitions per pair. Compare baseline, passthrough, compaction, Caveman Ultra and Caveman Wrap where compatible, up to 360 initial task runs. Each additional arm adds 72 runs. Separate cold and warm caches and fix the model, effort, permissions and budget. [Benchmark protocol](compaction-evaluation.md)
+Start with 24 reproducible tasks across six groups: logs, structured data, code search, tools and skills, long sessions, and controls with no eligible content. Hold out at least one task per group. Use three repetitions per pair. Compare baseline, passthrough, compaction and equivalent tool-output approaches. Evaluate response skills separately and include combined configurations where relevant. Separate cold and warm caches and fix the model, effort, permissions and budget. [Benchmark protocol](compaction-evaluation.md)
 
 | Gate | Proposed release criterion |
 | --- | --- |

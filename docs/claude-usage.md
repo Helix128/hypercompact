@@ -47,4 +47,4 @@ Run the Claude Code smoke test against a local Messages API fixture. The test us
 python3 tests/claude_code_smoke.py /tmp/hypercompact-bin/hypercomp
 ```
 
-The smoke test compares native output, observation mode, and compaction, then checks that recovery returns the original. For saved measurements, see the [hook benchmarks](hooks-cli.md#benchmarks) and the [Caveman pilot](caveman-benchmark.md).
+The smoke test compares native output, observation mode, and compaction, then checks that recovery returns the original. For saved measurements, see the [benchmark results](benchmark-costs.md).
