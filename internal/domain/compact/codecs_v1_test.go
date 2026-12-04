@@ -38,6 +38,21 @@ func TestTableSchemaCodec(t *testing.T) {
 		t.Fatalf("missing %s candidate for JSON array", TableSchemaV1)
 	}
 
+	// 1b. Near-homogeneous JSON object-array (optional field omitted on some rows)
+	nearHomog := `[
+  {"id": 101, "service": "gateway", "status": "ok"},
+  {"id": 102, "service": "worker", "status": "degraded", "owner": "sre-team"},
+  {"id": 103, "service": "billing", "status": "ok"},
+  {"id": 104, "service": "search", "status": "ok", "owner": "core-team"}
+]`
+	replayedNear, ok := Replay(TableSchemaV1, nearHomog, "tbl1b", "")
+	if !ok || !strings.Contains(replayedNear, "id\towner\tservice\tstatus") || !strings.Contains(replayedNear, "sre-team") {
+		t.Fatalf("near-homogeneous JSON table replay failed: ok=%v\n%s", ok, replayedNear)
+	}
+	if rep := VerifyProtectedInvariants(nearHomog, replayedNear); !rep.Passed {
+		t.Fatalf("near-homogeneous JSON table failed invariants: %+v", rep.Violations)
+	}
+
 	// 2. Markdown pipe table
 	md := strings.Join([]string{
 		"| Service        | Port  | Status   |",

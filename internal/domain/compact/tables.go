@@ -86,15 +86,24 @@ func jsonArrayTableView(original, pointer string) (string, bool) {
 	if len(rows) < 4 {
 		return "", false
 	}
-	first, ok := rows[0].(map[string]any)
-	if !ok || len(first) == 0 || len(first) > 20 {
-		return "", false
-	}
-	keys := make([]string, 0, len(first))
-	for k := range first {
-		if strings.ContainsAny(k, "\t\r\n") {
+	keySet := make(map[string]struct{})
+	for _, r := range rows {
+		obj, ok := r.(map[string]any)
+		if !ok || len(obj) == 0 {
 			return "", false
 		}
+		for k := range obj {
+			if strings.ContainsAny(k, "\t\r\n") {
+				return "", false
+			}
+			keySet[k] = struct{}{}
+			if len(keySet) > 20 {
+				return "", false
+			}
+		}
+	}
+	keys := make([]string, 0, len(keySet))
+	for k := range keySet {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
@@ -107,18 +116,18 @@ func jsonArrayTableView(original, pointer string) (string, bool) {
 	b.WriteString(strings.Join(keys, "\t"))
 	b.WriteByte('\n')
 	for _, r := range rows {
-		obj, ok := r.(map[string]any)
-		if !ok || len(obj) != len(keys) {
-			return "", false
-		}
+		obj := r.(map[string]any)
 		for idx, k := range keys {
 			val, exists := obj[k]
+			var cell string
 			if !exists {
-				return "", false
-			}
-			cell, ok := formatScalarCell(val)
-			if !ok {
-				return "", false
+				cell = ""
+			} else {
+				var ok bool
+				cell, ok = formatScalarCell(val)
+				if !ok {
+					return "", false
+				}
 			}
 			if idx > 0 {
 				b.WriteByte('\t')
