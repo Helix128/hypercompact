@@ -25,7 +25,10 @@ from long_session_eval import (
     count_traces,
     make_tokens,
     summarize_jsonl,
+    main as lse_main,
+    _load_valid_resume_rows,
 )
+from unittest import mock
 
 
 class LongSessionEvalTest(unittest.TestCase):
@@ -283,6 +286,70 @@ class LongSessionEvalTest(unittest.TestCase):
         payload = json.loads(res.stdout)
         self.assertEqual(payload["dry_run"], "ok")
         self.assertEqual(len(payload["scenarios"]), len(SCENARIO_BUILDERS))
+
+    def test_resume_filters_zero_tokens_and_skips_completed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "run.jsonl"
+            valid_row = {
+                "arm": "native", "scenario": "debug-fix-retest", "rep": 1,
+                "passed": True, "input_tokens": 10, "output_tokens": 5,
+                "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0,
+            }
+            zero_row = {
+                "arm": "hypercompact-hooks", "scenario": "debug-fix-retest", "rep": 1,
+                "passed": False, "input_tokens": 0, "output_tokens": 0,
+                "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0,
+            }
+            out.write_text(json.dumps(valid_row) + "\n" + json.dumps(zero_row) + "\n")
+            rows, done = _load_valid_resume_rows(out)
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(done, {("native", "debug-fix-retest", 1)})
+
+            seen = []
+
+            def fake_runner(arm, scenario, model, effort, rep, *_args):
+                seen.append((arm, scenario, rep))
+                return {
+                    "arm": arm, "scenario": scenario, "rep": rep, "passed": True,
+                    "input_tokens": 12, "output_tokens": 3,
+                    "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0,
+                }
+
+            argv = [
+                "long_session_eval.py", "--run-live", "--resume",
+                "--arms", "native", "hypercompact-hooks",
+                "--scenarios", "debug-fix-retest", "--repetitions", "1",
+                "--out", str(out),
+            ]
+            with mock.patch("sys.argv", argv), mock.patch("long_session_eval.run_claude_session", side_effect=fake_runner):
+                rc = lse_main()
+            self.assertEqual(rc, 0)
+            self.assertEqual(seen, [("hypercompact-hooks", "debug-fix-retest", 1)])
+            saved = [json.loads(ln) for ln in out.read_text().splitlines() if ln.strip()]
+            self.assertEqual(len(saved), 2)
+            self.assertEqual({r["arm"] for r in saved}, {"native", "hypercompact-hooks"})
+
+    def test_stop_on_zero_tokens_exits_75_without_writing_empty_rows(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "run.jsonl"
+
+            def fake_runner(arm, scenario, model, effort, rep, *_args):
+                return {
+                    "arm": arm, "scenario": scenario, "rep": rep, "passed": False,
+                    "input_tokens": 0, "output_tokens": 0,
+                    "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0,
+                }
+
+            argv = [
+                "long_session_eval.py", "--run-live", "--stop-on-zero-tokens", "2",
+                "--arms", "native", "hypercompact-hooks", "hypercompact-full",
+                "--scenarios", "debug-fix-retest", "--repetitions", "1",
+                "--out", str(out),
+            ]
+            with mock.patch("sys.argv", argv), mock.patch("long_session_eval.run_claude_session", side_effect=fake_runner):
+                rc = lse_main()
+            self.assertEqual(rc, 75)
+            self.assertEqual(out.read_text(), "")
 
 
 if __name__ == "__main__":

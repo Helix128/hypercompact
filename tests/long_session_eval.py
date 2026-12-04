@@ -984,6 +984,45 @@ def summarize_jsonl(path: Path) -> str:
     return "\n".join(lines)
 
 
+def _row_total_tokens(row: dict) -> int:
+    keys = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
+    total = sum(row.get(k) or 0 for k in keys)
+    if total > 0:
+        return total
+    return sum(
+        sum(t.get(k) or 0 for k in keys)
+        for t in row.get("turns", [])
+        if isinstance(t, dict)
+    )
+
+
+def _load_valid_resume_rows(path: Path) -> tuple[list[dict], set[tuple[str, str, int]]]:
+    valid_rows: list[dict] = []
+    done: set[tuple[str, str, int]] = set()
+    for ln in path.read_text().splitlines():
+        ln = ln.strip()
+        if not ln:
+            continue
+        try:
+            row = json.loads(ln)
+        except json.JSONDecodeError:
+            continue
+        if _row_total_tokens(row) <= 0:
+            continue
+        key = (row.get("arm"), row.get("scenario"), row.get("rep"))
+        if None in key or key in done:
+            continue
+        done.add(key)
+        valid_rows.append(row)
+    return valid_rows, done
+
+
+def _rewrite_jsonl_atomic(path: Path, rows: list[dict]) -> None:
+    tmp_path = path.with_name(f".{path.name}.tmp.{os.getpid()}")
+    tmp_path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    os.replace(tmp_path, path)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--client", choices=("claude", "codex"), default="claude")
@@ -998,6 +1037,10 @@ def main() -> int:
     parser.add_argument("--caveman-hook-command", default=str(DEFAULT_CAVEMAN_HOOK))
     parser.add_argument("--seed", type=int, default=20261202)
     parser.add_argument("--out", type=Path)
+    parser.add_argument("--resume", action="store_true",
+                        help="Preserve valid (>0 tokens) rows in --out and run only missing combinations.")
+    parser.add_argument("--stop-on-zero-tokens", type=int, default=3,
+                        help="Stop with exit 75 after N consecutive 0-token rows (0 disables).")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--dry-run", action="store_true", help="Verify scenario workspaces offline without model calls.")
     mode.add_argument("--run-live", action="store_true", help="Run live multi-turn benchmark sessions.")
@@ -1009,6 +1052,8 @@ def main() -> int:
     if args.summarize:
         print(summarize_jsonl(args.summarize))
         return 0
+    if args.resume and not args.out:
+        parser.error("--resume requires --out")
 
     if args.arms is None:
         args.arms = [a for a in ARMS if args.client == "claude" or a not in CLAUDE_ONLY_ARMS]
@@ -1021,7 +1066,19 @@ def main() -> int:
     runner = run_claude_session if args.client == "claude" else run_codex_session
     rng = random.Random(args.seed)
     all_ok = True
-    out_fh = args.out.open("w") if args.out else None
+    done: set[tuple[str, str, int]] = set()
+    if args.out:
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        if args.resume and args.out.exists():
+            valid_rows, done = _load_valid_resume_rows(args.out)
+            _rewrite_jsonl_atomic(args.out, valid_rows)
+            all_ok = all(bool(r.get("passed")) for r in valid_rows)
+            out_fh = args.out.open("a")
+        else:
+            out_fh = args.out.open("w")
+    else:
+        out_fh = None
+    zero_streak = 0
     try:
         for rep in range(1, args.repetitions + 1):
             for scenario_name in args.scenarios:
@@ -1029,10 +1086,27 @@ def main() -> int:
                 arms = list(args.arms)
                 rng.shuffle(arms)
                 for arm in arms:
+                    if (arm, scenario_name, rep) in done:
+                        continue
                     row = runner(
                         arm, scenario_name, model, args.effort, rep,
                         args.caveman_skill, args.caveman_hook_command, tokens,
                     )
+                    total_tokens = _row_total_tokens(row)
+                    if total_tokens == 0:
+                        zero_streak += 1
+                        if args.stop_on_zero_tokens > 0 and zero_streak >= args.stop_on_zero_tokens:
+                            print(
+                                f"stopping: {zero_streak} consecutive 0-token rows (likely rate-limited)",
+                                file=sys.stderr,
+                            )
+                            return 75
+                        if args.stop_on_zero_tokens > 0:
+                            print(json.dumps(row), flush=True)
+                            all_ok = False
+                            continue
+                    else:
+                        zero_streak = 0
                     line = json.dumps(row)
                     print(line, flush=True)
                     if out_fh:
