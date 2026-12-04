@@ -2,8 +2,7 @@
 
 Hypercompact has two main paths: the installed hooks and the optional Codex API relay. Run the tests for the path you changed, and describe the user-visible behavior in your pull request. [Architecture](ARCHITECTURE.md)
 
-> [!IMPORTANT]
-> Read [AGENTS.md](AGENTS.md) before working. Never use or invoke Antigravity from Codex or Claude, whether through a shell, a tool, an intermediary or its credentials. The first `hc-proxy` phase covers Codex CLI and the Responses API, so run `python3 tests/codex_transport_smoke.py` before changing proxy transport.
+If you work with a coding agent, see the repository instructions in [AGENTS.md](AGENTS.md).
 
 ---
 
@@ -18,7 +17,7 @@ go vet ./...
 ./install.sh /tmp/hypercompact-bin
 ```
 
-The installer puts all three commands in the directory you choose. The smoke tests run against loopback fixtures. They take the matching binary as an argument, except `codex_transport_smoke.py`, which needs the Codex CLI on `PATH`:
+The installer puts all three commands in the directory you choose. The smoke tests run against loopback fixtures. Run `python3 tests/codex_transport_smoke.py` before changing proxy transport. That test needs the Codex CLI on `PATH`. The other smoke tests below take the matching binary as an argument.
 
 ```sh
 python3 tests/claude_code_smoke.py /tmp/hypercompact-bin/hypercomp
