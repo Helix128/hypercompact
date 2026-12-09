@@ -1,0 +1,86 @@
+package runner
+
+import (
+	"bytes"
+	"errors"
+	"strings"
+	"testing"
+)
+
+func TestExecReport(t *testing.T) {
+	t.Setenv("HC_HOOKS_STATE_DIR", t.TempDir())
+	base := []string{"--agent", "claude", "--session", "0123456789abcdef0123456789abcdef", "--call-id", "c1"}
+	with := func(extra ...string) []string { return append(append([]string{}, base...), extra...) }
+
+	tests := []struct {
+		name       string
+		args       []string
+		wantOut    string
+		wantErrOut string
+		wantCode   int // 0 = no ExitError
+		wantErr    bool
+	}{
+		{name: "success observe", args: with("--mode", "observe", "--", "echo", "hi"), wantOut: "hi"},
+		{name: "exit code propagated", args: with("--shell", "--", "echo out; exit 3"), wantOut: "out", wantCode: 3, wantErr: true},
+		{name: "stderr separate", args: with("--shell", "--", "echo err >&2"), wantErrOut: "err"},
+		{name: "merge stderr", args: with("--merge-stderr", "--shell", "--", "echo err >&2"), wantOut: "err"},
+		{name: "missing command", args: base, wantErr: true},
+		{name: "bad agent", args: []string{"--agent", "nope", "--session", "s", "--call-id", "c", "--", "echo"}, wantErr: true},
+		{name: "bad mode", args: with("--mode", "weird", "--", "echo", "x"), wantErr: true},
+		{name: "missing session", args: []string{"--agent", "claude", "--call-id", "c", "--", "echo"}, wantErr: true},
+		{name: "unknown flag", args: with("--bogus", "--", "echo"), wantErr: true},
+		{name: "nonexistent binary", args: with("--", "/nonexistent/binary-xyz"), wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var out, errOut bytes.Buffer
+			_, err := ExecReport(tt.args, &out, &errOut)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("err = %v, wantErr %v", err, tt.wantErr)
+			}
+			if tt.wantCode != 0 {
+				var ee *ExitError
+				if !errors.As(err, &ee) || ee.Code != tt.wantCode {
+					t.Fatalf("err = %v, want ExitError code %d", err, tt.wantCode)
+				}
+			}
+			if tt.wantOut != "" && !strings.Contains(out.String(), tt.wantOut) {
+				t.Fatalf("stdout %q missing %q", out.String(), tt.wantOut)
+			}
+			if tt.wantErrOut != "" && !strings.Contains(errOut.String(), tt.wantErrOut) {
+				t.Fatalf("stderr %q missing %q", errOut.String(), tt.wantErrOut)
+			}
+		})
+	}
+}
+
+func TestExecWrapper(t *testing.T) {
+	t.Setenv("HC_HOOKS_STATE_DIR", t.TempDir())
+	var out bytes.Buffer
+	if err := Exec([]string{"--agent", "codex", "--session", "s", "--call-id", "c", "--", "echo", "ok"}, &out, &out); err != nil || !strings.Contains(out.String(), "ok") {
+		t.Fatalf("got (%q, %v)", out.String(), err)
+	}
+	if err := Exec(nil, &out, &out); err == nil {
+		t.Fatal("want usage error")
+	}
+}
+
+func TestExecOverflowPassesThrough(t *testing.T) {
+	t.Setenv("HC_HOOKS_STATE_DIR", t.TempDir())
+	var out bytes.Buffer
+	args := []string{"--agent", "claude", "--session", "s", "--call-id", "c", "--shell", "--", "head -c 1100000 /dev/zero | tr '\\0' a; exit 2"}
+	folded, err := ExecReport(args, &out, &bytes.Buffer{})
+	var ee *ExitError
+	if !errors.As(err, &ee) || ee.Code != 2 || folded || out.Len() != 1100000 {
+		t.Fatalf("folded=%v err=%v len=%d", folded, err, out.Len())
+	}
+}
+
+func TestExitErrorMessage(t *testing.T) {
+	if got := (&ExitError{Code: 4}).Error(); got != "exit status 4" {
+		t.Fatal(got)
+	}
+	if got := (&ExitError{Code: 4, Err: errors.New("boom")}).Error(); got != "boom" {
+		t.Fatal(got)
+	}
+}
