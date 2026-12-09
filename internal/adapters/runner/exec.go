@@ -88,6 +88,7 @@ func ExecReport(args []string, stdout, stderr io.Writer) (folded bool, err error
 	} else {
 		cmd = exec.Command(argv[0], argv[1:]...)
 	}
+	cmd.Stdin = os.Stdin
 	capOut := &boundedCapture{direct: stdout}
 	cmd.Stdout = capOut
 	if *mergeStderr {

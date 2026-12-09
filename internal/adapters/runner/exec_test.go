@@ -3,6 +3,7 @@ package runner
 import (
 	"bytes"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 )
@@ -106,5 +107,18 @@ func TestExecSignalKilledChildExitCode(t *testing.T) {
 func TestExecMissingCommandExit127(t *testing.T) {
 	if got := exitCodeOf(t, "--", "/nonexistent/binary-xyz"); got != 127 {
 		t.Fatalf("code = %d, want 127", got)
+	}
+}
+
+func TestExecForwardsStdin(t *testing.T) {
+	t.Setenv("HC_HOOKS_STATE_DIR", t.TempDir())
+	r, w, _ := os.Pipe()
+	old := os.Stdin
+	os.Stdin = r
+	defer func() { os.Stdin = old }()
+	go func() { w.WriteString("piped-in"); w.Close() }()
+	var out bytes.Buffer
+	if err := Exec([]string{"--agent", "claude", "--session", "s", "--call-id", "c", "--mode", "observe", "--", "cat"}, &out, &out); err != nil || !strings.Contains(out.String(), "piped-in") {
+		t.Fatalf("got (%q, %v)", out.String(), err)
 	}
 }
