@@ -6,9 +6,11 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"strings"
+	"syscall"
 
 	"hypercompact/internal/adapters/hookenv"
 	app "hypercompact/internal/application/hooks"
@@ -100,8 +102,23 @@ func ExecReport(args []string, stdout, stderr io.Writer) (folded bool, err error
 		var exitErr *exec.ExitError
 		if errors.As(runErr, &exitErr) {
 			exitCode = exitErr.ExitCode()
+			if ws, ok := exitErr.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+				exitCode = 128 + int(ws.Signal())
+			}
 		} else {
-			return false, runErr
+			// Shell convention: 127 not found, 126 not executable.
+			code := 1
+			switch {
+			case errors.Is(runErr, exec.ErrNotFound), errors.Is(runErr, fs.ErrNotExist):
+				code = 127
+			case errors.Is(runErr, fs.ErrPermission):
+				code = 126
+			}
+			if code == 1 {
+				return false, runErr
+			}
+			fmt.Fprintln(stderr, "hypercomp:", runErr)
+			return false, &ExitError{Code: code, Err: runErr}
 		}
 	}
 

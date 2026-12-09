@@ -84,3 +84,27 @@ func TestExitErrorMessage(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func exitCodeOf(t *testing.T, extra ...string) int {
+	t.Helper()
+	t.Setenv("HC_HOOKS_STATE_DIR", t.TempDir())
+	args := append([]string{"--agent", "claude", "--session", "s", "--call-id", "c"}, extra...)
+	_, err := ExecReport(args, &bytes.Buffer{}, &bytes.Buffer{})
+	var ee *ExitError
+	if !errors.As(err, &ee) {
+		t.Fatalf("err = %v, want ExitError", err)
+	}
+	return ee.Code
+}
+
+func TestExecSignalKilledChildExitCode(t *testing.T) {
+	if got := exitCodeOf(t, "--shell", "--", "kill -KILL $$"); got != 137 {
+		t.Fatalf("code = %d, want 137", got)
+	}
+}
+
+func TestExecMissingCommandExit127(t *testing.T) {
+	if got := exitCodeOf(t, "--", "/nonexistent/binary-xyz"); got != 127 {
+		t.Fatalf("code = %d, want 127", got)
+	}
+}
