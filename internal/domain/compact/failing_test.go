@@ -64,3 +64,37 @@ func TestFoldFailingPreservesShortOrCompilerErrors(t *testing.T) {
 		t.Fatalf("compiler errors should not be folded:\n%s", got)
 	}
 }
+
+func TestFoldFailingFallsBackToGeneric(t *testing.T) {
+	orig := fxTimestampLog(400)
+	out := Compact("failing-test", orig, "idlog", "")
+	if len(out)*2 >= len(orig) {
+		t.Fatalf("expected >50%% reduction for exit!=0 log, got %d -> %d", len(orig), len(out))
+	}
+	if !strings.Contains(out, "ERROR upstream refused connection to 10.0.0.7:5432") {
+		t.Fatalf("ERROR line lost:\n%s", out)
+	}
+	if !strings.Contains(out, "hypercomp show idlog --lines ") {
+		t.Fatalf("no recover pointer:\n%s", out)
+	}
+}
+
+func TestFoldFailingKeepsEveryDiagnosticLine(t *testing.T) {
+	var b strings.Builder
+	for i := 0; i < 300; i++ {
+		fmt.Fprintf(&b, "INFO tick %d\n", i)
+		if i%50 == 25 {
+			fmt.Fprintf(&b, "ERROR failure code E%04d in unit %d\n", 1000+i, i)
+		}
+	}
+	orig := b.String()
+	out := Compact("failing-test", orig, "iddiag", "")
+	if len(out) >= len(orig) {
+		t.Fatalf("not compacted: %d -> %d", len(orig), len(out))
+	}
+	for _, l := range strings.SplitAfter(orig, "\n") {
+		if strings.Contains(l, "ERROR") && !strings.Contains(out, l) {
+			t.Fatalf("diagnostic line dropped: %q", l)
+		}
+	}
+}

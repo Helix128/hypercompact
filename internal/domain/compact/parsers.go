@@ -81,6 +81,10 @@ var (
 	dockerStep    = regexp.MustCompile(`^#\d+ \[\d+/\d+\] `)
 )
 
+// compilerLoc marks file:line:col: messages (e.g. `undefined: foo`) that carry no
+// diagnostic keyword but are still compiler diagnostics.
+var compilerLoc = regexp.MustCompile(`^[^\s:]+:\d+:\d+: `)
+
 func hasDiagnostic(line string) bool {
 	low := strings.ToLower(line)
 	for _, kw := range []string{"warning", "error", "fail", "panic", "fatal", "denied", "conflict", "exception", "deprecated"} {
@@ -638,7 +642,7 @@ func foldGeneric(original, id, recoverCmd string) string {
 			p1Changed = true
 		}
 		cleaned[i] = cl
-		diag[i] = hasDiagnostic(cl)
+		diag[i] = hasDiagnostic(cl) || compilerLoc.MatchString(cl)
 		tmpl[i] = lineTemplate(cl)
 	}
 
@@ -808,8 +812,13 @@ func foldFailingTests(original, id, recoverCmd string) string {
 		i++
 	}
 	view := b.String()
-	if !compactEnough(original, view) {
-		return original
+	if compactEnough(original, view) {
+		return view
 	}
-	return view
+	// A non-zero exit is routed here for every command, not only test runs, so
+	// fall back to the general fold. It keeps every diagnostic line verbatim.
+	if cand := foldGeneric(original, id, recoverCmd); compactEnough(original, cand) {
+		return cand
+	}
+	return original
 }
