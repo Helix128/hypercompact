@@ -1,13 +1,17 @@
 package installer
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
+	"time"
 
 	"hypercompact/internal/domain/policy"
 )
@@ -58,33 +62,97 @@ func configPath(agent, scope, projectDir string) (string, error) {
 	}
 }
 
-func writeAtomicJSON(path string, v any) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return err
+// resolveTarget follows a symlinked config so the link itself is preserved;
+// a dangling link is refused rather than replaced.
+func resolveTarget(path string) (string, error) {
+	fi, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return path, nil
 	}
-	b, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	if fi.Mode()&os.ModeSymlink == 0 {
+		return path, nil
+	}
+	target, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return "", fmt.Errorf("refusing to replace symlinked config %s: %w", path, err)
+	}
+	return target, nil
+}
+
+// writeAtomicBytes writes b to a temp file in the target directory, fsyncs it and
+// renames it over path, preserving the existing mode (default 0600) and symlinks.
+func writeAtomicBytes(path string, b []byte) error {
+	path, err := resolveTarget(path)
 	if err != nil {
 		return err
 	}
-	b = append(b, '\n')
-	f, err := os.CreateTemp(filepath.Dir(path), ".hc-hooks-")
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return err
+	}
+	mode := os.FileMode(0600)
+	if fi, err := os.Stat(path); err == nil {
+		mode = fi.Mode().Perm()
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), ".hc-tmp-")
 	if err != nil {
 		return err
 	}
 	tmp := f.Name()
 	defer os.Remove(tmp)
-	if err := f.Chmod(0600); err == nil {
+	if err = f.Chmod(mode); err == nil {
 		_, err = f.Write(b)
 	}
 	if err == nil {
-		err = f.Close()
-	} else {
-		_ = f.Close()
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
 	}
 	if err != nil {
 		return err
 	}
 	return os.Rename(tmp, path)
+}
+
+// errNoChange lets a mutation skip the write.
+var errNoChange = errors.New("no change")
+
+func marshalJSON(v any) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+func writeAtomicJSON(path string, v any) error {
+	b, err := marshalJSON(v)
+	if err != nil {
+		return err
+	}
+	return writeAtomicBytes(path, b)
+}
+
+func parseJSONMap(path string, b []byte) (map[string]any, error) {
+	if len(bytes.TrimSpace(b)) == 0 {
+		return map[string]any{}, nil
+	}
+	var m map[string]any
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.UseNumber()
+	if err := dec.Decode(&m); err != nil {
+		return nil, fmt.Errorf("parse %s: %w", path, err)
+	}
+	if m == nil {
+		m = map[string]any{}
+	}
+	return m, nil
 }
 
 func readJSONMap(path string) (map[string]any, error) {
@@ -95,21 +163,51 @@ func readJSONMap(path string) (map[string]any, error) {
 		}
 		return nil, err
 	}
-	if len(strings.TrimSpace(string(b))) == 0 {
-		return map[string]any{}, nil
-	}
-	var m map[string]any
-	if err := json.Unmarshal(b, &m); err != nil {
-		return nil, fmt.Errorf("parse %s: %w", path, err)
-	}
-	if m == nil {
-		m = map[string]any{}
-	}
-	return m, nil
+	return parseJSONMap(path, b)
 }
 
+// modifyJSON is a read-modify-write of a JSON config. If the file changed on disk
+// between read and write (e.g. the agent rewrote it) the mutation is re-applied.
+// ponytail: a small window between the final compare and rename remains; flock
+// would not help because the agents do not take it.
+func modifyJSON(path string, mutate func(m map[string]any) error) error {
+	for attempt := 0; ; attempt++ {
+		orig, err := os.ReadFile(path)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		m, err := parseJSONMap(path, orig)
+		if err != nil {
+			return err
+		}
+		if err := mutate(m); err != nil {
+			if errors.Is(err, errNoChange) {
+				return nil
+			}
+			return err
+		}
+		out, err := marshalJSON(m)
+		if err != nil {
+			return err
+		}
+		cur, err := os.ReadFile(path)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		if bytes.Equal(cur, orig) {
+			return writeAtomicBytes(path, out)
+		}
+		if attempt >= 3 {
+			return fmt.Errorf("%s keeps changing; giving up", path)
+		}
+	}
+}
+
+// isHypercompactCmd matches only commands whose executable is hypercomp (or the
+// legacy hc-hooks) followed by `<marker>` and an optional `--mode <mode>`.
 func isHypercompactCmd(cmd, marker string) bool {
-	return (strings.Contains(cmd, "hypercomp") || strings.Contains(cmd, "hc-hooks")) && strings.Contains(cmd, marker)
+	re := regexp.MustCompile(`(^|[/'"])(hypercomp|hc-hooks)['"]? ` + regexp.QuoteMeta(marker) + `( --mode (observe|compact))?$`)
+	return re.MatchString(strings.TrimSpace(cmd))
 }
 
 func stripHookGroups(groups []any, marker string) []any {
@@ -181,89 +279,113 @@ func Install(agent, scope, projectDir, mode, selfBin string) (string, error) {
 		return "", err
 	}
 	if agent == "agy" {
+		_, statErr := os.Stat(path)
+		freshDir := errors.Is(statErr, os.ErrNotExist)
 		if err := os.MkdirAll(path, 0755); err != nil {
 			return "", err
 		}
-		manifest := map[string]any{
-			"name":        "hypercompact",
-			"version":     "0.1.0",
-			"description": "Reversible local compaction and lifecycle hooks for eligible build, test, and tool output.",
-		}
-		if err := writeAtomicJSON(filepath.Join(path, "plugin.json"), manifest); err != nil {
-			return "", err
-		}
-		cmd := fmt.Sprintf("%s handle agy --mode %s", policy.ShellQuote(selfBin), mode)
-		handler := map[string]any{
-			"type":    "command",
-			"command": cmd,
-			"timeout": 10,
-		}
-		hooksDoc := map[string]any{
-			"hypercompact": map[string]any{
-				"SessionStart": []any{handler},
-				"PreToolUse": []any{
-					map[string]any{
-						"matcher": "run_command",
-						"hooks":   []any{handler},
-					},
-				},
-				"PostInvocation": []any{handler},
-			},
-		}
-		if err := writeAtomicJSON(filepath.Join(path, "hooks.json"), hooksDoc); err != nil {
-			return "", err
-		}
-		if err := installMCP(agent, scope, projectDir, selfBin); err != nil {
+		if err := installAgy(path, scope, projectDir, mode, selfBin); err != nil {
+			if freshDir { // only remove a plugin dir we just created
+				err = errors.Join(err, os.RemoveAll(path))
+			}
 			return "", err
 		}
 		return path, nil
 	}
+	return installClaudeCodex(agent, scope, projectDir, mode, selfBin, path)
+}
 
-	rootDoc, err := readJSONMap(path)
-	if err != nil {
-		return "", err
+func installAgy(path, scope, projectDir, mode, selfBin string) error {
+	manifest := map[string]any{
+		"name":        "hypercompact",
+		"version":     "0.1.0",
+		"description": "Reversible local compaction and lifecycle hooks for eligible build, test, and tool output.",
 	}
-	hooksMap, ok := rootDoc["hooks"].(map[string]any)
-	if !ok || hooksMap == nil {
-		hooksMap = map[string]any{}
+	if err := writeAtomicJSON(filepath.Join(path, "plugin.json"), manifest); err != nil {
+		return err
 	}
+	cmd := fmt.Sprintf("%s handle agy --mode %s", policy.ShellQuote(selfBin), mode)
+	handler := map[string]any{
+		"type":    "command",
+		"command": cmd,
+		"timeout": 10,
+	}
+	hooksDoc := map[string]any{
+		"hypercompact": map[string]any{
+			"SessionStart": []any{handler},
+			"PreToolUse": []any{
+				map[string]any{
+					"matcher": "run_command",
+					"hooks":   []any{handler},
+				},
+			},
+			"PostInvocation": []any{handler},
+		},
+	}
+	if err := writeAtomicJSON(filepath.Join(path, "hooks.json"), hooksDoc); err != nil {
+		return err
+	}
+	agent := "agy"
+	if err := installMCP(agent, scope, projectDir, selfBin); err != nil {
+		return err
+	}
+	return nil
+}
 
+func installClaudeCodex(agent, scope, projectDir, mode, selfBin, path string) (string, error) {
+
+	prev, prevErr := os.ReadFile(path)
 	marker := "handle " + agent
 	cmd := fmt.Sprintf("%s handle %s --mode %s", policy.ShellQuote(selfBin), agent, mode)
 	entry := map[string]any{"type": "command", "command": cmd}
+	err := modifyJSON(path, func(rootDoc map[string]any) error {
+		hooksMap, ok := rootDoc["hooks"].(map[string]any)
+		if !ok || hooksMap == nil {
+			hooksMap = map[string]any{}
+		}
 
-	for _, ev := range []string{"SessionStart", "SubagentStart", "PreToolUse", "PostToolUse", "PostToolUseFailure", "PreCompact", "PostCompact"} {
-		if existing, ok := hooksMap[ev].([]any); ok {
-			cleaned := stripHookGroups(existing, marker)
-			if len(cleaned) == 0 {
-				delete(hooksMap, ev)
-			} else {
-				hooksMap[ev] = cleaned
+		for _, ev := range []string{"SessionStart", "SubagentStart", "PreToolUse", "PostToolUse", "PostToolUseFailure", "PreCompact", "PostCompact"} {
+			if existing, ok := hooksMap[ev].([]any); ok {
+				cleaned := stripHookGroups(existing, marker)
+				if len(cleaned) == 0 {
+					delete(hooksMap, ev)
+				} else {
+					hooksMap[ev] = cleaned
+				}
 			}
 		}
-	}
 
-	addGroup := func(ev string, group map[string]any) {
-		existing, _ := hooksMap[ev].([]any)
-		hooksMap[ev] = append(existing, group)
-	}
-	addGroup("SessionStart", map[string]any{"hooks": []any{entry}})
-	if agent == "claude" {
-		addGroup("PreToolUse", map[string]any{"matcher": "Bash", "hooks": []any{entry}})
-		addGroup("PostToolUse", map[string]any{"matcher": "Bash|Grep|Glob|WebFetch|WebSearch|mcp__.*", "hooks": []any{entry}})
-		addGroup("PostToolUseFailure", map[string]any{"hooks": []any{entry}})
-	} else {
-		addGroup("PreToolUse", map[string]any{"matcher": "Bash", "hooks": []any{entry}})
-		addGroup("SubagentStart", map[string]any{"hooks": []any{entry}})
-	}
-	addGroup("PreCompact", map[string]any{"hooks": []any{entry}})
-	addGroup("PostCompact", map[string]any{"hooks": []any{entry}})
+		addGroup := func(ev string, group map[string]any) {
+			existing, _ := hooksMap[ev].([]any)
+			hooksMap[ev] = append(existing, group)
+		}
+		addGroup("SessionStart", map[string]any{"hooks": []any{entry}})
+		if agent == "claude" {
+			addGroup("PreToolUse", map[string]any{"matcher": "Bash", "hooks": []any{entry}})
+			addGroup("PostToolUse", map[string]any{"matcher": "Bash|Grep|Glob|WebFetch|WebSearch|mcp__.*", "hooks": []any{entry}})
+			addGroup("PostToolUseFailure", map[string]any{"hooks": []any{entry}})
+		} else {
+			addGroup("PreToolUse", map[string]any{"matcher": "Bash", "hooks": []any{entry}})
+			addGroup("SubagentStart", map[string]any{"hooks": []any{entry}})
+		}
+		addGroup("PreCompact", map[string]any{"hooks": []any{entry}})
+		addGroup("PostCompact", map[string]any{"hooks": []any{entry}})
 
-	rootDoc["hooks"] = hooksMap
-	if err := writeAtomicJSON(path, rootDoc); err != nil {
+		rootDoc["hooks"] = hooksMap
+		return nil
+	})
+	if err != nil {
 		return "", err
 	}
 	if err := installMCP(agent, scope, projectDir, selfBin); err != nil {
+		// Roll back the hooks so a failed install is not left half-applied.
+		if prevErr == nil {
+			err = errors.Join(err, writeAtomicBytes(path, prev))
+		} else if errors.Is(prevErr, os.ErrNotExist) {
+			if target, rerr := resolveTarget(path); rerr == nil {
+				err = errors.Join(err, os.Remove(target))
+			}
+		}
 		return "", err
 	}
 	return path, nil
@@ -286,7 +408,14 @@ func Uninstall(agent, scope, projectDir string) (string, error) {
 			}
 			return "", err
 		}
-		return path, os.RemoveAll(path)
+		// Remove only files we own, then the directory if nothing else is left.
+		for _, f := range []string{"plugin.json", "hooks.json", "mcp_config.json"} {
+			if err := os.Remove(filepath.Join(path, f)); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return "", err
+			}
+		}
+		_ = os.Remove(path) // fails (kept) when user files remain
+		return path, nil
 	}
 	if err := uninstallMCP(agent, scope, projectDir); err != nil {
 		return "", err
@@ -294,31 +423,29 @@ func Uninstall(agent, scope, projectDir string) (string, error) {
 	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
 		return path, nil
 	}
-	rootDoc, err := readJSONMap(path)
-	if err != nil {
-		return "", err
-	}
-	hooksMap, ok := rootDoc["hooks"].(map[string]any)
-	if !ok || hooksMap == nil {
-		return path, nil
-	}
 	marker := "handle " + agent
-	for _, ev := range []string{"SessionStart", "SubagentStart", "PreToolUse", "PostToolUse", "PostToolUseFailure", "PreCompact", "PostCompact"} {
-		if existing, ok := hooksMap[ev].([]any); ok {
-			cleaned := stripHookGroups(existing, marker)
-			if len(cleaned) == 0 {
-				delete(hooksMap, ev)
-			} else {
-				hooksMap[ev] = cleaned
+	return path, modifyJSON(path, func(rootDoc map[string]any) error {
+		hooksMap, ok := rootDoc["hooks"].(map[string]any)
+		if !ok || hooksMap == nil {
+			return nil
+		}
+		for _, ev := range []string{"SessionStart", "SubagentStart", "PreToolUse", "PostToolUse", "PostToolUseFailure", "PreCompact", "PostCompact"} {
+			if existing, ok := hooksMap[ev].([]any); ok {
+				cleaned := stripHookGroups(existing, marker)
+				if len(cleaned) == 0 {
+					delete(hooksMap, ev)
+				} else {
+					hooksMap[ev] = cleaned
+				}
 			}
 		}
-	}
-	if len(hooksMap) == 0 {
-		delete(rootDoc, "hooks")
-	} else {
-		rootDoc["hooks"] = hooksMap
-	}
-	return path, writeAtomicJSON(path, rootDoc)
+		if len(hooksMap) == 0 {
+			delete(rootDoc, "hooks")
+		} else {
+			rootDoc["hooks"] = hooksMap
+		}
+		return nil
+	})
 }
 
 // InspectStatus checks binary availability and hook installation for all 3 agents.
@@ -341,7 +468,10 @@ func InspectStatus(scope, projectDir string) ([]AgentStatus, error) {
 		}
 		if _, err := exec.LookPath(agent); err == nil {
 			st.BinaryFound = true
-			if b, err := exec.Command(agent, "--version").Output(); err == nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			b, err := exec.CommandContext(ctx, agent, "--version").Output()
+			cancel()
+			if err == nil {
 				st.Version = strings.TrimSpace(strings.Split(string(b), "\n")[0])
 			}
 		}
