@@ -61,10 +61,23 @@ func foldAuto(original, id, recoverCmd string) string {
 			return cand
 		}
 	}
+	if cand := foldDiagnostics(original, id, recoverCmd); compactEnough(original, cand) {
+		return cand
+	}
 	if cand := foldSearch(original, id, recoverCmd); compactEnough(original, cand) {
 		return cand
 	}
 	if cand := foldGeneric(original, id, recoverCmd); compactEnough(original, cand) {
+		return cand
+	}
+	return original
+}
+
+// foldDiagnostics applies the lossless columnar compiler-diagnostics view on
+// the default (non-router) path; it returns original when the output is not
+// purely file:line:col diagnostics.
+func foldDiagnostics(original, id, recoverCmd string) string {
+	if cand, ok := diagnosticsColumnarView(original, fmt.Sprintf("[recover: %s %s]\n", recoverCmd, id), true); ok {
 		return cand
 	}
 	return original
@@ -885,6 +898,9 @@ func foldFailingTests(original, id, recoverCmd string) string {
 	}
 	// A non-zero exit is routed here for every command, not only test runs, so
 	// fall back to the general fold. It keeps every diagnostic line verbatim.
+	if cand := foldDiagnostics(original, id, recoverCmd); compactEnough(original, cand) {
+		return cand
+	}
 	if cand := foldGeneric(original, id, recoverCmd); compactEnough(original, cand) {
 		return cand
 	}

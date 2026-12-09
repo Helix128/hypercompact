@@ -124,3 +124,22 @@ func TestPassingRunsWithDiagnosticWordsInTestNames(t *testing.T) {
 }
 
 func orig3() string { return fxGoErrorNames(150) }
+
+func TestDiagnosticsColumnarOnDefaultPath(t *testing.T) {
+	var b strings.Builder
+	for i := 0; i < 120; i++ {
+		fmt.Fprintf(&b, "internal/domain/compact/some_long_file_name.go:%d:%d: error: undefined: sym%d\n", 10+i, 1+i%8, i)
+	}
+	orig := b.String()
+	for _, kind := range []string{"auto", "failing-test"} {
+		out := Compact(kind, orig, "iddc", "")
+		if len(out) >= len(orig)*8/10 || !strings.Contains(out, "File: internal/domain/compact/some_long_file_name.go") {
+			t.Fatalf("kind=%s columnar view not used: %d -> %d\n%.200s", kind, len(orig), len(out), out)
+		}
+		for i := 0; i < 120; i++ {
+			if want := fmt.Sprintf("%d:%d: error: undefined: sym%d\n", 10+i, 1+i%8, i); !strings.Contains(out, want) {
+				t.Fatalf("kind=%s lost diagnostic %q", kind, want)
+			}
+		}
+	}
+}
