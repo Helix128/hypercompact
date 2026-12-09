@@ -17,7 +17,7 @@ go vet ./...
 ./install.sh /tmp/hypercompact-bin
 ```
 
-The installer puts all three commands in the directory you choose. The smoke tests run against loopback fixtures. Run `python3 tests/codex_transport_smoke.py` before changing proxy transport. That test needs the Codex CLI on `PATH`. The other smoke tests below take the matching binary as an argument.
+The installer puts the single `hypercomp` binary in the directory you choose. The smoke tests run against loopback fixtures. Run `python3 tests/codex_transport_smoke.py` before changing proxy transport. That test needs the Codex CLI on `PATH`. The other smoke tests below take the matching binary as an argument.
 
 ```sh
 python3 tests/claude_code_smoke.py /tmp/hypercompact-bin/hypercomp
@@ -26,7 +26,7 @@ python3 tests/hooks_smoke.py /tmp/hypercompact-bin/hypercomp
 python3 tests/codex_transport_smoke.py
 ```
 
-For local hook measurements, run `python3 tests/hooks_bench.py /tmp/hypercompact-bin/hc-hooks`. It feeds synthetic hook events, and both the benchmark and the hook smoke test exercise the Antigravity adapter through local fixtures.
+For local hook measurements, run `python3 tests/hooks_bench.py /tmp/hypercompact-bin/hypercomp`. It feeds synthetic hook events, and both the benchmark and the hook smoke test exercise the Antigravity adapter through local fixtures.
 
 ---
 
@@ -36,7 +36,7 @@ Every compactor must keep the original output recoverable. Recovery recomputes t
 
 - Add or update focused tests in the package that owns the logic, including unchanged and ineligible inputs.
 - Keep the existing eligibility gates.
-- Keep the fail-open behavior of `hc-hooks exec`.
+- Keep the fail-open behavior of `hypercomp exec`.
 
 ---
 
