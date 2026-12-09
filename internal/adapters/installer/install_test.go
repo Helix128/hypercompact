@@ -246,3 +246,88 @@ func TestModifyJSONRetriesOnConcurrentChange(t *testing.T) {
 		t.Fatalf("calls=%d content=%s", calls, b)
 	}
 }
+
+func TestIsHypercompactCmdIsNotOverBroad(t *testing.T) {
+	m := "handle claude"
+	for _, c := range []string{
+		"'/usr/bin/hypercomp' handle claude --mode compact",
+		"hypercomp handle claude --mode observe",
+		"/x/hc-hooks handle claude",
+	} {
+		if !isHypercompactCmd(c, m) {
+			t.Errorf("should match %q", c)
+		}
+	}
+	for _, c := range []string{
+		"my-hypercomp-wrapper.sh handle claude",
+		"echo hypercomp; ./foo handle claude",
+		"/opt/notes/hypercomp/run.sh handle claude --mode x",
+	} {
+		if isHypercompactCmd(c, m) {
+			t.Errorf("should not match %q", c)
+		}
+	}
+}
+
+func TestUninstallKeepsUserFilesAndHooks(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, "c"))
+	if _, err := InstallSkill("claude", "user", "."); err != nil {
+		t.Fatal(err)
+	}
+	sp, _ := SkillPath("claude", "user", ".")
+	extra := filepath.Join(filepath.Dir(sp), "mine.md")
+	if err := os.WriteFile(extra, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := UninstallSkill("claude", "user", "."); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(extra); err != nil {
+		t.Fatalf("user file removed: %v", err)
+	}
+	if _, err := os.Stat(sp); !os.IsNotExist(err) {
+		t.Fatal("SKILL.md should be gone")
+	}
+
+	if _, err := Install("agy", "user", ".", "compact", "/bin/hypercomp"); err != nil {
+		t.Fatal(err)
+	}
+	plug, _ := configPath("agy", "user", ".")
+	extra = filepath.Join(plug, "mine.txt")
+	os.WriteFile(extra, []byte("x"), 0o644)
+	if _, err := Uninstall("agy", "user", "."); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(extra); err != nil {
+		t.Fatalf("user file in plugin dir removed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(plug, "plugin.json")); !os.IsNotExist(err) {
+		t.Fatal("plugin.json should be gone")
+	}
+}
+
+func TestInstallRollsBackHooksWhenMCPFails(t *testing.T) {
+	home := t.TempDir()
+	cfg := filepath.Join(home, "c")
+	t.Setenv("HOME", home)
+	t.Setenv("CLAUDE_CONFIG_DIR", cfg)
+	os.MkdirAll(cfg, 0o755)
+	orig := `{"theme":"dark"}`
+	os.WriteFile(filepath.Join(cfg, "settings.json"), []byte(orig), 0o600)
+	os.WriteFile(filepath.Join(cfg, ".claude.json"), []byte(`{broken`), 0o600) // MCP step fails
+	if _, err := Install("claude", "user", ".", "compact", "/bin/hypercomp"); err == nil {
+		t.Fatal("expected error")
+	}
+	b, _ := os.ReadFile(filepath.Join(cfg, "settings.json"))
+	if string(b) != orig {
+		t.Fatalf("hooks not rolled back: %s", b)
+	}
+}
+
+func TestTOMLEscapeRejectsControlChars(t *testing.T) {
+	if err := upsertCodexTOMLMCP(filepath.Join(t.TempDir(), "c.toml"), "/bin/a\nb"); err == nil {
+		t.Fatal("expected error")
+	}
+}

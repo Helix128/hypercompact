@@ -188,6 +188,11 @@ func upsertCodexTOMLMCP(path, selfBin string) error {
 		return err
 	}
 
+	for _, r := range selfBin {
+		if r < 0x20 || r == 0x7f {
+			return fmt.Errorf("binary path contains a control character: %q", selfBin)
+		}
+	}
 	escaped := strings.ReplaceAll(selfBin, `\`, `\\`)
 	escaped = strings.ReplaceAll(escaped, `"`, `\"`)
 	block := fmt.Sprintf("%s\n[mcp_servers.%s]\ncommand = \"%s\"\nargs = [\"skills\", \"mcp\"]\n%s\n",

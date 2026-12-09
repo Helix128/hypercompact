@@ -73,7 +73,7 @@ func InstallSkill(agent, scope, projectDir string) (string, error) {
 	return path, nil
 }
 
-// UninstallSkill removes the Hypercompact skill directory if SKILL.md is present.
+// UninstallSkill removes the Hypercompact SKILL.md (and its directory when empty).
 func UninstallSkill(agent, scope, projectDir string) error {
 	path, err := SkillPath(agent, scope, projectDir)
 	if err != nil {
@@ -85,7 +85,12 @@ func UninstallSkill(agent, scope, projectDir string) error {
 		}
 		return err
 	}
-	return os.RemoveAll(filepath.Dir(path))
+	// Remove only the file we own; keep the directory if the user added files.
+	if err := os.Remove(path); err != nil {
+		return err
+	}
+	_ = os.Remove(filepath.Dir(path))
+	return nil
 }
 
 // IsSkillInstalled reports whether the Hypercompact SKILL.md exists for the agent and scope.
