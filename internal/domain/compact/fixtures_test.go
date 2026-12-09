@@ -134,3 +134,39 @@ func TestRealGrepStillGrouped(t *testing.T) {
 		t.Fatalf("grep output no longer folded: %.200s", out)
 	}
 }
+
+// Collapsing similar lines must keep file names, PIDs and pod names visible.
+func TestSimilarCollapseKeepsUniqueIdentifiers(t *testing.T) {
+	cases := []struct {
+		name, text string
+		keys       func(i int) []string
+		n          int
+	}{
+		{"ls", fxLsLa(300), func(i int) []string { return []string{fmt.Sprintf("report_%03d_final.csv", i)} }, 300},
+		{"ps", fxPS(150), func(i int) []string { return []string{fmt.Sprintf("worker-%d", i), fmt.Sprint(1000 + i*7)} }, 150},
+		{"pods", fxPods(120), func(i int) []string { return []string{fmt.Sprintf("api-%08x-x%dk%d", 0xabc12345+i*977, i%7, i%9)} }, 120},
+	}
+	for _, c := range cases {
+		out := Compact("auto", c.text, fuzzID, "")
+		if len(out) >= len(c.text)/2 {
+			t.Errorf("%s: not compacted (%d -> %d)", c.name, len(c.text), len(out))
+		}
+		for i := 0; i < c.n; i++ {
+			for _, k := range c.keys(i) {
+				if !strings.Contains(out, k) {
+					t.Fatalf("%s: identifier %q dropped from view", c.name, k)
+				}
+			}
+		}
+		if !strings.Contains(out, "omitted") || !recoverPtr.MatchString(out) {
+			t.Errorf("%s: missing omitted marker/pointer", c.name)
+		}
+	}
+}
+
+func TestUniqueKeysIgnoreTimestampsAndCounters(t *testing.T) {
+	out := Compact("auto", fxTimestampLog(400), fuzzID, "")
+	if strings.Contains(out, "~ ") {
+		t.Fatalf("timestamps/counters listed as identifiers:\n%.400s", out)
+	}
+}

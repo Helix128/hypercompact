@@ -633,6 +633,57 @@ func lineTemplate(line string) string {
 	return b.String()
 }
 
+var (
+	stampTok = regexp.MustCompile(`^(?:\d{4}-\d\d-\d\d|\d{1,2}:\d\d)`)
+	hasAlpha = regexp.MustCompile(`[A-Za-z]`)
+	pidTok   = regexp.MustCompile(`^\d{4,7}$`)
+)
+
+// uniqueKeyLines lists, per omitted line, the identifier-like tokens (file
+// names, pod names, PIDs, hashes) that occur in no other line of the run, so a
+// similar-line collapse does not erase them. Timestamps and short counters are
+// not identifiers. If the list would cost more than half of the omitted bytes
+// it is dropped and the lines stay recoverable only through the pointer.
+func uniqueKeyLines(omitted, head, tail []string) string {
+	count := map[string]int{}
+	fields := make([][]string, len(omitted))
+	omittedBytes := 0
+	for i, l := range omitted {
+		omittedBytes += len(l)
+		fields[i] = strings.Fields(l)
+		seen := map[string]bool{}
+		for _, f := range fields[i] {
+			if !seen[f] {
+				seen[f] = true
+				count[f]++
+			}
+		}
+	}
+	for _, ls := range [][]string{head, tail} {
+		for _, l := range ls {
+			for _, f := range strings.Fields(l) {
+				count[f] += 2 // visible already; never list as a unique key
+			}
+		}
+	}
+	var out strings.Builder
+	for _, fs := range fields {
+		var keys []string
+		for _, f := range fs {
+			if count[f] == 1 && !stampTok.MatchString(f) && (hasAlpha.MatchString(f) || pidTok.MatchString(f)) {
+				keys = append(keys, f)
+			}
+		}
+		if len(keys) > 0 {
+			out.WriteString("~ " + strings.Join(keys, " ") + "\n")
+		}
+	}
+	if out.Len()*2 > omittedBytes {
+		return ""
+	}
+	return out.String()
+}
+
 func foldGeneric(original, id, recoverCmd string) string {
 	lines := strings.SplitAfter(original, "\n")
 	if len(lines) > 0 && lines[len(lines)-1] == "" {
@@ -697,6 +748,7 @@ func foldGeneric(original, id, recoverCmd string) string {
 				p1.WriteString(cleaned[i+1])
 				fmt.Fprintf(&p1, "[hypercompact: omitted %d similar lines, original lines %d-%d; recover: %s %s --lines %d:%d]\n",
 					k-i-4, i+3, k-2, recoverCmd, id, i+3, k-2)
+				p1.WriteString(uniqueKeyLines(cleaned[i+2:k-2], cleaned[i:i+2], cleaned[k-2:k]))
 				p1.WriteString(cleaned[k-2])
 				p1.WriteString(cleaned[k-1])
 				i = k
