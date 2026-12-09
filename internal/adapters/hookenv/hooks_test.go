@@ -166,9 +166,15 @@ func TestOpenSession(t *testing.T) {
 		}
 	})
 	t.Run("open missing session fails", func(t *testing.T) {
-		if _, err := OpenSession(t.TempDir(), cwd, id, "w", false)(); err == nil {
-			t.Fatal("want error")
+		empty := filepath.Join(t.TempDir(), "state")
+		if err := os.Mkdir(empty, 0o700); err != nil {
+			t.Fatal(err)
 		}
+		_, err := OpenSession(empty, cwd, id, "w", false)()
+		if err == nil || strings.Contains(err.Error(), "not private") {
+			t.Fatalf("want missing-session error, got %v", err)
+		}
+		t.Logf("err = %v", err)
 	})
 	t.Run("create under file root fails", func(t *testing.T) {
 		f := filepath.Join(t.TempDir(), "file")

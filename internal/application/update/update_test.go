@@ -138,6 +138,10 @@ func TestApply(t *testing.T) {
 		"duplicate binary": {{name: "hypercomp", body: "x"}, {name: "hypercomp", body: "y"}},
 		"empty binary":     {{name: "hypercomp", body: ""}},
 	}
+	bundleErr := map[string]string{"binary missing": "missing from release archive"}
+	for _, n := range []string{"path traversal", "absolute path", "too deep", "symlink entry", "duplicate binary", "empty binary"} {
+		bundleErr[n] = "invalid archive entry"
+	}
 	for name, es := range badBundles {
 		b := makeTarGz(t, es...)
 		tests = append(tests, struct {
@@ -145,7 +149,7 @@ func TestApply(t *testing.T) {
 			files   map[string][]byte
 			wantErr string
 			wantBin string
-		}{name: "invalid bundle: " + name, files: map[string][]byte{"c": checks(sum(b), plan.Archive), "a": b}, wantErr: "hypercomp"})
+		}{name: "invalid bundle: " + name, files: map[string][]byte{"c": checks(sum(b), plan.Archive), "a": b}, wantErr: bundleErr[name]})
 	}
 
 	for _, tt := range tests {
