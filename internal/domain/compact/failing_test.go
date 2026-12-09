@@ -98,3 +98,29 @@ func TestFoldFailingKeepsEveryDiagnosticLine(t *testing.T) {
 		}
 	}
 }
+
+func TestPassingRunsWithDiagnosticWordsInTestNames(t *testing.T) {
+	orig := fxGoErrorNames(150)
+	if out := Compact("failing-test", orig, "idnames", ""); len(out)*10 > len(orig) {
+		t.Fatalf("go -v ratio too weak with Error/Failover names: %d -> %d", len(orig), len(out))
+	}
+	var b strings.Builder
+	for i := 0; i < 100; i++ {
+		fmt.Fprintf(&b, "tests/test_io.py::test_error_path_%03d PASSED\n", i)
+	}
+	b.WriteString("FAILED tests/test_io.py::test_failover - assert 1 == 2\n")
+	out := Compact("failing-test", b.String(), "idpy", "")
+	if len(out)*5 > len(b.String()) || !strings.Contains(out, "FAILED tests/test_io.py::test_failover - assert 1 == 2") {
+		t.Fatalf("pytest error-named passes not folded or failure lost:\n%s", out)
+	}
+	if mixed, ok := mixedTestsView(orig3(), "idm", "", ""); !ok || len(mixed)*5 > len(orig3()) {
+		t.Fatalf("mixed view failed for error-named tests")
+	}
+	// A real failure inside the run must stay visible.
+	failing := fxGoErrorNames(40) + "=== RUN   TestBad\n    x_test.go:3: boom\n--- FAIL: TestBad (0.00s)\n"
+	if out := Compact("failing-test", failing, "idf", ""); !strings.Contains(out, "--- FAIL: TestBad") || !strings.Contains(out, "x_test.go:3: boom") {
+		t.Fatalf("failure dropped:\n%s", out)
+	}
+}
+
+func orig3() string { return fxGoErrorNames(150) }

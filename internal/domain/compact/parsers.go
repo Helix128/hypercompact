@@ -768,12 +768,13 @@ func foldGeneric(original, id, recoverCmd string) string {
 }
 
 func isPassingTestLine(line string) bool {
+	if pytestLine.MatchString(line) || cargoPassLine.MatchString(line) {
+		return true
+	}
 	if hasDiagnostic(line) {
 		return false
 	}
-	return pytestLine.MatchString(line) ||
-		cargoPassLine.MatchString(line) ||
-		jsTestLine.MatchString(line) ||
+	return jsTestLine.MatchString(line) ||
 		isBenignProgressLine(line)
 }
 
@@ -782,7 +783,9 @@ func goTestPairEnd(lines []string, start int) int {
 	for i+1 < len(lines) {
 		mRun := goRunLine.FindStringSubmatch(lines[i])
 		mPass := goPassLine.FindStringSubmatch(lines[i+1])
-		if mRun == nil || mPass == nil || mRun[1] != mPass[1] || hasDiagnostic(lines[i]) || hasDiagnostic(lines[i+1]) {
+		if mRun == nil || mPass == nil || mRun[1] != mPass[1] {
+			// The exact RUN/PASS forms prove the status; words in the test
+			// name (TestErrorPath, TestFailover) are not diagnostics.
 			break
 		}
 		i += 2
