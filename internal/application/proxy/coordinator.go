@@ -97,6 +97,8 @@ func (r *Coordinator) PressureTelemetry() (trajectory.ProviderPrefixMetrics, tra
 	return r.lastPressurePlan.ProviderMetrics, local, r.lastPressurePlan
 }
 
+const maxObserveSeen = 100000
+
 func (r *Coordinator) RejectOversizedRequest() bool {
 	return r.mode == "compact" && r.store.HasTransformed()
 }
@@ -125,6 +127,10 @@ func (r *Coordinator) PrepareOutbound(compactEndpoint bool, body []byte) ([]byte
 		if info, err := r.codec.Inspect(body); err == nil {
 			var newlyEligible, before int64
 			for _, res := range info.Results {
+				if len(r.observeSeen) >= maxObserveSeen {
+					// ponytail: reset instead of LRU; worst case a call is counted twice.
+					r.observeSeen = make(map[string]bool)
+				}
 				if res.EligibleShell && !r.observeSeen[res.CallID] {
 					r.observeSeen[res.CallID] = true
 					newlyEligible++
@@ -384,7 +390,9 @@ func (r *Coordinator) RecordResponse(compactEndpoint bool, parsed ParsedResponse
 		}
 		_ = r.store.UpdateStats(func(v *session.Stats) {
 			if parsed.Usage.TotalTokens != nil {
-				v.Unmeasured--
+				if v.Unmeasured > 0 {
+					v.Unmeasured--
+				}
 				v.MeasuredTokens += *parsed.Usage.TotalTokens
 			}
 			if parsed.Usage.InputTokens != nil {
