@@ -40,6 +40,7 @@ const maxFailureCommand = 160
 
 var recoverPattern = regexp.MustCompile(`^[a-z0-9._-]+ [a-z0-9._-]+$`)
 var errCorruptMeta = errors.New("invalid session metadata")
+var errInvalidFile = errors.New("invalid session file")
 var errQuota = errors.New("session quota exceeded")
 var ErrDiverged = domain.ErrDiverged
 
@@ -241,20 +242,24 @@ func openPrivateFile(dir, name string) (*os.File, os.FileInfo, error) {
 	}
 	if err != nil || !fi.Mode().IsRegular() || fi.Mode().Perm()&0077 != 0 || fi.Size() > maxSize {
 		f.Close()
-		return nil, nil, errors.New("invalid session file")
+		return nil, nil, errInvalidFile
 	}
 	return f, fi, nil
 }
 
 // readMetadata decodes meta.json only. Missing file returns os.ErrNotExist;
-// any other unreadable or invalid content returns errCorruptMeta.
+// invalid content or an invalid file returns errCorruptMeta; other I/O errors
+// are returned unchanged.
 func readMetadata(dir string) (metadata, error) {
 	mf, _, err := openPrivateFile(dir, "meta.json")
 	if errors.Is(err, os.ErrNotExist) {
 		return metadata{}, err
 	}
-	if err != nil {
+	if errors.Is(err, errInvalidFile) || errors.Is(err, syscall.ELOOP) {
 		return metadata{}, errCorruptMeta
+	}
+	if err != nil {
+		return metadata{}, err // transient (EMFILE, EIO, EACCES): never treated as corrupt
 	}
 	defer mf.Close()
 	var m metadata
@@ -285,8 +290,11 @@ func loadStored(dir string) (storedState, error) {
 			return storedState{}, errors.New("invalid session generation")
 		}
 		m, metaErr := readMetadata(dir)
-		if metaErr != nil {
+		if errors.Is(metaErr, os.ErrNotExist) {
 			return storedState{}, errCorruptMeta
+		}
+		if metaErr != nil {
+			return storedState{}, metaErr
 		}
 		if m.Generation != d.Generation {
 			return storedState{}, errors.New("invalid session metadata")

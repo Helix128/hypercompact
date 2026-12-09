@@ -837,3 +837,38 @@ func TestConcurrentWritersAndReader(t *testing.T) {
 		t.Fatalf("lost stats: got %d want %d", got, writers*rounds)
 	}
 }
+
+func TestUnreadableMetadataDoesNotResetSession(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("chmod 000 does not block root")
+	}
+	root := filepath.Join(t.TempDir(), "store")
+	work := t.TempDir()
+	id := domain.SessionIDForKey("unreadable-meta")
+	s, err := OpenOrCreate(root, work, id, "writer", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	dir := filepath.Join(root, id)
+	meta, st := filepath.Join(dir, "meta.json"), filepath.Join(dir, "state.json")
+	before, err := os.ReadFile(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(meta, 0); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(meta, 0600)
+	if s, err = OpenOrCreate(root, work, id, "writer", ""); err == nil {
+		s.Close()
+		t.Fatal("transient metadata read error did not fail OpenOrCreate")
+	}
+	after, rerr := os.ReadFile(st)
+	if rerr != nil || !bytes.Equal(before, after) {
+		t.Fatal("state.json modified after transient metadata error")
+	}
+	if _, err := os.Lstat(meta); err != nil {
+		t.Fatal("meta.json removed after transient error:", err)
+	}
+}
