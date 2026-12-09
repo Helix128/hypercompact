@@ -64,13 +64,13 @@ func TestApplyEpochMasking_SingleEpochBatchToLowWatermark(t *testing.T) {
 	}
 
 	// Verify exact replacement markers.
-	if res.Turns[1].ToolOutput != "[hypercompact: masked observation; recover: hc-hooks show art-2]" || !res.Turns[1].Masked {
+	if res.Turns[1].ToolOutput != "[hypercompact: masked observation; recover: hypercomp show art-2]" || !res.Turns[1].Masked {
 		t.Fatalf("unexpected masked t2: %+v", res.Turns[1])
 	}
 	if res.Turns[2].ToolOutput != "[hypercompact: masked observation]" || !res.Turns[2].Masked {
 		t.Fatalf("unexpected masked t3: %+v", res.Turns[2])
 	}
-	if res.Turns[3].ToolOutput != "[hypercompact: masked observation; recover: hc-hooks show art-4]" || !res.Turns[3].Masked {
+	if res.Turns[3].ToolOutput != "[hypercompact: masked observation; recover: hypercomp show art-4]" || !res.Turns[3].Masked {
 		t.Fatalf("unexpected masked t4: %+v", res.Turns[3])
 	}
 
@@ -131,7 +131,7 @@ Repeated path internal/domain/trajectory/masking.go`,
 
 	got := ExtractMechanicalManifest(turns)
 	wantContains := []string{
-		"hc-hooks show art-101",
+		"hypercomp show art-101",
 		"hc-hooks show art-202",
 		"internal/domain/trajectory/masking.go",
 		"go.mod",

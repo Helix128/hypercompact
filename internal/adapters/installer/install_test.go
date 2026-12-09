@@ -138,3 +138,54 @@ func TestInstallSkillUserAndProjectScopes(t *testing.T) {
 		}
 	}
 }
+
+func TestLegacyHcHooksDetectionAndReplacement(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("CODEX_HOME", "")
+
+	claudeCfg := filepath.Join(home, ".claude", "settings.json")
+	if err := os.MkdirAll(filepath.Dir(claudeCfg), 0700); err != nil {
+		t.Fatal(err)
+	}
+	legacy := `{"hooks":{"PostToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"/old/bin/hc-hooks handle claude --mode observe"},{"type":"command","command":"echo user-keep"}]}]}}`
+	if err := os.WriteFile(claudeCfg, []byte(legacy), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	statuses, err := InspectStatus("user", ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found bool
+	for _, st := range statuses {
+		if st.Agent == "claude" {
+			found = true
+			if !st.Installed || st.Mode != "observe" {
+				t.Fatalf("expected legacy claude hook detected as observe, got %+v", st)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("claude status missing")
+	}
+
+	if _, err := Install("claude", "user", ".", "compact", "/usr/local/bin/hypercomp"); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(claudeCfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	if strings.Contains(s, "hc-hooks") {
+		t.Fatalf("expected legacy hc-hooks entry replaced, got %s", s)
+	}
+	if !strings.Contains(s, "hypercomp' handle claude --mode compact") && !strings.Contains(s, "hypercomp handle claude --mode compact") {
+		t.Fatalf("expected new hypercomp hook, got %s", s)
+	}
+	if !strings.Contains(s, "echo user-keep") {
+		t.Fatalf("expected preserved user hook, got %s", s)
+	}
+}

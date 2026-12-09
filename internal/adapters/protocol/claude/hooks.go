@@ -81,7 +81,7 @@ func HandleWithRouter(selfBin, mode string, router bool, in io.Reader, out io.Wr
 		}
 		var context []string
 		if len(refs) > 0 {
-			context = append(context, "Hypercompact originals still recoverable via `hc-hooks show <id>`: "+strings.Join(refs, ", "))
+			context = append(context, "Hypercompact originals still recoverable via `hypercomp show <id>`: "+strings.Join(refs, ", "))
 		}
 		if exits != "" {
 			context = append(context, exits)

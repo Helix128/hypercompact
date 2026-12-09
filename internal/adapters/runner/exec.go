@@ -77,7 +77,7 @@ func ExecReport(args []string, stdout, stderr io.Writer) (folded bool, err error
 	}
 	argv := f.Args()
 	if !policy.ValidAgent(*agent) || *sessionID == "" || *callID == "" || (!policy.ValidMode(*mode)) || len(argv) == 0 {
-		return false, errors.New("usage: hc-hooks exec --agent AGENT --session ID --call-id ID [--mode observe|compact] [--merge-stderr] [--shell] -- CMD [ARGS...]")
+		return false, errors.New("usage: hypercomp exec --agent AGENT --session ID --call-id ID [--mode observe|compact] [--merge-stderr] [--shell] -- CMD [ARGS...]")
 	}
 
 	var cmd *exec.Cmd

@@ -48,7 +48,7 @@ func HandleWithRouter(selfBin, mode string, router bool, in io.Reader, out io.Wr
 		return json.NewEncoder(out).Encode(map[string]any{
 			"hookSpecificOutput": map[string]any{
 				"hookEventName":     "SubagentStart",
-				"additionalContext": "Hypercompact active: keep subagent results concise with exact paths and line numbers; use `hc-hooks show <id> --lines A:B` if a tool output is folded.",
+				"additionalContext": "Hypercompact active: keep subagent results concise with exact paths and line numbers; use `hypercomp show <id> --lines A:B` if a tool output is folded.",
 			},
 		})
 	case "PreCompact", "PostCompact":

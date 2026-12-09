@@ -24,12 +24,12 @@ If `hypercomp` is missing, run [the installer](../../README.md#install-and-launc
 
 ## How the hook works
 
-Because Codex CLI hooks cannot directly rewrite a shell tool's output after it runs, Hypercompact's `PreToolUse` hook wraps eligible shell commands with `hc-hooks exec`. The wrapper runs the command, saves the original output to disk, and returns a shorter view when the command succeeds and clears the savings threshold. If Codex's read-only sandbox blocks the wrapper from saving the original, it falls back open and prints the literal output instead.
+Because Codex CLI hooks cannot directly rewrite a shell tool's output after it runs, Hypercompact's `PreToolUse` hook wraps eligible shell commands with `hypercomp exec`. The wrapper runs the command, saves the original output to disk, and returns a shorter view when the command succeeds and clears the savings threshold. If Codex's read-only sandbox blocks the wrapper from saving the original, it falls back open and prints the literal output instead.
 
-Compacted results include an `hc-hooks show` command. Run it from the same workspace:
+Compacted results include an `hypercomp show` command. Run it from the same workspace:
 
 ```sh
-hc-hooks show 0123456789abcdef0123456789abcdef
+hypercomp show 0123456789abcdef0123456789abcdef
 ```
 
 To see hook counters for Codex:
@@ -42,7 +42,7 @@ See [recovery and local state](../reference/hooks-cli.md#local-state-and-verific
 
 ## Optional API relay
 
-Use the relay when you want provider token usage counters, or want to test compaction inside the Responses API request itself. The launcher starts `hc-proxy` on loopback and points Codex at it for that session. Set `OPENAI_API_KEY`, or pass `--api-key-env VAR` to use another variable.
+Use the relay when you want provider token usage counters, or want to test compaction inside the Responses API request itself. The launcher starts `hypercomp proxy` on loopback and points Codex at it for that session. Set `OPENAI_API_KEY`, or pass `--api-key-env VAR` to use another variable.
 
 Run in `observe` mode to record eligible output and provider usage without changing the request body:
 
@@ -64,13 +64,13 @@ Plain `hypercomp codex` takes the native path and launches Codex as usual. See [
 Recover an artifact from an API relay session:
 
 ```sh
-hc-proxy show ID --session SESSION_ID
+hypercomp codex show ID --session SESSION_ID
 ```
 
 Read counters for an API relay session:
 
 ```sh
-hc-proxy stats --session SESSION_ID
+hypercomp codex stats --session SESSION_ID
 ```
 
 ## Verify locally

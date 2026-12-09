@@ -67,13 +67,13 @@ func TestExitCodesPersistentFoldAndPostCompact(t *testing.T) {
 
 	// A successful persistent command folds to one status line plus pointer.
 	got := stdoutOf(t, call(t, work, bash("npm install", progress+"added 120 packages\n", 0)))
-	if !strings.HasPrefix(got, "[hypercompact: 121 output lines folded, effect persists on disk; recover: hc-hooks show ") ||
+	if !strings.HasPrefix(got, "[hypercompact: 121 output lines folded, effect persists on disk; recover: hypercomp show ") ||
 		!strings.HasSuffix(got, "]\nadded 120 packages\n") {
 		t.Fatalf("persistent fold: %q", got)
 	}
 
 	// Other folds state the known exit code; >=128 warns about partial output.
-	if got := stdoutOf(t, call(t, work, bash("cargo test", progress+"warning: kept\n", 0))); !strings.Contains(got, "hc-hooks show ") || strings.Contains(got, "exit=") {
+	if got := stdoutOf(t, call(t, work, bash("cargo test", progress+"warning: kept\n", 0))); !strings.Contains(got, "hypercomp show ") || strings.Contains(got, "exit=") {
 		t.Fatalf("exit 0 must fold without an exit note: %q", got)
 	}
 	var tests strings.Builder
@@ -95,7 +95,7 @@ func TestExitCodesPersistentFoldAndPostCompact(t *testing.T) {
 		t.Fatalf("PostToolUseFailure output: %s", got)
 	}
 	ctx := stdoutOf(t, call(t, work, map[string]any{"hook_event_name": "PostCompact"}))
-	for _, want := range []string{"recoverable via `hc-hooks show <id>`", "`cargo build --release` exit=143 (signal; output may be partial)", "`go test ./...` exit=1"} {
+	for _, want := range []string{"recoverable via `hypercomp show <id>`", "`cargo build --release` exit=143 (signal; output may be partial)", "`go test ./...` exit=1"} {
 		if !strings.Contains(ctx, want) {
 			t.Fatalf("PostCompact context missing %q: %q", want, ctx)
 		}

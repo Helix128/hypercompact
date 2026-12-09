@@ -72,7 +72,7 @@ class LongSessionEvalTest(unittest.TestCase):
         self.assertEqual(claude_version([{"type": "result"}, {"type": "system", "claude_code_version": "9.9.9"}]), "9.9.9")
 
     def test_evidence_arm_configs_and_call_counts(self):
-        server = {"command": "/tmp/hc bins/hc-hooks",
+        server = {"command": "/tmp/hc bins/hypercomp",
                   "args": ["skills", "mcp", "--evidence-workspace", "/tmp/work space"],
                   "env": {"HC_HOOKS_STATE_DIR": "/tmp/state"}}
         claude = evidence_claude_options(server)

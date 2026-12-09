@@ -105,17 +105,16 @@ jobs:
           stage="$scratch/stage"
           unpacked="$scratch/unpacked"
           mkdir -p "$stage" "$unpacked" dist
-          go build -trimpath -ldflags="-s -w" -o "$stage/hc-hooks" ./cmd/hc-hooks
-          go build -trimpath -ldflags="-s -w" -o "$stage/hc-proxy" ./cmd/hc-proxy
-          awk -v v="$VERSION" '/^VERSION="dev"$/ {print "VERSION=\"" v "\""; next} {print}' hypercomp > "$stage/hypercomp"
+          go build -trimpath -ldflags="-s -w -X hypercompact/internal/adapters/cli/maincli.Version=$VERSION" -o "$stage/hypercomp" ./cmd/hypercomp
           cp LICENSE README.md "$stage/"
           chmod +x "$stage/hypercomp"
           tar -C "$stage" -czf "$archive" .
 
           tar -xzf "$archive" -C "$unpacked"
           test "$("$unpacked/hypercomp" --version)" = "hypercomp $VERSION"
+          "$unpacked/hypercomp" --help
           "$unpacked/hypercomp" hooks --help
-          "$unpacked/hc-proxy" --help
+          "$unpacked/hypercomp" proxy --help
           "$unpacked/hypercomp" update channel stable --dry-run
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

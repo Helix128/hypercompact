@@ -101,7 +101,7 @@ def run(arm, case, work, env, model, skill, expected, trial_id):
                answer_correct=expected in result,
                passed=completed.returncode == 0 and not reply.get("is_error") and invoked == 1 and expected in result, answer=result)
     if arm in ("hypercompact", "hooks-and-skill"):
-        stats = subprocess.run(["hc-hooks", "stats", "--agent", "claude"], cwd=work, capture_output=True, text=True,
+        stats = subprocess.run(["hypercomp", "stats", "--agent", "claude"], cwd=work, capture_output=True, text=True,
                                env=trial_env, timeout=10)
         if stats.returncode == 0:
             payload = json.loads(stats.stdout)

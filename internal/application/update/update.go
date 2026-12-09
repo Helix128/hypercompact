@@ -30,7 +30,7 @@ type Plan struct {
 }
 
 type Bundle struct {
-	Launcher, Hooks, Proxy []byte
+	Binary []byte
 }
 
 func Resolve(ctx context.Context, source Source, channel, version, baseURL, goos, goarch string) (Plan, error) {
@@ -114,7 +114,7 @@ func unpack(archive []byte) (Bundle, error) {
 	input := &io.LimitedReader{R: stream, N: maxBundleBytes + 1}
 	reader := tar.NewReader(input)
 	var bundle Bundle
-	files := map[string]*[]byte{"hypercomp": &bundle.Launcher, "hc-hooks": &bundle.Hooks, "hc-proxy": &bundle.Proxy}
+	files := map[string]*[]byte{"hypercomp": &bundle.Binary}
 	for {
 		header, err := reader.Next()
 		if err == io.EOF {
@@ -128,7 +128,7 @@ func unpack(archive []byte) (Bundle, error) {
 		if !wanted {
 			continue
 		}
-		// Only the three known filenames are written to disk by the installer.
+		// Only the hypercomp binary is written to disk by the installer.
 		if path.IsAbs(name) || name == ".." || strings.HasPrefix(name, "../") ||
 			strings.Count(name, "/") > 1 || header.Typeflag != tar.TypeReg || *contents != nil || header.Size <= 0 {
 			return Bundle{}, fmt.Errorf("invalid archive entry %q", header.Name)
@@ -145,10 +145,8 @@ func unpack(archive []byte) (Bundle, error) {
 	if input.N <= 0 {
 		return Bundle{}, fmt.Errorf("unpacked release exceeds %d bytes", maxBundleBytes)
 	}
-	for _, name := range []string{"hypercomp", "hc-hooks", "hc-proxy"} {
-		if len(*files[name]) == 0 {
-			return Bundle{}, fmt.Errorf("%s missing from release archive", name)
-		}
+	if len(bundle.Binary) == 0 {
+		return Bundle{}, fmt.Errorf("hypercomp missing from release archive")
 	}
 	return bundle, nil
 }

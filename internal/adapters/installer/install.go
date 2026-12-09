@@ -109,7 +109,7 @@ func readJSONMap(path string) (map[string]any, error) {
 }
 
 func isHypercompactCmd(cmd, marker string) bool {
-	return strings.Contains(cmd, "hc-hooks") && strings.Contains(cmd, marker)
+	return (strings.Contains(cmd, "hypercomp") || strings.Contains(cmd, "hc-hooks")) && strings.Contains(cmd, marker)
 }
 
 func stripHookGroups(groups []any, marker string) []any {
@@ -346,7 +346,7 @@ func InspectStatus(scope, projectDir string) ([]AgentStatus, error) {
 			}
 		}
 		if agent == "agy" {
-			if b, err := os.ReadFile(filepath.Join(cfgPath, "hooks.json")); err == nil && strings.Contains(string(b), "hc-hooks") {
+			if b, err := os.ReadFile(filepath.Join(cfgPath, "hooks.json")); err == nil && (strings.Contains(string(b), "hypercomp") || strings.Contains(string(b), "hc-hooks")) {
 				st.Installed = true
 				if strings.Contains(string(b), "--mode observe") {
 					st.Mode = "observe"

@@ -22,7 +22,7 @@ import (
 	"hypercompact/internal/domain/compact"
 )
 
-const help = `hc-proxy — reversible local compaction relay for Codex CLI
+const help = `hypercomp codex / hypercomp proxy — reversible local compaction relay for Codex CLI
   run codex [--profile native|api] [--mode observe|compact] [--model MODEL]
             [--session ID] [--upstream URL] [--api-key-env VAR] [--router] [--] [codex args...]
   show ID [--lines FIRST:LAST] [--session SESSION_ID]     recover original output
@@ -33,7 +33,7 @@ const help = `hc-proxy — reversible local compaction relay for Codex CLI
   doctor [codex]                                          inspect Codex CLI, auth, and hook support
 `
 
-// ExitError propagates the exact child exit status from hc-proxy.
+// ExitError propagates the exact child exit status from the proxy runner.
 type ExitError struct {
 	Code int
 	Err  error
@@ -90,20 +90,20 @@ func Run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 	case "doctor":
 		return doctorCmd(ctx, rest, out)
 	default:
-		return fmt.Errorf("unknown command %q; see hc-proxy --help", verb)
+		return fmt.Errorf("unknown command %q; see hypercomp proxy --help", verb)
 	}
 }
 
 func runCmd(ctx context.Context, args []string) error {
 	if len(args) == 0 || args[0] != "codex" {
-		return errors.New("usage: hc-proxy run codex [options] [--] [codex args...]")
+		return errors.New("usage: hypercomp proxy run codex [options] [--] [codex args...]")
 	}
 	args = args[1:]
 	f := flag.NewFlagSet("run codex", flag.ContinueOnError)
 	profile := f.String("profile", "native", "native or api")
 	mode := f.String("mode", "", "observe or compact (requires --profile api)")
 	model := f.String("model", "", "optional pinned model ID")
-	sessID := f.String("session", "", "resume existing hc-proxy session ID")
+	sessID := f.String("session", "", "resume existing hypercomp codex session ID")
 	upstream := f.String("upstream", httpproxy.DefaultUpstream, "upstream Responses API base URL")
 	apiKeyEnv := f.String("api-key-env", "OPENAI_API_KEY", "environment variable holding the upstream API key")
 	router := f.Bool("router", os.Getenv("HC_ROUTER") == "1", "opt into cost-aware context router (experimental)")
@@ -151,7 +151,7 @@ func runCmd(ctx context.Context, args []string) error {
 	var store *session.Store
 	id := *sessID
 	if id == "" {
-		store, id, err = session.CreateWithRecover(root, ".", pol, "hc-proxy show")
+		store, id, err = session.CreateWithRecover(root, ".", pol, "hypercomp codex show")
 	} else {
 		store, err = session.Open(root, ".", id, pol)
 	}
@@ -356,11 +356,11 @@ func showCmd(args []string, out io.Writer) error {
 		case id == "":
 			id = arg
 		default:
-			return errors.New("usage: hc-proxy show ID [--lines FIRST:LAST] [--session SESSION_ID]")
+			return errors.New("usage: hypercomp codex show ID [--lines FIRST:LAST] [--session SESSION_ID]")
 		}
 	}
 	if id == "" {
-		return errors.New("usage: hc-proxy show ID [--lines FIRST:LAST] [--session SESSION_ID]")
+		return errors.New("usage: hypercomp codex show ID [--lines FIRST:LAST] [--session SESSION_ID]")
 	}
 	v, err := readOriginal(id, sessID)
 	if err != nil {
@@ -392,7 +392,7 @@ func statsCmd(args []string, out io.Writer) error {
 		return err
 	}
 	if len(f.Args()) != 0 {
-		return errors.New("usage: hc-proxy stats [--session SESSION_ID]")
+		return errors.New("usage: hypercomp codex stats [--session SESSION_ID]")
 	}
 	s, _, err := openSessionFlag(*sessID)
 	if err != nil {
@@ -411,7 +411,7 @@ func reportCmd(args []string, in io.Reader, out io.Writer) error {
 	if len(f.Args()) == 1 && *sessID == "" {
 		*sessID = f.Args()[0]
 	} else if len(f.Args()) != 0 {
-		return errors.New("usage: hc-proxy report [--session SESSION_ID]")
+		return errors.New("usage: hypercomp codex report [--session SESSION_ID]")
 	}
 	if *sessID != "" || os.Getenv("HC_CODEX_SESSION") != "" {
 		s, id, err := openSessionFlag(*sessID)
@@ -449,7 +449,7 @@ func reportCmd(args []string, in io.Reader, out io.Writer) error {
 
 func doctorCmd(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) > 1 || (len(args) == 1 && args[0] != "codex") {
-		return errors.New("usage: hc-proxy doctor [codex]")
+		return errors.New("usage: hypercomp codex doctor")
 	}
 	b, err := exec.CommandContext(ctx, "codex", "--version").Output()
 	root, rootErr := stateRoot()

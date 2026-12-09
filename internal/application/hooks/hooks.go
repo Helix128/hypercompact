@@ -110,12 +110,12 @@ func EventWithCheckpoint(open Open, event string, router bool) ([]string, string
 	}
 	var manifest []string
 	for _, ref := range refs {
-		manifest = append(manifest, "hc-hooks show "+ref)
+		manifest = append(manifest, "hypercomp show "+ref)
 	}
 	cp := trajectory.Checkpoint{
 		UserIntent:       "Preserve recoverable artifacts across compaction",
 		ArtifactManifest: manifest,
-		NextStep:         "Recover originals with hc-hooks show <REF_ID> as needed",
+		NextStep:         "Recover originals with hypercomp show <REF_ID> as needed",
 	}
 	return refs, cp.Render()
 }

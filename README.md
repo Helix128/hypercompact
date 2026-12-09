@@ -92,7 +92,7 @@ FAILED tests/test_calc.py::test_vip_discount_exact - AssertionError: expected 80
 
 ```text
 tests/test_calc.py::test_regular_000 PASSED
-[hypercompact: omitted 248 passing test lines (original lines 2-249); recover: hc-hooks show 0123456789ab --lines 2:249]
+[hypercompact: omitted 248 passing test lines (original lines 2-249); recover: hypercomp show 0123456789ab --lines 2:249]
 tests/test_calc.py::test_regular_249 PASSED
 FAILED tests/test_calc.py::test_vip_discount_exact - AssertionError: expected 80 got 100
 ```
@@ -110,7 +110,7 @@ flowchart LR
     Fold -. "If agent needs more" .-> Rec["facts / search / around / show\nor MCP artifact_evidence"]
 ```
 
-You never have to memorize or type the hash. The `hc-hooks show <id> --lines A:B` pointer sits right inside the output the model reads. On a later turn, the agent can fetch that exact range, or inspect the saved artifact progressively with `hc-hooks facts`, `search`, `around`, and the opt-in read-only MCP evidence tool instead of re-running the suite.
+You never have to memorize or type the hash. The `hypercomp show <id> --lines A:B` pointer sits right inside the output the model reads. On a later turn, the agent can fetch that exact range, or inspect the saved artifact progressively with `hypercomp facts`, `search`, `around`, and the opt-in read-only MCP evidence tool instead of re-running the suite.
 
 To see how much was compacted and how many bytes it saved in your workspace, run:
 
@@ -158,7 +158,7 @@ To run Codex against a loopback Responses API relay for an API-key session (see 
 hypercomp codex --profile api --mode compact -- exec "Run the tests"
 ```
 
-Both `hc-hooks` and `hc-proxy` also support an opt-in cost-aware router (`--router` or `HC_ROUTER=1`, off by default) that scores versioned `codec/v1/*` representations against protected-invariant checks and anchored compaction checkpoints. See [context router status](docs/architecture/context-router.md).
+Both `hypercomp` also support an opt-in cost-aware router (`--router` or `HC_ROUTER=1`, off by default) that scores versioned `codec/v1/*` representations against protected-invariant checks and anchored compaction checkpoints. See [context router status](docs/architecture/context-router.md).
 
 <h2 id="documentation"><img alt="Documentation" src="docs/assets/headings/h2-documentation.svg" height="44"></h2>
 

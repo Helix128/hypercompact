@@ -22,21 +22,17 @@ staging=$(mktemp -d "$bin_dir/.hypercomp.XXXXXXXX")
 trap 'rm -rf -- "$staging"' EXIT
 trap 'exit 1' HUP INT TERM
 
+version=$(git -C "$source_dir" describe --tags --always --dirty 2>/dev/null || printf 'dev')
 (
     cd "$source_dir"
-    go build -trimpath -o "$staging/hc-proxy" ./cmd/hc-proxy
-    go build -trimpath -o "$staging/hc-hooks" ./cmd/hc-hooks
+    go build -trimpath -ldflags="-X hypercompact/internal/adapters/cli/maincli.Version=$version" -o "$staging/hypercomp" ./cmd/hypercomp
 )
-version=$(git -C "$source_dir" describe --tags --always --dirty 2>/dev/null || printf 'dev')
-awk -v v="$version" 'BEGIN{done=0} !done && /^VERSION=/{print "VERSION=\"" v "\""; done=1; next} {print}' "$source_dir/hypercomp" > "$staging/hypercomp"
 chmod 755 "$staging/hypercomp"
-mv -fT -- "$staging/hc-proxy" "$bin_dir/hc-proxy"
-mv -fT -- "$staging/hc-hooks" "$bin_dir/hc-hooks"
 mv -fT -- "$staging/hypercomp" "$bin_dir/hypercomp"
-rm -f -- "$bin_dir/hc-claude"
+rm -f -- "$bin_dir/hc-proxy" "$bin_dir/hc-hooks" "$bin_dir/hc-claude"
 
-printf 'Installed hypercomp, hc-proxy, and hc-hooks in %s\n' "$bin_dir"
+printf 'Installed hypercomp in %s\n' "$bin_dir"
 case :$PATH: in
-    *:"$bin_dir":*) printf '%s\n' 'Start with hypercomp hooks install all' ;;
-    *) printf 'Add %s to PATH, then run hypercomp hooks install all.\n' "$bin_dir" ;;
+    *:"$bin_dir":*) printf '%s\n' 'Start with hypercomp install' ;;
+    *) printf 'Add %s to PATH, then run hypercomp install.\n' "$bin_dir" ;;
 esac

@@ -121,7 +121,7 @@ class RouterMatrixEvalTest(unittest.TestCase):
 
         script = Path(__file__).resolve().parent / "router_matrix_eval.py"
         proc = subprocess.run(
-            [sys.executable, str(script), "/nonexistent/hc-hooks", "--live"],
+            [sys.executable, str(script), "/nonexistent/hypercomp", "--live"],
             text=True,
             capture_output=True,
         )

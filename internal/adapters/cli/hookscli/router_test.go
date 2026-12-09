@@ -130,7 +130,7 @@ func TestHooksCLI_DefaultVsOptInRouter(t *testing.T) {
 	if err := Run(context.Background(), []string{"handle", "claude", "--mode", "compact", "--router"}, bytes.NewReader(preReq), &preOut, &preErr); err != nil {
 		t.Fatalf("PreCompact routed failed: %v", err)
 	}
-	if !strings.Contains(preOut.String(), "# Session Checkpoint") || !strings.Contains(preOut.String(), "hc-hooks show "+refID) {
+	if !strings.Contains(preOut.String(), "# Session Checkpoint") || !strings.Contains(preOut.String(), "hypercomp show "+refID) {
 		t.Fatalf("expected PreCompact checkpoint manifest with ref %s, got %s", refID, preOut.String())
 	}
 

@@ -17,7 +17,7 @@ from long_session_eval import _parse_codex_turn, evidence_codex_options, evidenc
 def main():
     codex = shutil.which("codex")
     if not codex or len(sys.argv) != 2:
-        raise SystemExit("usage: codex_evidence_smoke.py /path/to/hc-hooks (Codex CLI required)")
+        raise SystemExit("usage: codex_evidence_smoke.py /path/to/hypercomp (Codex CLI required)")
     hooks = Path(sys.argv[1]).resolve(strict=True)
     original = ("    Blocking waiting for file lock on build directory\n" * 120
                 + "warning: lease v2 must not exceed 17 ms\n")

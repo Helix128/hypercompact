@@ -156,9 +156,9 @@ func TestHandlersAndExecRoundTrip(t *testing.T) {
 	if err := claude.Handle("/usr/local/bin/hc-hooks", "compact", bytes.NewReader(claudeIn), &claudeOut); err != nil {
 		t.Fatal(err)
 	}
-	refMatch := regexp.MustCompile(`hc-hooks show ([0-9a-f]{12})\]`).FindSubmatch(claudeOut.Bytes())
+	refMatch := regexp.MustCompile(`hypercomp show ([0-9a-f]{12})\]`).FindSubmatch(claudeOut.Bytes())
 	if len(refMatch) != 2 {
-		t.Fatalf("missing hc-hooks show reference in %s", claudeOut.String())
+		t.Fatalf("missing hypercomp show reference in %s", claudeOut.String())
 	}
 	var shown bytes.Buffer
 	if err := showCmd([]string{string(refMatch[1])}, &shown); err != nil {
@@ -218,7 +218,7 @@ func TestHandlersAndExecRoundTrip(t *testing.T) {
 	if err := runner.Exec([]string{"--agent", "agy", "--session", "0123456789abcdef0123456789abcdef", "--call-id", "c1", "--mode", "compact", "--", fakeCargo, "test"}, &execOut, &execErr); err != nil {
 		t.Fatal(err)
 	}
-	ref2 := regexp.MustCompile(`hc-hooks show ([0-9a-f]{12})\]`).FindSubmatch(execOut.Bytes())
+	ref2 := regexp.MustCompile(`hypercomp show ([0-9a-f]{12})\]`).FindSubmatch(execOut.Bytes())
 	if len(ref2) != 2 || !strings.Contains(execOut.String(), "warning: exec_ok") {
 		t.Fatalf("expected compacted exec output, got %q", execOut.String())
 	}
@@ -250,7 +250,7 @@ func TestExpandedEventsAcrossClaudeCodexAndAgy(t *testing.T) {
 	if err := claude.Handle("/usr/local/bin/hc-hooks", "compact", bytes.NewReader(ssIn), &out); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "hc-hooks show") || !strings.Contains(out.String(), "skill_search") {
+	if !strings.Contains(out.String(), "hypercomp show") || !strings.Contains(out.String(), "skill_search") {
 		t.Fatalf("expected SessionStart hint with recovery and skills guidance, got %s", out.String())
 	}
 
@@ -276,7 +276,7 @@ func TestExpandedEventsAcrossClaudeCodexAndAgy(t *testing.T) {
 	if err := claude.Handle("/usr/local/bin/hc-hooks", "compact", bytes.NewReader(mcpIn), &out); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "updatedToolOutput") || !strings.Contains(out.String(), "hc-hooks show") {
+	if !strings.Contains(out.String(), "updatedToolOutput") || !strings.Contains(out.String(), "hypercomp show") {
 		t.Fatalf("expected compacted MCP output, got %s", out.String())
 	}
 
@@ -295,7 +295,7 @@ func TestExpandedEventsAcrossClaudeCodexAndAgy(t *testing.T) {
 	if err := codex.Handle("/usr/local/bin/hc-hooks", "compact", bytes.NewReader(subIn), &out); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "hc-hooks show") {
+	if !strings.Contains(out.String(), "hypercomp show") {
 		t.Fatalf("expected SubagentStart hint, got %s", out.String())
 	}
 
@@ -458,7 +458,7 @@ func TestGenericCommandEligibilityAndShellExec(t *testing.T) {
 	if err := runner.Exec([]string{"--agent", "codex", "--session", "0123456789abcdef0123456789abcdef", "--call-id", "c_sh_1", "--mode", "compact", "--shell", "--", shellCmd}, &execOut, &execErr); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(execOut.String(), "hc-hooks show ") || !strings.Contains(execOut.String(), "warning: shell_exec_sentinel") {
+	if !strings.Contains(execOut.String(), "hypercomp show ") || !strings.Contains(execOut.String(), "warning: shell_exec_sentinel") {
 		t.Fatalf("expected generic shell compaction, got %q", execOut.String())
 	}
 
@@ -567,7 +567,7 @@ func TestExecAppendsExitNoteToFoldedOutput(t *testing.T) {
 		if (code == 0 && err != nil) || (code != 0 && (!errors.As(err, &exitErr) || exitErr.Code != code)) {
 			t.Fatalf("exit %d: unexpected error %v", code, err)
 		}
-		if !strings.Contains(out.String(), "hc-hooks show ") || !strings.HasSuffix(out.String(), "wrote 3 of 11 results\n"+note) {
+		if !strings.Contains(out.String(), "hypercomp show ") || !strings.HasSuffix(out.String(), "wrote 3 of 11 results\n"+note) {
 			t.Fatalf("exit %d: missing exit note in %q", code, out.String())
 		}
 	}

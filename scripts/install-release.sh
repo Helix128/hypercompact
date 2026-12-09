@@ -151,12 +151,11 @@ find_binary() {
 }
 
 mkdir -p -- "$install_dir"
-for bin in hypercomp hc-hooks hc-proxy; do
-    src=$(find_binary "$bin")
-    chmod 755 "$src"
-    cp "$src" "$install_dir/$bin.tmp.$$"
-    chmod 755 "$install_dir/$bin.tmp.$$"
-    mv -f "$install_dir/$bin.tmp.$$" "$install_dir/$bin"
-done
+src=$(find_binary hypercomp)
+chmod 755 "$src"
+cp "$src" "$install_dir/hypercomp.tmp.$$"
+chmod 755 "$install_dir/hypercomp.tmp.$$"
+mv -f "$install_dir/hypercomp.tmp.$$" "$install_dir/hypercomp"
+rm -f -- "$install_dir/hc-hooks" "$install_dir/hc-proxy" "$install_dir/hc-claude"
 
-printf 'Installed hypercomp, hc-hooks, and hc-proxy in %s\n' "$install_dir"
+printf 'Installed hypercomp in %s\n' "$install_dir"

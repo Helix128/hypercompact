@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Offline fidelity scorecard for hc-hooks (zero API cost).
+"""Offline fidelity scorecard for hypercomp (zero API cost).
 
 Evaluates 4 fidelity axes on deterministic synthetic fixtures:
   1. Exact literals (hashes, IDs, floats, file paths)
   2. Negations & error lines (FAILED, not found, do not)
   3. Non-zero exit codes & signal >=128 warning (exit=1, exit=137)
-  4. Exact round-trip recovery via `hc-hooks show <12-hex-ref>`
+  4. Exact round-trip recovery via `hypercomp show <12-hex-ref>`
 """
 import argparse
 import json
@@ -16,7 +16,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-REF_RE = re.compile(r"hc-hooks show ([0-9a-f]{12,32})")
+REF_RE = re.compile(r"hypercomp show ([0-9a-f]{12,32})")
 
 
 def _extract_claude_output(raw_stdout: str, original: str) -> str:
@@ -162,7 +162,7 @@ def evaluate(hooks_bin: str) -> dict:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("hooks", help="Path to hc-hooks binary")
+    ap.add_argument("hooks", help="Path to hypercomp binary")
     ap.add_argument("--json", action="store_true", help="Output JSON only")
     args = ap.parse_args()
     hooks_bin = str(Path(args.hooks).resolve(strict=True))

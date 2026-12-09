@@ -64,7 +64,7 @@ func totalTokens(turns []Turn) int {
 
 func maskedMarker(artifactRef string) string {
 	if artifactRef != "" {
-		return fmt.Sprintf("[hypercompact: masked observation; recover: hc-hooks show %s]", artifactRef)
+		return fmt.Sprintf("[hypercompact: masked observation; recover: hypercomp show %s]", artifactRef)
 	}
 	return "[hypercompact: masked observation]"
 }

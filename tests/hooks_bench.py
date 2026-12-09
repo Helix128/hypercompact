@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Local deterministic benchmark for hc-hooks across parsers, tools, and agents."""
+"""Local deterministic benchmark for hypercomp across parsers, tools, and agents."""
 
 import json
 import math
@@ -12,7 +12,7 @@ import tempfile
 import time
 from pathlib import Path
 
-REF_RE = re.compile(r"hc-hooks show ([0-9a-f]{12,32})")
+REF_RE = re.compile(r"hypercomp show ([0-9a-f]{12,32})")
 
 
 def percentile(values, pct):
@@ -85,7 +85,7 @@ def make_fixtures():
     web_boilerplate = (
         "<html><head><title>Reference</title></head><body>\n"
         + nav_block * 45
-        + "<main><h1>API Reference</h1><p>Use hc-hooks show &lt;id&gt; to recover exact bytes.</p></main>\n"
+        + "<main><h1>API Reference</h1><p>Use hypercomp show &lt;id&gt; to recover exact bytes.</p></main>\n"
         + "<footer>Copyright 2026 Example Corp. All rights reserved. Privacy Terms.</footer>\n"
         + "</body></html>\n"
     )
@@ -321,7 +321,7 @@ def run_shell_case(exe_cmd, agent: str, cmd: str, original: str, expected_rc: in
     recovered_exact = None
     if len(presented) < len(original):
         m = REF_RE.search(presented)
-        assert m, f"missing hc-hooks show ref for {agent} {cmd}"
+        assert m, f"missing hypercomp show ref for {agent} {cmd}"
         recovered_exact = verify_show(exe_cmd, m.group(1), original, work, env)
         assert recovered_exact, f"show recovery mismatch for {agent} {cmd}"
     return len(original.encode()), len(presented.encode()), recovered_exact, elapsed_ms
@@ -355,14 +355,14 @@ def run_claude_tool_case(exe_cmd, tool_name: str, original: str, work: Path, env
     recovered_exact = None
     if len(presented) < len(original):
         m = REF_RE.search(presented)
-        assert m, f"missing hc-hooks show ref for claude {tool_name}"
+        assert m, f"missing hypercomp show ref for claude {tool_name}"
         recovered_exact = verify_show(exe_cmd, m.group(1), original, work, env)
         assert recovered_exact, f"show recovery mismatch for claude {tool_name}"
     return len(original.encode()), len(presented.encode()), recovered_exact, elapsed_ms
 
 
 def main():
-    raw_exe = sys.argv[1] if len(sys.argv) > 1 else os.path.expanduser("~/.local/bin/hc-hooks")
+    raw_exe = sys.argv[1] if len(sys.argv) > 1 else os.path.expanduser("~/.local/bin/hypercomp")
     exe = str(Path(raw_exe).resolve(strict=True))
     exe_cmd = [exe, "hooks"] if Path(exe).name == "hypercomp" else [exe]
     iterations = 5
@@ -391,7 +391,7 @@ def main():
     ]
 
     results = []
-    with tempfile.TemporaryDirectory(prefix="hc-hooks-bench-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="hypercomp-bench-") as tmp:
         root = Path(tmp)
         work = root / "work"
         bindir = root / "bin"

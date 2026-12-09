@@ -265,7 +265,7 @@ def summarize(fixtures, arms):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("model", type=Path, help="local GGUF file")
-    parser.add_argument("hooks", type=Path, help="locally built hc-hooks")
+    parser.add_argument("hooks", type=Path, help="locally built hypercomp")
     parser.add_argument("--backend", choices=("llama-cpp-python", "llama-server"), default="llama-cpp-python")
     parser.add_argument("--server-bin", type=Path, default=DEFAULT_LLAMA_SERVER)
     parser.add_argument("--gpu-layers", type=int, default=99)

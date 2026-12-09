@@ -24,23 +24,23 @@ import (
 	"hypercompact/internal/domain/policy"
 )
 
-const help = `hc-hooks — official lifecycle hooks CLI for Claude Code, Codex CLI, and Antigravity (agy)
+const help = `hypercomp hooks — official lifecycle hooks CLI for Claude Code, Codex CLI, and Antigravity (agy)
 
 Usage:
-  hc-hooks status [--scope user|project] [--dir PATH] [--json]
-  hc-hooks install [claude|codex|agy|all] [--scope user|project] [--dir PATH] [--mode observe|compact] [--skill] [--tui]
-  hc-hooks uninstall <claude|codex|agy|all> [--scope user|project] [--dir PATH]
-  hc-hooks doctor [--json]
-  hc-hooks show <REF_ID> [--lines FIRST:LAST] [--session ID] [--agent claude|codex|agy]
-  hc-hooks search <REF_ID> [--regex|--related] [--kind diagnostics|paths|symbols] [--limit N] [--after LINE] [--] [QUERY]
-  hc-hooks around <REF_ID> [--context N] [search options] [--] [QUERY]
-  hc-hooks facts <REF_ID> [--session ID] [--agent claude|codex|agy]
-  hc-hooks stats [--session ID] [--agent claude|codex|agy]
-  hc-hooks sessions [--agent claude|codex|agy] [--json]
-  hc-hooks handle <claude|codex|agy> [--mode observe|compact] [--router]
-  hc-hooks exec --agent <codex|agy> --session ID --call-id ID [--mode observe|compact] [--merge-stderr] [--router] -- CMD [ARGS...]
-  hc-hooks skills <sync|list|search|tree|open|mcp|vault|unvault> ...
-  hc-hooks update [--version TAG | channel stable|nightly] [--dir PATH] [--dry-run]
+  hypercomp status [--scope user|project] [--dir PATH] [--json]
+  hypercomp install [claude|codex|agy|all] [--scope user|project] [--dir PATH] [--mode observe|compact] [--skill] [--tui]
+  hypercomp uninstall <claude|codex|agy|all> [--scope user|project] [--dir PATH]
+  hypercomp doctor [--json]
+  hypercomp show <REF_ID> [--lines FIRST:LAST] [--session ID] [--agent claude|codex|agy] [--dir PATH]
+  hypercomp search <REF_ID> [--dir PATH] [--regex|--related] [--kind diagnostics|paths|symbols] [--limit N] [--after LINE] [--] [QUERY]
+  hypercomp around <REF_ID> [--dir PATH] [--context N] [search options] [--] [QUERY]
+  hypercomp facts <REF_ID> [--dir PATH] [--session ID] [--agent claude|codex|agy]
+  hypercomp stats [--session ID] [--agent claude|codex|agy] [--dir PATH]
+  hypercomp sessions [--agent claude|codex|agy] [--dir PATH] [--json]
+  hypercomp handle <claude|codex|agy> [--mode observe|compact] [--router]
+  hypercomp exec --agent <codex|agy> --session ID --call-id ID [--mode observe|compact] [--merge-stderr] [--router] -- CMD [ARGS...]
+  hypercomp skills <sync|list|search|tree|open|mcp|vault|unvault> ...
+  hypercomp update [--version TAG | channel stable|nightly] [--dir PATH] [--dry-run]
 `
 
 func Run(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer) error {
@@ -65,7 +65,7 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer
 	case "show":
 		return showCmd(rest, out)
 	case "search", "around", "facts":
-		return evidencecli.Run(verb, rest, out, true, readOriginal)
+		return evidencecli.RunWithDir(verb, rest, out, true, readWorkspaceOriginal)
 	case "stats":
 		return statsCmd(rest, out)
 	case "sessions":
@@ -75,7 +75,7 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer
 	case "update":
 		return updateCmd(ctx, rest, out, errOut)
 	default:
-		return fmt.Errorf("unknown command %q; see hc-hooks --help", verb)
+		return fmt.Errorf("unknown command %q; see hypercomp --help", verb)
 	}
 }
 
@@ -249,7 +249,7 @@ func doctorCmd(args []string, out io.Writer) error {
 func handleCmd(args []string, in io.Reader, out io.Writer) error {
 	target, flagArgs := parseTargetAndFlags(args)
 	if target == "" || !policy.ValidAgent(target) {
-		return errors.New("usage: hc-hooks handle <claude|codex|agy> [--mode observe|compact]")
+		return errors.New("usage: hypercomp handle <claude|codex|agy> [--mode observe|compact]")
 	}
 	f := flag.NewFlagSet("handle", flag.ContinueOnError)
 	mode := f.String("mode", "compact", "observe or compact")
@@ -315,6 +315,7 @@ func execWithExitNote(args []string, out, errOut io.Writer) error {
 
 func showCmd(args []string, out io.Writer) error {
 	var refID, linesSpec, sessID, agent string
+	dir := "."
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		switch {
@@ -342,18 +343,29 @@ func showCmd(args []string, out io.Writer) error {
 			i++
 		case strings.HasPrefix(arg, "--agent="):
 			agent = strings.TrimPrefix(arg, "--agent=")
+		case arg == "--dir":
+			if i+1 >= len(args) {
+				return errors.New("--dir requires a value")
+			}
+			dir = args[i+1]
+			i++
+		case strings.HasPrefix(arg, "--dir="):
+			dir = strings.TrimPrefix(arg, "--dir=")
 		case strings.HasPrefix(arg, "-"):
 			return fmt.Errorf("unknown flag %q", arg)
 		case refID == "":
 			refID = arg
 		default:
-			return errors.New("usage: hc-hooks show <REF_ID> [--lines FIRST:LAST] [--session ID] [--agent claude|codex|agy]")
+			return errors.New("usage: hypercomp show <REF_ID> [--lines FIRST:LAST] [--session ID] [--agent claude|codex|agy] [--dir PATH]")
 		}
 	}
-	if refID == "" {
-		return errors.New("usage: hc-hooks show <REF_ID> [--lines FIRST:LAST] [--session ID] [--agent claude|codex|agy]")
+	if dir == "" {
+		return errors.New("--dir requires a non-empty path")
 	}
-	text, err := readOriginal(refID, sessID, agent)
+	if refID == "" {
+		return errors.New("usage: hypercomp show <REF_ID> [--lines FIRST:LAST] [--session ID] [--agent claude|codex|agy] [--dir PATH]")
+	}
+	text, err := readWorkspaceOriginal(dir, refID, sessID, agent)
 	if err != nil {
 		return err
 	}
@@ -366,10 +378,6 @@ func showCmd(args []string, out io.Writer) error {
 	}
 	_, err = io.WriteString(out, text)
 	return err
-}
-
-func readOriginal(refID, sessID, agent string) (string, error) {
-	return readWorkspaceOriginal(".", refID, sessID, agent)
 }
 
 func readWorkspaceOriginal(workspace, refID, sessID, agent string) (string, error) {
@@ -402,8 +410,12 @@ func statsCmd(args []string, out io.Writer) error {
 	f := flag.NewFlagSet("stats", flag.ContinueOnError)
 	sessID := f.String("session", "", "session ID")
 	agent := f.String("agent", "", "claude, codex, or agy")
+	dir := f.String("dir", ".", "workspace directory")
 	if err := f.Parse(args); err != nil {
 		return err
+	}
+	if *dir == "" {
+		return errors.New("--dir requires a non-empty path")
 	}
 	agents := []string{"claude", "codex", "agy"}
 	if *agent != "" {
@@ -417,7 +429,7 @@ func statsCmd(args []string, out io.Writer) error {
 		if err != nil {
 			return session.Stats{}, err
 		}
-		s, err := session.OpenReadOnly(root, ".", sid)
+		s, err := session.OpenReadOnly(root, *dir, sid)
 		if err != nil {
 			return session.Stats{}, err
 		}
@@ -428,7 +440,7 @@ func statsCmd(args []string, out io.Writer) error {
 		if err != nil {
 			return nil, err
 		}
-		list, err := session.ListSessions(root, ".")
+		list, err := session.ListSessions(root, *dir)
 		if err != nil {
 			return nil, err
 		}
@@ -450,9 +462,13 @@ func statsCmd(args []string, out io.Writer) error {
 func sessionsCmd(args []string, out io.Writer) error {
 	f := flag.NewFlagSet("sessions", flag.ContinueOnError)
 	agent := f.String("agent", "", "claude, codex, or agy")
+	dir := f.String("dir", ".", "workspace directory")
 	asJSON := f.Bool("json", false, "output JSON")
 	if err := f.Parse(args); err != nil {
 		return err
+	}
+	if *dir == "" {
+		return errors.New("--dir requires a non-empty path")
 	}
 	agents := []string{"claude", "codex", "agy"}
 	if *agent != "" {
@@ -471,7 +487,7 @@ func sessionsCmd(args []string, out io.Writer) error {
 		if err != nil {
 			continue
 		}
-		list, err := session.ListSessions(root, ".")
+		list, err := session.ListSessions(root, *dir)
 		if err != nil {
 			continue
 		}

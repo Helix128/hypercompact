@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Integration tests for hc-proxy and hypercomp codex against real Codex CLI and a loopback Responses API."""
+"""Integration tests for hypercomp and hypercomp codex against real Codex CLI and a loopback Responses API."""
 
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -73,7 +73,7 @@ def unwrap_output(text):
 
 def main():
     if len(sys.argv) != 2:
-        raise SystemExit("usage: codex_proxy_smoke.py /path/to/hypercomp-or-hc-proxy")
+        raise SystemExit("usage: codex_proxy_smoke.py /path/to/hypercomp-or-hypercomp")
     exe = str(Path(sys.argv[1]).resolve(strict=True))
     is_hypercomp = Path(exe).name == "hypercomp"
     if not shutil.which("codex"):
@@ -196,13 +196,13 @@ def main():
                     fcos = [i for i in req["input"] if i.get("type") == "function_call_output"]
                     assert len(fcos) == 1
                     seen_views[1] = fcos[0]["output"]
-                    m = re.search(r"hc-proxy show ([0-9a-f]{12,32})", seen_views[1])
+                    m = re.search(r"hypercomp codex show ([0-9a-f]{12,32})", seen_views[1])
                     assert m, f"expected recovery marker in {seen_views[1]!r}"
                     assert "warning: codex_sentinel_1" in seen_views[1]
                     assert "Process exited with code 0" in seen_views[1]
                     assert len(seen_views[1]) < len(ORIGINAL)
                     item = {"id": "fc_cmp_2", "type": "function_call", "status": "completed", "call_id": "call_cmp_2",
-                            "name": "exec_command", "arguments": json.dumps({"cmd": f"hc-proxy show {m.group(1)}"})}
+                            "name": "exec_command", "arguments": json.dumps({"cmd": f"hypercomp codex show {m.group(1)}"})}
                 else:
                     fcos = [i for i in req["input"] if i.get("type") == "function_call_output"]
                     assert len(fcos) == 2
@@ -224,7 +224,7 @@ def main():
             assert run.returncode == 0, (run.stdout, run.stderr)
             assert len(cmp_reqs) == 3, len(cmp_reqs)
             cmp_sid = extract_session_id(run.stderr)
-            ref_id = re.search(r"hc-proxy show ([0-9a-f]{12,32})", seen_views[1]).group(1)
+            ref_id = re.search(r"hypercomp codex show ([0-9a-f]{12,32})", seen_views[1]).group(1)
 
             # Verify --lines range recovery.
             lines_res = subprocess.run(util_cmd("show", ref_id, "--lines", "1:3", "--session", cmp_sid),

@@ -2,8 +2,8 @@
 
 Hypercompact has two entry points that share the same compaction and session rules:
 
-- **Hooks.** The client calls `hc-hooks` whenever it emits a lifecycle event.
-- **Relay.** For Codex API-key sessions, `hc-proxy` compacts eligible output inside the outgoing Responses API request.
+- **Hooks.** The client calls `hypercomp` whenever it emits a lifecycle event.
+- **Relay.** For Codex API-key sessions, `hypercomp proxy` compacts eligible output inside the outgoing Responses API request.
 
 The filesystem, agent protocols and HTTP relay live in adapters at the edge, so the core stays free of I/O. [Client setup](README.md#install-and-launch)
 
@@ -31,7 +31,7 @@ The filesystem, agent protocols and HTTP relay live in adapters at the edge, so 
 | | [`release`](internal/adapters/release) | Reads release metadata and assets from GitHub and replaces installed binaries |
 | | [`httpproxy`](internal/adapters/httpproxy/relay.go) | Local HTTP and upstream transport |
 | | [`cli/hookscli`](internal/adapters/cli/hookscli/cli.go), [`cli/proxycli`](internal/adapters/cli/proxycli/cli.go) | Command line interfaces |
-| Entry points | [`cmd/hc-hooks`](cmd/hc-hooks/main.go), [`cmd/hc-proxy`](cmd/hc-proxy/main.go) | Composition roots |
+| Entry points | [`cmd/hypercomp`](cmd/hypercomp/main.go), [`cmd/hypercomp`](cmd/hypercomp/main.go) | Composition roots |
 
 All adapter paths above are under `internal/adapters/`.
 
@@ -104,7 +104,7 @@ sequenceDiagram
     participant Adapter as agent protocol adapter
     participant Hooks as application/hooks
     participant Policy as domain/policy
-    participant Runner as hc-hooks exec
+    participant Runner as hypercomp exec
     participant Store as filesystem session store
     Agent->>Adapter: PreToolUse command event
     Adapter->>Hooks: PlanCommand(command, session, call ID)
@@ -127,7 +127,7 @@ sequenceDiagram
 
 ---
 
-## hc-proxy relay
+## hypercomp proxy relay
 
 The local relay authenticates the client, asks the application coordinator to validate and prepare the request JSON, forwards it upstream, then records the completed response. In compact mode, losing the transformed state produces a conflict response.
 
@@ -161,4 +161,4 @@ sequenceDiagram
 
 Both CLIs use the same evidence adapter for artifact facts, search and neighborhoods. Each CLI resolves the original through its own existing recovery store.
 
-The filesystem store keeps the session JSON format stable. Recovery checks saved views against the original output, and relay replay preserves every byte outside the projected fields. When `--router` (or `HC_ROUTER=1`) is enabled, both `hc-hooks` and `hc-proxy` opt into `CostPolicy` selection over `codec/v1/*` candidates with `VerifyProtectedInvariants`, `PlanPressureAndCheckpoint` coordination (`PreCompact`/`PostCompact` anchored `Checkpoint` manifests), and separated `ProviderPrefixMetrics` / `LocalStoreMetrics` telemetry (`PressureTelemetry()`). Unknown future codec versions fail closed on replay. [Session model](internal/domain/session/state.go) · [Responses codec](internal/adapters/protocol/responses/request.go) · [Pressure & checkpoint](internal/domain/trajectory/pressure.go)
+The filesystem store keeps the session JSON format stable. Recovery checks saved views against the original output, and relay replay preserves every byte outside the projected fields. When `--router` (or `HC_ROUTER=1`) is enabled, both `hypercomp` opt into `CostPolicy` selection over `codec/v1/*` candidates with `VerifyProtectedInvariants`, `PlanPressureAndCheckpoint` coordination (`PreCompact`/`PostCompact` anchored `Checkpoint` manifests), and separated `ProviderPrefixMetrics` / `LocalStoreMetrics` telemetry (`PressureTelemetry()`). Unknown future codec versions fail closed on replay. [Session model](internal/domain/session/state.go) · [Responses codec](internal/adapters/protocol/responses/request.go) · [Pressure & checkpoint](internal/domain/trajectory/pressure.go)

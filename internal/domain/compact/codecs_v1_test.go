@@ -125,7 +125,7 @@ func TestMixedTestsCodec(t *testing.T) {
 		t.Fatalf("Replay(%s) unsupported", MixedTestsV1)
 	}
 	for _, mustKeep := range []string{
-		"[passed: 10 Go tests omitted, original lines 3:22; recover: hc-hooks show tst1 --lines 3:22]",
+		"[passed: 10 Go tests omitted, original lines 3:22; recover: hypercomp show tst1 --lines 3:22]",
 		"--- SKIP: TestSkippedCase (0.00s)",
 		"auth_test.go:42: expected 200 got 401",
 		"--- FAIL: TestAuthFailure (0.15s)",

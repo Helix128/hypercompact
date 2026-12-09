@@ -1,6 +1,6 @@
 # Shared compaction pipeline
 
-`hc-hooks` compacts eligible tool output as Claude Code, Codex CLI, and Antigravity run their installed hooks. `hc-proxy` applies the same recovery model to eligible tool results in Codex Responses API requests. The entry points differ, but both save the original before presenting a compact view, and the clients and providers keep their own permission and history rules. See [hook setup](../reference/hooks-cli.md) and the [relay reference](../reference/proxy.md).
+`hypercomp` compacts eligible tool output as Claude Code, Codex CLI, and Antigravity run their installed hooks. `hypercomp proxy` applies the same recovery model to eligible tool results in Codex Responses API requests. The entry points differ, but both save the original before presenting a compact view, and the clients and providers keep their own permission and history rules. See [hook setup](../reference/hooks-cli.md) and the [relay reference](../reference/proxy.md).
 
 ## How a tool result flows
 
@@ -30,7 +30,7 @@ Each kind of output has different risks when shortened:
 - **Exit status:** When the hook knows a non-zero exit code, the view states `exit=N` (0 is omitted to save tokens), and codes of 128 and above note that the output may be partial. Native `PostCompact` restates the session's non-zero exits so a killed run is not summarized as confirmed.
 - **Test reports:** Keep failures, relevant skips, full test names, and verified totals intact; when a task needs a complete inventory of passing tests, keep the literal output.
 - **Uniform structured data:** Compare table/schema factoring (`codec/v1/table-schema`) against the literal payload and verify types, precision, escaping, key order, and model interpretation.
-- **Code search:** Deliver exact line ranges, symbols, file paths, and surrounding context (`codec/v1/search-grouped` or `hc-hooks around`), keeping edit anchors and full diffs literal.
+- **Code search:** Deliver exact line ranges, symbols, file paths, and surrounding context (`codec/v1/search-grouped` or `hypercomp around`), keeping edit anchors and full diffs literal.
 - **Live controls, partial streams, signatures, and unknown shapes:** Leave them untouched as literal text.
 - **History near the context limit:** Let the provider's native compaction handle history truncation, and evaluate explicit anchored checkpoints (`PlanPressureAndCheckpoint`) only at closed task boundaries without splitting open tool groups.
 

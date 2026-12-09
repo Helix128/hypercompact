@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Live A/B evaluation of Codex CLI with official PreToolUse hc-hooks vs native."""
+"""Live A/B evaluation of Codex CLI with official PreToolUse hypercomp vs native."""
 
 import argparse
 import json
@@ -190,7 +190,7 @@ def run_trial(arm: str, case: str, model: str, effort: str, rep: int, caveman_sk
         hook_stats = {}
         if arm in ("hypercompact", "hooks-and-skill"):
             st = subprocess.run(
-                ["hc-hooks", "stats", "--agent", "codex"],
+                ["hypercomp", "stats", "--agent", "codex"],
                 cwd=work,
                 env=env,
                 capture_output=True,

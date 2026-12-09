@@ -267,7 +267,7 @@ def run_trial(arm, case, work, env, model, effort, sandbox, simulated, expected)
     if arm in ("hypercompact-observe", "hypercompact"):
         m = re.search(r"^HC_CODEX_SESSION=([a-f0-9]{32})$", completed.stderr, re.MULTILINE)
         if m:
-            st = subprocess.run(["hc-proxy", "stats", "--session", m.group(1)], cwd=work, env=env,
+            st = subprocess.run(["hypercomp", "codex", "stats", "--session", m.group(1)], cwd=work, env=env,
                                 capture_output=True, text=True, timeout=10, check=False)
             if st.returncode == 0:
                 counters = json.loads(st.stdout)
@@ -397,9 +397,8 @@ def main():
         repo_bin = repo_root / "bin"
         hc_bin = work / "hc-bin"
         hc_bin.mkdir()
-        if not shutil.which("hc-proxy") and (repo_root / "hypercomp").exists() and (repo_bin / "hc-proxy").exists():
-            (hc_bin / "hypercomp").symlink_to(repo_root / "hypercomp")
-            (hc_bin / "hc-proxy").symlink_to(repo_bin / "hc-proxy")
+        if not shutil.which("hypercomp") and (repo_bin / "hypercomp").exists():
+            (hc_bin / "hypercomp").symlink_to(repo_bin / "hypercomp")
         (work / "codex-home").mkdir(mode=0o700)
         env.update(
             PATH=os.pathsep.join((str(work), str(hc_bin), str(Path.home() / ".caveman/bin"), os.environ["PATH"])),
@@ -417,7 +416,7 @@ def main():
             prepare_wrap(work, env, parser)
 
         for cmd_name in {"codex", *({"caveman"} if "wrap" in arms else set()),
-                         *({"hypercomp", "hc-proxy"} if any(a.startswith("hypercompact") for a in arms) else set())}:
+                         *({"hypercomp"} if any(a.startswith("hypercompact") for a in arms) else set())}:
             if not shutil.which(cmd_name, path=env["PATH"]):
                 parser.error(f"{cmd_name} is missing on PATH")
 

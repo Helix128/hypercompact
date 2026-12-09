@@ -1,6 +1,6 @@
 # Hooks and plugins
 
-`hypercomp hooks` runs `hc-hooks`, the CLI that installs and manages Hypercompact's integrations. Your client loads the hook or plugin from its own configuration when a session starts.
+`hypercomp hooks` runs `hypercomp`, the CLI that installs and manages Hypercompact's integrations. Your client loads the hook or plugin from its own configuration when a session starts.
 
 ## Install the hooks
 
@@ -22,8 +22,8 @@ Pass `--scope project` to install in the current checkout, `--dir PATH` to targe
 
 | Agent | Hook events and mechanisms | Config location (`--scope user` / `--scope project`) | Notes |
 | --- | --- | --- | --- |
-| **Claude Code** (`claude`) | `SessionStart` (`additionalContext`), `PreToolUse` (`updatedInput.command`) for `Bash`, `PostToolUse` (`updatedToolOutput` for `Bash`, `Grep`, `Glob`, `WebFetch`, `WebSearch`, `mcp__*`), `PostToolUseFailure`, `PreCompact`, `PostCompact` (`additionalContext`) | `~/.claude/settings.json` / `.claude/settings.json` | Replaces tool output after completion. Re-injects recoverable `hc-hooks show` IDs after `/compact`. |
-| **Codex CLI** (`codex`) | `SessionStart`, `SubagentStart` (`additionalContext`), `PreToolUse` (`updatedInput.command`), `PreCompact`, `PostCompact` | `~/.codex/hooks.json` / `.codex/hooks.json` | Wraps eligible shell commands with `hc-hooks exec`. Prints the original output when the sandbox blocks its state writes. |
+| **Claude Code** (`claude`) | `SessionStart` (`additionalContext`), `PreToolUse` (`updatedInput.command`) for `Bash`, `PostToolUse` (`updatedToolOutput` for `Bash`, `Grep`, `Glob`, `WebFetch`, `WebSearch`, `mcp__*`), `PostToolUseFailure`, `PreCompact`, `PostCompact` (`additionalContext`) | `~/.claude/settings.json` / `.claude/settings.json` | Replaces tool output after completion. Re-injects recoverable `hypercomp show` IDs after `/compact`. |
+| **Codex CLI** (`codex`) | `SessionStart`, `SubagentStart` (`additionalContext`), `PreToolUse` (`updatedInput.command`), `PreCompact`, `PostCompact` | `~/.codex/hooks.json` / `.codex/hooks.json` | Wraps eligible shell commands with `hypercomp exec`. Prints the original output when the sandbox blocks its state writes. |
 | **Antigravity** (`agy`) | `SessionStart` (`injectSteps`), `PreToolUse` (`overwrite.CommandLine` with `"decision": "ask"`), `PostInvocation` (zero-token `user_markdown` badge) | `~/.gemini/config/plugins/hypercompact/` / `.agents/plugins/hypercompact/` | Ships `plugin.json` and `hooks.json`. Keeps user permission prompts and sandbox rules. |
 
 ## Commands
@@ -33,13 +33,13 @@ Pass `--scope project` to install in the current checkout, `--dir PATH` to targe
 - `hypercomp hooks status [--scope user|project] [--dir PATH] [--json]` shows installed CLIs, hook surfaces, config paths, and the active mode.
 - `hypercomp hooks doctor [--json]` checks that `claude`, `codex`, and `agy` are available and reports the state directory.
 - `hypercomp hooks show <REF_ID> [--lines FIRST:LAST] [--session ID] [--agent claude|codex|agy]` recovers the exact original output, or an inclusive 1-based line range, from workspace-scoped session state. Hook sessions mint 12-hex IDs. `REF_ID` may be any unique prefix of at least 8 hex digits, and older 32-hex IDs still work. A prefix that matches more than one stored original fails with an explicit ambiguity error; pass more digits or `--session`.
-- `hc-hooks facts <REF_ID>` reports byte and line counts and heuristic evidence counts without returning source text.
-- `hc-hooks search <REF_ID> [--regex] [--kind diagnostics|paths|symbols] [--] [QUERY]` finds exact original lines by literal or RE2 query. Use a kind alone to browse candidate evidence.
-- `hc-hooks around <REF_ID> [--context N] [search options] [--] [QUERY]` returns matching lines with their original neighborhoods (defaults to two lines on either side).
+- `hypercomp facts <REF_ID>` reports byte and line counts and heuristic evidence counts without returning source text.
+- `hypercomp search <REF_ID> [--regex] [--kind diagnostics|paths|symbols] [--] [QUERY]` finds exact original lines by literal or RE2 query. Use a kind alone to browse candidate evidence.
+- `hypercomp around <REF_ID> [--context N] [search options] [--] [QUERY]` returns matching lines with their original neighborhoods (defaults to two lines on either side).
 - `hypercomp hooks stats [--session ID] [--agent claude|codex|agy]` prints local counters: eligible events, changed events, bytes before and after, and native compactions.
 - `hypercomp hooks sessions [--agent claude|codex|agy] [--json]` lists active workspace sessions.
 
-When `hc-hooks exec` prints a folded view of a non-zero exit, it ends with `[hypercompact: exit=N]`; codes of 128 and above add `terminated by signal; output may be partial`.
+When `hypercomp exec` prints a folded view of a non-zero exit, it ends with `[hypercompact: exit=N]`; codes of 128 and above add `terminated by signal; output may be partial`.
 
 The evidence commands accept the same `--session` and `--agent` selectors and the same ID prefixes as `show`. Searches are case-sensitive by default; use `--` before a query starting with a dash.
 
@@ -47,17 +47,17 @@ Results come back as JSON with 1-based line ranges. Each page returns up to 10 m
 
 Use `--related` (or `related: true` in MCP) to rank exact evidence lines by the words in a natural-language question. The ranker ignores punctuation, splits identifiers on underscores, and weights rare terms higher while honoring `--limit` and the 8 KiB page cap.
 
-These commands work no matter how you opened your client. The Codex API relay has its own artifact store and exposes the same recovery commands through `hc-proxy`. See the [relay reference](proxy.md).
+These commands work no matter how you opened your client. The Codex API relay has its own artifact store and exposes the same recovery commands through `hypercomp proxy`. See the [relay reference](proxy.md).
 
 ## Evidence over MCP
 
 Launch the skills server with `--evidence-workspace` to add the optional read-only `artifact_evidence` tool fixed to that workspace:
 
 ```sh
-hc-hooks skills mcp --evidence-workspace /absolute/path/to/project
+hypercomp skills mcp --evidence-workspace /absolute/path/to/project
 ```
 
-Pass the recovery ID as `ref`. Supply `query` for literal search, `regex: true` for RE2, or `kind` for candidate diagnostics, paths, or symbols. Use `context` for surrounding lines and `after` to continue a page, or omit `query` and `kind` for artifact counts. The MCP tool reads the hook store; relay artifacts are read through `hc-proxy`.
+Pass the recovery ID as `ref`. Supply `query` for literal search, `regex: true` for RE2, or `kind` for candidate diagnostics, paths, or symbols. Use `context` for surrounding lines and `after` to continue a page, or omit `query` and `kind` for artifact counts. The MCP tool reads the hook store; relay artifacts are read through `hypercomp proxy`.
 
 ## How output is shortened
 
@@ -67,7 +67,7 @@ The parser folds repeated progress and passing test logs, groups search hits by 
 
 ### Opt-in cost-aware router (`--router` / `HC_ROUTER=1`)
 
-By default, `hc-hooks` uses only legacy backward-compatible folds. Pass `--router` to `hc-hooks handle` or `hc-hooks exec`, or set `HC_ROUTER=1`, to enable the cost-aware router.
+By default, `hypercomp` uses only legacy backward-compatible folds. Pass `--router` to `hypercomp handle` or `hypercomp exec`, or set `HC_ROUTER=1`, to enable the cost-aware router.
 
 When enabled, it evaluates candidate views, including the versioned `codec/v1/*` codecs (`codec/v1/table-schema`, `codec/v1/search-grouped`, `codec/v1/mixed-tests`, `codec/v1/path-prefix`, and `codec/v1/diagnostics-columnar`), using `CostPolicy` and `VerifyProtectedInvariants`, falling back to `literal` if any invariant fails or token savings are insufficient. On `PreCompact` and `PostCompact` lifecycle events, it also emits an anchored `Checkpoint` manifest (`User Intent`, `Hard Constraints`, `Verified Decisions`, `Artifact Manifest`, `Negative Evidence`, `Next Step`) coordinated with `PlanPressureAndCheckpoint`. See [context router status](../architecture/context-router.md) for readiness and gated live-provider benchmarks.
 
@@ -96,10 +96,10 @@ Install into a temporary directory:
 ./install.sh /tmp/hc-install-test
 ```
 
-Run the hooks smoke test against `hc-hooks`:
+Run the hooks smoke test against `hypercomp`:
 
 ```sh
-python3 tests/hooks_smoke.py /tmp/hc-install-test/hc-hooks
+python3 tests/hooks_smoke.py /tmp/hc-install-test/hypercomp
 ```
 
 Run the hooks smoke test against `hypercomp`:

@@ -8,7 +8,7 @@ import (
 
 func TestShortIDMarker(t *testing.T) {
 	view := fold(strings.Repeat(cargoProgress, 100), "1a2b3c4d5e6f")
-	want := "[hypercompact: omitted 98 repeated progress lines, original lines 2-99; recover: hc-hooks show 1a2b3c4d5e6f]\n"
+	want := "[hypercompact: omitted 98 repeated progress lines, original lines 2-99; recover: hypercomp show 1a2b3c4d5e6f]\n"
 	if !strings.Contains(view, want) {
 		t.Fatalf("marker = %q", view)
 	}
@@ -33,7 +33,7 @@ func TestFoldPersistentKeepsDiagnosticsAndSummary(t *testing.T) {
 	original := b.String()
 
 	view := FoldPersistent(original, "1a2b3c4d5e6f", "")
-	want := "[hypercompact: 302 output lines folded, effect persists on disk; recover: hc-hooks show 1a2b3c4d5e6f]\n" +
+	want := "[hypercompact: 302 output lines folded, effect persists on disk; recover: hypercomp show 1a2b3c4d5e6f]\n" +
 		"npm warn deprecated inflight: no longer supported\n" +
 		"added 300 packages\n"
 	if view != want {

@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -21,7 +23,7 @@ import (
 const maxStore = 64 << 20
 const maxMetadata = 1 << 20
 const lifetime = 24 * time.Hour
-const defaultRecoverCmd = "hc-hooks show"
+const defaultRecoverCmd = "hypercomp show"
 const stateVersion = 2
 const metadataVersion = 1
 
@@ -107,6 +109,60 @@ func canonical(path string) (string, error) {
 		return "", err
 	}
 	return filepath.EvalSymlinks(p)
+}
+
+// WorkspaceKey canonicalizes dir and normalizes git worktrees and repository
+// subdirectories to the canonical main repository root. Non-git directories,
+// bare repositories, and environments without git return the canonical dir.
+func WorkspaceKey(dir string) (string, error) {
+	return workspaceKey(dir)
+}
+
+func workspaceKey(dir string) (string, error) {
+	canon, err := canonical(dir)
+	if err != nil {
+		return "", err
+	}
+	cmd := exec.Command("git", "-C", canon, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	cmd.Env = cleanGitEnv()
+	out, err := cmd.Output()
+	if err != nil {
+		return canon, nil
+	}
+	commonDir := strings.TrimRight(string(out), "\r\n")
+	if commonDir == "" {
+		return canon, nil
+	}
+	if !filepath.IsAbs(commonDir) {
+		commonDir = filepath.Join(canon, commonDir)
+	}
+	commonDir = filepath.Clean(commonDir)
+	if filepath.Base(commonDir) != ".git" {
+		return canon, nil
+	}
+	repoRoot := filepath.Dir(commonDir)
+	fi, err := os.Stat(repoRoot)
+	if err != nil || !fi.IsDir() {
+		return canon, nil
+	}
+	canonRoot, err := canonical(repoRoot)
+	if err != nil {
+		return canon, nil
+	}
+	return canonRoot, nil
+}
+
+func cleanGitEnv() []string {
+	env := os.Environ()
+	clean := make([]string, 0, len(env))
+	for _, kv := range env {
+		k, _, ok := strings.Cut(kv, "=")
+		if !ok || strings.HasPrefix(k, "GIT_") {
+			continue
+		}
+		clean = append(clean, kv)
+	}
+	return clean
 }
 func privateDir(path string) error {
 	fi, err := os.Lstat(path)
@@ -259,7 +315,7 @@ func CreateWithRecover(root, workspace, writer, recoverCmd string) (*Store, stri
 	if err != nil {
 		return nil, "", err
 	}
-	workspace, err = canonical(workspace)
+	workspace, err = workspaceKey(workspace)
 	if err != nil {
 		return nil, "", err
 	}
@@ -293,6 +349,10 @@ func CreateWithRecover(root, workspace, writer, recoverCmd string) (*Store, stri
 	return s, id, nil
 }
 func OpenReadOnly(root, workspace, id string) (*Store, error) {
+	return openReadOnly(root, workspace, id, true)
+}
+
+func openReadOnly(root, workspace, id string, normalizeWorkspace bool) (*Store, error) {
 	if !identifier.MatchString(id) {
 		return nil, errors.New("invalid session")
 	}
@@ -307,9 +367,11 @@ func OpenReadOnly(root, workspace, id string) (*Store, error) {
 	if err = privateDir(p); err != nil {
 		return nil, errors.New("session unavailable")
 	}
-	workspace, err = canonical(workspace)
-	if err != nil {
-		return nil, err
+	if normalizeWorkspace {
+		workspace, err = workspaceKey(workspace)
+		if err != nil {
+			return nil, err
+		}
 	}
 	dir := filepath.Join(p, id)
 	if err = privateDir(dir); err != nil {
@@ -341,7 +403,7 @@ func OpenOrCreate(root, workspace, id, writer, recoverCmd string) (*Store, error
 	if err != nil {
 		return nil, err
 	}
-	workspace, err = canonical(workspace)
+	workspace, err = workspaceKey(workspace)
 	if err != nil {
 		return nil, err
 	}
@@ -432,7 +494,7 @@ func visitSessions(root, workspace string, visit func(string, *Store) bool) erro
 		return errors.New("session root unavailable")
 	}
 	if workspace != "" {
-		workspace, err = canonical(workspace)
+		workspace, err = workspaceKey(workspace)
 		if err != nil {
 			return err
 		}
@@ -448,7 +510,7 @@ func visitSessions(root, workspace string, visit func(string, *Store) bool) erro
 		if !entry.IsDir() || !identifier.MatchString(entry.Name()) {
 			continue
 		}
-		s, err := OpenReadOnly(p, workspace, entry.Name())
+		s, err := openReadOnly(p, workspace, entry.Name(), false)
 		if err != nil {
 			continue
 		}
@@ -521,7 +583,7 @@ func Open(root, workspace, id, writer string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	workspace, err = canonical(workspace)
+	workspace, err = workspaceKey(workspace)
 	if err != nil {
 		return nil, err
 	}

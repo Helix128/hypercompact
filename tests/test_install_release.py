@@ -170,25 +170,20 @@ class InstallReleaseTests(unittest.TestCase):
     def test_end_to_end_install(self):
         binaries = {
             "hypercomp": b"#!/bin/sh\necho hypercomp\n",
-            "hc-hooks": b"#!/bin/sh\necho hc-hooks\n",
-            "hc-proxy": b"#!/bin/sh\necho hc-proxy\n",
         }
         for version in ("latest", f"nightly-{'a' * 40}"):
             with self.subTest(version=version):
                 res, install_dir, _, installed_files = self._run_with_server(binaries, version=version)
                 self.assertEqual(res.returncode, 0, res.stderr)
                 self.assertIn(str(install_dir), res.stdout)
-                for name, content in binaries.items():
-                    is_file, is_exec, actual_bytes = installed_files[name]
-                    self.assertTrue(is_file, f"{name} not installed")
-                    self.assertTrue(is_exec, f"{name} not executable")
-                    self.assertEqual(actual_bytes, content)
+                is_file, is_exec, actual_bytes = installed_files["hypercomp"]
+                self.assertTrue(is_file, "hypercomp not installed")
+                self.assertTrue(is_exec, "hypercomp not executable")
+                self.assertEqual(actual_bytes, binaries["hypercomp"])
 
     def test_checksum_mismatch_aborts_before_install(self):
         binaries = {
             "hypercomp": b"bin-hypercomp",
-            "hc-hooks": b"bin-hc-hooks",
-            "hc-proxy": b"bin-hc-proxy",
         }
         res, _, install_dir_exists, _ = self._run_with_server(binaries, tamper_checksum=True)
         self.assertNotEqual(res.returncode, 0)
@@ -197,29 +192,20 @@ class InstallReleaseTests(unittest.TestCase):
 
 
 class HypercompUpdateTests(unittest.TestCase):
-    LAUNCHER_PATH = REPO_ROOT / "hypercomp"
-
     @classmethod
     def setUpClass(cls):
-        cls.updater = None
+        cls.launcher = None
         if shutil.which("go"):
             staging = tempfile.TemporaryDirectory()
             cls.addClassCleanup(staging.cleanup)
-            cls.updater = Path(staging.name) / "hc-hooks"
-            subprocess.run(["go", "build", "-o", cls.updater, "./cmd/hc-hooks"], cwd=REPO_ROOT, check=True)
             cls.launcher = Path(staging.name) / "hypercomp"
-            shutil.copy2(cls.LAUNCHER_PATH, cls.launcher)
+            subprocess.run(["go", "build", "-o", cls.launcher, "./cmd/hypercomp"], cwd=REPO_ROOT, check=True)
 
     def require_updater(self):
-        if self.updater is None:
+        if self.launcher is None:
             self.skipTest("go binary not available")
 
     def test_syntax_and_help(self):
-        self.assertTrue(self.LAUNCHER_PATH.is_file(), f"Missing {self.LAUNCHER_PATH}")
-        self.assertTrue(os.access(self.LAUNCHER_PATH, os.X_OK), "hypercomp must be executable")
-        syntax = subprocess.run(["sh", "-n", str(self.LAUNCHER_PATH)], capture_output=True, text=True)
-        self.assertEqual(syntax.returncode, 0, syntax.stderr)
-
         self.require_updater()
         help_res = subprocess.run([str(self.launcher), "update", "--help"], capture_output=True, text=True)
         self.assertEqual(help_res.returncode, 0, help_res.stderr)
@@ -250,7 +236,7 @@ class HypercompUpdateTests(unittest.TestCase):
                 self._check_self_update(channel, failure="checksum mismatch")
 
     def test_update_rejects_incomplete_archive(self):
-        self._check_self_update("nightly", failure="hc-proxy missing")
+        self._check_self_update("nightly", failure="hypercomp missing")
 
     def test_update_rejects_unsafe_archive_path(self):
         self._check_self_update("nightly", failure="invalid archive entry")
@@ -276,19 +262,17 @@ class HypercompUpdateTests(unittest.TestCase):
             install_dir.mkdir()
 
             installed_launcher = install_dir / "hypercomp"
-            shutil.copy2(self.LAUNCHER_PATH, installed_launcher)
-            shutil.copy2(self.updater, install_dir / "hc-hooks")
+            shutil.copy2(self.launcher, installed_launcher)
+            (install_dir / "hc-hooks").write_bytes(b"old-hooks")
             (install_dir / "hc-proxy").write_bytes(b"old-proxy")
 
             new_binaries = {
                 "hypercomp": b"#!/bin/sh\necho hypercomp-v2\n",
-                "hc-hooks": b"#!/bin/sh\necho hc-hooks-v2\n",
-                "hc-proxy": b"#!/bin/sh\necho hc-proxy-v2\n",
             }
-            if failure == "hc-proxy missing":
-                del new_binaries["hc-proxy"]
+            if failure == "hypercomp missing":
+                del new_binaries["hypercomp"]
             if failure == "invalid archive entry":
-                new_binaries["../hc-proxy"] = new_binaries.pop("hc-proxy")
+                new_binaries["../hypercomp"] = new_binaries.pop("hypercomp")
             digest = make_tarball(dl_dir / archive, new_binaries)
             if failure == "checksum mismatch":
                 digest = "0" * 64
@@ -322,85 +306,68 @@ class HypercompUpdateTests(unittest.TestCase):
             if failure:
                 self.assertNotEqual(res.returncode, 0)
                 self.assertIn(failure, res.stderr)
-                self.assertEqual(installed_launcher.read_bytes(), self.LAUNCHER_PATH.read_bytes())
-                self.assertEqual((install_dir / "hc-hooks").read_bytes(), self.updater.read_bytes())
+                self.assertEqual(installed_launcher.read_bytes(), self.launcher.read_bytes())
+                self.assertEqual((install_dir / "hc-hooks").read_bytes(), b"old-hooks")
                 self.assertEqual((install_dir / "hc-proxy").read_bytes(), b"old-proxy")
                 return
             self.assertEqual(res.returncode, 0, res.stderr)
             self.assertIn(str(install_dir), res.stdout)
-            for name, expected in new_binaries.items():
-                target = install_dir / name
-                self.assertTrue(target.is_file(), f"{name} missing after update")
-                self.assertTrue(os.access(target, os.X_OK), f"{name} not executable after update")
-                self.assertEqual(target.read_bytes(), expected)
-
+            self.assertEqual(installed_launcher.read_bytes(), new_binaries["hypercomp"])
+            self.assertTrue(os.access(installed_launcher, os.X_OK))
+            self.assertFalse((install_dir / "hc-hooks").exists())
+            self.assertFalse((install_dir / "hc-proxy").exists())
 
     def test_full_uninstall_requires_confirmation_and_removes_binaries(self):
+        self.require_updater()
         with tempfile.TemporaryDirectory() as tmp:
             bin_dir = Path(tmp)
-            shutil.copy2(self.LAUNCHER_PATH, bin_dir / "hypercomp")
-            log = bin_dir / "calls.log"
-            hooks = bin_dir / "hc-hooks"
-            hooks.write_text(f'#!/bin/sh\necho "$@" >> {log}\n')
-            hooks.chmod(0o755)
-            (bin_dir / "hc-proxy").write_text("x")
+            shutil.copy2(self.launcher, bin_dir / "hypercomp")
+            (bin_dir / "hc-hooks").write_text("legacy")
+            (bin_dir / "hc-proxy").write_text("legacy")
             launcher = str(bin_dir / "hypercomp")
             env = {"PATH": f"{bin_dir}:{os.environ.get('PATH', '/usr/bin:/bin')}", "HOME": tmp}
 
             declined = subprocess.run([launcher, "uninstall", "all"], input="n\n", capture_output=True, text=True, env=env)
             self.assertNotEqual(declined.returncode, 0)
+            self.assertTrue((bin_dir / "hypercomp").exists())
             self.assertTrue((bin_dir / "hc-proxy").exists())
-            self.assertFalse(log.exists())
 
             no_tty = subprocess.run([launcher, "uninstall"], stdin=subprocess.DEVNULL, capture_output=True, text=True, env=env)
             self.assertEqual(no_tty.returncode, 1, no_tty.stderr)
-            self.assertTrue((bin_dir / "hc-proxy").exists())
+            self.assertTrue((bin_dir / "hypercomp").exists())
 
             ok = subprocess.run([launcher, "uninstall", "all"], input="y\n", capture_output=True, text=True, env=env)
             self.assertEqual(ok.returncode, 0, ok.stderr)
-            self.assertIn("uninstall all", log.read_text())
             for name in ("hypercomp", "hc-hooks", "hc-proxy"):
                 self.assertFalse((bin_dir / name).exists(), name)
 
     def test_version_command(self):
+        self.require_updater()
         install_sh = REPO_ROOT / "install.sh"
         syntax = subprocess.run(["sh", "-n", str(install_sh)], capture_output=True, text=True)
         self.assertEqual(syntax.returncode, 0, syntax.stderr)
 
-        help_res = subprocess.run([str(self.LAUNCHER_PATH), "--help"], capture_output=True, text=True)
+        help_res = subprocess.run([str(self.launcher), "--help"], capture_output=True, text=True)
         self.assertEqual(help_res.returncode, 0, help_res.stderr)
         self.assertIn("version", help_res.stdout)
         self.assertIn("-v", help_res.stdout)
 
-        expected_git_ver = subprocess.run(
-            ["git", "-C", str(REPO_ROOT), "describe", "--tags", "--always", "--dirty"],
-            capture_output=True,
-            text=True,
-        ).stdout.strip()
-        self.assertTrue(expected_git_ver)
-        for arg in ("version", "-v", "--version"):
-            res = subprocess.run([str(self.LAUNCHER_PATH), arg], capture_output=True, text=True)
-            self.assertEqual(res.returncode, 0, res.stderr)
-            self.assertEqual(res.stdout.strip(), f"hypercomp {expected_git_ver}")
-
-        launcher_src = self.LAUNCHER_PATH.read_text(encoding="utf-8")
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
-
             stamped = tmp_path / "hypercomp-stamped"
-            stamped.write_text(launcher_src.replace('VERSION="dev"', 'VERSION="v1.2.3"', 1), encoding="utf-8")
-            stamped.chmod(0o755)
+            subprocess.run(
+                ["go", "build", "-ldflags", "-X hypercompact/internal/adapters/cli/maincli.Version=v1.2.3", "-o", stamped, "./cmd/hypercomp"],
+                cwd=REPO_ROOT,
+                check=True,
+            )
             for arg in ("version", "-v", "--version"):
                 res = subprocess.run([str(stamped), arg], capture_output=True, text=True)
                 self.assertEqual(res.returncode, 0, res.stderr)
                 self.assertEqual(res.stdout.strip(), "hypercomp v1.2.3")
 
-            unstamped = tmp_path / "hypercomp-dev"
-            unstamped.write_text(launcher_src, encoding="utf-8")
-            unstamped.chmod(0o755)
-            res = subprocess.run([str(unstamped), "version"], capture_output=True, text=True)
+            res = subprocess.run([str(self.launcher), "version"], capture_output=True, text=True)
             self.assertEqual(res.returncode, 0, res.stderr)
-            self.assertEqual(res.stdout.strip(), "hypercomp dev")
+            self.assertTrue(res.stdout.strip().startswith("hypercomp "))
 
 
 if __name__ == "__main__":

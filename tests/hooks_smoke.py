@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Integration tests for hc-hooks and hypercomp hooks across Claude, Codex, and AGY."""
+"""Integration tests for hypercomp and hypercomp hooks across Claude, Codex, and AGY."""
 
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -58,14 +58,14 @@ def unwrap_output(text):
 
 def main():
     if len(sys.argv) != 2:
-        raise SystemExit("usage: hooks_smoke.py /path/to/hypercomp-or-hc-hooks")
+        raise SystemExit("usage: hooks_smoke.py /path/to/hypercomp-or-hypercomp")
     exe = str(Path(sys.argv[1]).resolve(strict=True))
     is_hypercomp = Path(exe).name == "hypercomp"
 
     def hooks_cmd(*args):
         return ([exe, "hooks"] if is_hypercomp else [exe]) + list(args)
 
-    with tempfile.TemporaryDirectory(prefix="hc-hooks-smoke-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="hypercomp-smoke-") as tmp:
         root = Path(tmp)
         home = root / "home"
         work = root / "work"
@@ -101,7 +101,7 @@ def main():
         subprocess.run(hooks_cmd("install", "all", "--scope", "user", "--mode", "compact"),
                        cwd=work, env=env, check=True, capture_output=True, text=True)
         # Inspect hook configuration without launching any installed agent CLI.
-        status_bin = Path(exe).with_name("hc-hooks") if is_hypercomp else exe
+        status_bin = Path(exe).with_name("hypercomp") if is_hypercomp else exe
         st = subprocess.run([status_bin, "status", "--scope", "user", "--json"],
                             cwd=work, env={**env, "PATH": str(bindir)},
                             check=True, capture_output=True, text=True)
@@ -135,7 +135,7 @@ def main():
         assert agy_resp["decision"] == "ask", agy_resp
         wrapped_agy = agy_resp["overwrite"]["CommandLine"]
         exec_agy = subprocess.run(["/bin/sh", "-c", wrapped_agy], cwd=work, env=env, check=True, capture_output=True, text=True)
-        ref_agy = re.search(r"hc-hooks show ([0-9a-f]{12,32})", exec_agy.stdout).group(1)
+        ref_agy = re.search(r"hypercomp show ([0-9a-f]{12,32})", exec_agy.stdout).group(1)
         assert "warning: hooks_smoke_sentinel" in exec_agy.stdout
         assert len(exec_agy.stdout) < len(ORIGINAL)
         shown_agy = subprocess.run(hooks_cmd("show", ref_agy), cwd=work, env=env, check=True, capture_output=True, text=True)
@@ -177,10 +177,10 @@ def main():
                         fcos = [i for i in req["input"] if i.get("type") == "function_call_output"]
                         body = unwrap_output(fcos[0]["output"])
                         seen["presented"] = body
-                        m = re.search(r"hc-hooks show ([0-9a-f]{12,32})", body)
+                        m = re.search(r"hypercomp show ([0-9a-f]{12,32})", body)
                         assert m, f"expected compacted output in {body!r}"
                         item = {"id": "fc_2", "type": "function_call", "status": "completed", "call_id": "call_2",
-                                "name": "exec_command", "arguments": json.dumps({"cmd": f"hc-hooks show {m.group(1)}"})}
+                                "name": "exec_command", "arguments": json.dumps({"cmd": f"hypercomp show {m.group(1)}"})}
                     elif n == 2 and sandbox_mode == "read-only":
                         fcos = [i for i in req["input"] if i.get("type") == "function_call_output"]
                         seen["presented"] = unwrap_output(fcos[0]["output"])
@@ -235,7 +235,7 @@ def main():
         })
         cl = subprocess.run(hooks_cmd("handle", "claude", "--mode", "compact"),
                             input=claude_post, cwd=work, env=env, check=True, capture_output=True, text=True)
-        cl_ref = re.search(r"hc-hooks show ([0-9a-f]{12,32})", cl.stdout).group(1)
+        cl_ref = re.search(r"hypercomp show ([0-9a-f]{12,32})", cl.stdout).group(1)
         cl_shown = subprocess.run(hooks_cmd("show", cl_ref), cwd=work, env=env, check=True, capture_output=True, text=True)
         assert cl_shown.stdout == ORIGINAL
 
@@ -265,11 +265,11 @@ def main():
         subprocess.run(hooks_cmd("uninstall", "all", "--scope", "user"),
                        cwd=work, env=env, check=True, capture_output=True, text=True)
         assert "echo keep-claude" in (home / ".claude" / "settings.json").read_text()
-        assert "hc-hooks" not in (home / ".claude" / "settings.json").read_text()
+        assert "hypercomp" not in (home / ".claude" / "settings.json").read_text()
         assert "echo keep-codex" in (home / ".codex" / "hooks.json").read_text()
-        assert "hc-hooks" not in (home / ".codex" / "hooks.json").read_text()
+        assert "hypercomp" not in (home / ".codex" / "hooks.json").read_text()
 
-    print("PASS: hc-hooks install/status/uninstall, AGY plugin JSON and synthetic events, Codex PreToolUse, and Claude PostToolUse")
+    print("PASS: hypercomp install/status/uninstall, AGY plugin JSON and synthetic events, Codex PreToolUse, and Claude PostToolUse")
 
 
 if __name__ == "__main__":

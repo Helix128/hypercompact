@@ -17,17 +17,17 @@ import (
 	"hypercompact/internal/domain/skills"
 )
 
-const skillsHelp = `hc-hooks skills — modular skill tree index, search, lazy loader, vault, and MCP server
+const skillsHelp = `hypercomp skills — modular skill tree index, search, lazy loader, vault, and MCP server
 
 Usage:
-  hc-hooks skills sync [--roots CSV] [--db PATH] [--json]
-  hc-hooks skills list [--roots CSV] [--db PATH] [--json]
-  hc-hooks skills search <query> [--limit N] [--roots CSV] [--db PATH] [--json]
-  hc-hooks skills tree <skill> [--roots CSV] [--db PATH] [--json]
-  hc-hooks skills open <skill> [--nodes CSV] [--max-tokens N] [--roots CSV] [--db PATH] [--json]
-  hc-hooks skills mcp [--roots CSV] [--db PATH] [--evidence-workspace ABS_DIR]
-  hc-hooks skills vault [--roots CSV] [--keep CSV] [--vault-dir PATH] [--dry-run]
-  hc-hooks skills unvault [--vault-dir PATH]
+  hypercomp skills sync [--roots CSV] [--db PATH] [--json]
+  hypercomp skills list [--roots CSV] [--db PATH] [--json]
+  hypercomp skills search <query> [--limit N] [--roots CSV] [--db PATH] [--json]
+  hypercomp skills tree <skill> [--roots CSV] [--db PATH] [--json]
+  hypercomp skills open <skill> [--nodes CSV] [--max-tokens N] [--roots CSV] [--db PATH] [--json]
+  hypercomp skills mcp [--roots CSV] [--db PATH] [--evidence-workspace ABS_DIR]
+  hypercomp skills vault [--roots CSV] [--keep CSV] [--vault-dir PATH] [--dry-run]
+  hypercomp skills unvault [--vault-dir PATH]
 `
 
 type fsSkillService struct {
@@ -75,7 +75,7 @@ func skillsCmd(ctx context.Context, args []string, in io.Reader, out io.Writer) 
 	case "unvault":
 		return skillsUnvaultCmd(rest, out)
 	default:
-		return fmt.Errorf("unknown skills subcommand %q; see hc-hooks skills --help", sub)
+		return fmt.Errorf("unknown skills subcommand %q; see hypercomp skills --help", sub)
 	}
 }
 
@@ -169,7 +169,7 @@ func skillsTreeCmd(args []string, out io.Writer) error {
 	}
 	pos = append(pos, f.Args()...)
 	if len(pos) == 0 {
-		return fmt.Errorf("usage: hc-hooks skills tree <skill>")
+		return fmt.Errorf("usage: hypercomp skills tree <skill>")
 	}
 
 	idx, err := skillsfs.LoadOrSync(*dbPath, splitCSV(*rootsCSV))
@@ -202,7 +202,7 @@ func skillsOpenCmd(args []string, out io.Writer) error {
 	}
 	pos = append(pos, f.Args()...)
 	if len(pos) == 0 {
-		return fmt.Errorf("usage: hc-hooks skills open <skill> [--nodes CSV]")
+		return fmt.Errorf("usage: hypercomp skills open <skill> [--nodes CSV]")
 	}
 
 	idx, err := skillsfs.LoadOrSync(*dbPath, splitCSV(*rootsCSV))

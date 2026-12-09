@@ -300,7 +300,7 @@ def evaluate_matrix(hooks_binary: Path, model_name: str = "gpt-5", cost_model: s
             orig_tokens = count(original)
             by_kind = {c["kind"]: c for c in cands}
 
-            # Run hc-hooks handle claude --mode compact to measure real hook + storage
+            # Run hypercomp handle claude --mode compact to measure real hook + storage
             state_before = sum(p.stat().st_size for p in state.rglob("*") if p.is_file()) if state.exists() else 0
             hook_payload = json.dumps({
                 "hook_event_name": "PostToolUse",
@@ -399,7 +399,7 @@ def evaluate_matrix(hooks_binary: Path, model_name: str = "gpt-5", cost_model: s
             caveman_ms = (time.perf_counter() - t0) * 1000.0
             arm_records["caveman"].append(make_record(caveman_text, caveman_ms, cached_fraction=0.4))
 
-            # 4. index (hc-hooks search)
+            # 4. index (hypercomp search)
             if need_query and ref:
                 search_out, search_ms = invoke_hooks(["search", ref, "--", sc["query"]])
                 arm_records["index"].append(
@@ -554,7 +554,7 @@ def evaluate_matrix(hooks_binary: Path, model_name: str = "gpt-5", cost_model: s
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("hooks", type=Path, help="Path to hc-hooks binary")
+    parser.add_argument("hooks", type=Path, help="Path to hypercomp binary")
     parser.add_argument("--model", default="gpt-5")
     parser.add_argument("--cost-model", default="gpt-5.4", choices=sorted(RATES))
     parser.add_argument(

@@ -516,7 +516,7 @@ def _clean_base_env(bindir: Path, hc_state: Path, caveman_home: Path) -> dict:
 
 
 def _read_hc_stats(agent: str, work: Path, env: dict) -> dict:
-    res = subprocess.run(["hc-hooks", "stats", "--agent", agent], cwd=work, env=env, capture_output=True, text=True)
+    res = subprocess.run(["hypercomp", "stats", "--agent", agent], cwd=work, env=env, capture_output=True, text=True)
     if res.returncode != 0 or not res.stdout.strip():
         return {}
     payload = json.loads(res.stdout)
@@ -524,9 +524,9 @@ def _read_hc_stats(agent: str, work: Path, env: dict) -> dict:
 
 
 def evidence_server(work: Path, env: dict) -> dict:
-    hooks = shutil.which("hc-hooks", path=env["PATH"])
+    hooks = shutil.which("hypercomp", path=env["PATH"])
     if not hooks:
-        raise RuntimeError("hc-hooks with artifact_evidence must be on PATH")
+        raise RuntimeError("hypercomp with artifact_evidence must be on PATH")
     return {
         "command": hooks, "args": ["skills", "mcp", "--evidence-workspace", str(work.resolve())],
         "env": {"HC_HOOKS_STATE_DIR": env["HC_HOOKS_STATE_DIR"]},

@@ -21,6 +21,10 @@ func ReadBounded(r io.Reader) ([]byte, error) {
 	return b, err
 }
 
+func ResolveWorkspace(dir string) (string, error) {
+	return session.WorkspaceKey(dir)
+}
+
 func SameCwd(hookCwd string) bool {
 	if hookCwd == "" {
 		return false
@@ -29,12 +33,14 @@ func SameCwd(hookCwd string) bool {
 	if err != nil {
 		return false
 	}
-	a, err := filepath.EvalSymlinks(hookCwd)
-	if err != nil {
-		return false
+	a, errA := filepath.EvalSymlinks(hookCwd)
+	b, errB := filepath.EvalSymlinks(work)
+	if errA == nil && errB == nil && a == b {
+		return true
 	}
-	b, err := filepath.EvalSymlinks(work)
-	return err == nil && a == b
+	wsA, errA := ResolveWorkspace(hookCwd)
+	wsB, errB := ResolveWorkspace(work)
+	return errA == nil && errB == nil && wsA == wsB
 }
 
 func CanonAbsDir(dir string) (string, bool) {
@@ -51,7 +57,7 @@ func CanonAbsDir(dir string) (string, bool) {
 // RecoveryRubric says when to recover, not just how (the MCP artifact_evidence description repeats it).
 const RecoveryRubric = "If your answer depends on lines you cannot see, recover that range first; do not infer them or re-run the command."
 
-const SessionRecoveryHint = "Hypercompact active: folded tool outputs include `hc-hooks show <id>` (or `--lines FIRST:LAST`) to recover exact originals. " + RecoveryRubric + " " +
+const SessionRecoveryHint = "Hypercompact active: folded tool outputs include `hypercomp show <id>` (or `--lines FIRST:LAST`) to recover exact originals. " + RecoveryRubric + " " +
 	"Always use the `hypercompact-skills` MCP server to discover and read skills, including skills explicitly named by the user. Call `skill_search` first, then `skill_open` for the relevant sections. If those tools are deferred, load their schemas via ToolSearch. Use this workflow for skill requests instead of the native skill list, the Skill tool, or direct SKILL.md reads."
 
 const SessionStartContext = SessionRecoveryHint + " Lead with the result and keep replies concise. Search for relevant symbols first, read targeted ranges, and run relevant checks. Preserve required details, exact values, and citations. Expand when safety, complex reasoning, or debugging requires it."
@@ -59,7 +65,7 @@ const SessionStartContext = SessionRecoveryHint + " Lead with the result and kee
 func OpenSession(root, cwd, id, writer string, create bool) app.Open {
 	return func() (app.Handle, error) {
 		if create {
-			s, err := session.OpenOrCreate(root, cwd, id, writer, "hc-hooks show")
+			s, err := session.OpenOrCreate(root, cwd, id, writer, "hypercomp show")
 			if err != nil {
 				return nil, err
 			}

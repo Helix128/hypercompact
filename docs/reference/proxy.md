@@ -1,19 +1,19 @@
 # Codex Responses API relay
 
-`hc-proxy` runs a loopback HTTP relay for Codex sessions that use an API key. Use the API profile when you want to measure provider token usage or compact eligible Cargo output in a Responses API request. For everyday Codex sessions with installed hooks, start `codex` normally. See [Codex setup](../guides/codex.md).
+`hypercomp proxy` runs a loopback HTTP relay for Codex sessions that use an API key. Use the API profile when you want to measure provider token usage or compact eligible Cargo output in a Responses API request. For everyday Codex sessions with installed hooks, start `codex` normally. See [Codex setup](../guides/codex.md).
 
 > [!NOTE]
 > The "Evaluation" and "Remaining verification" sections below are a plan. The release gates are proposed criteria, not results.
 
 ## Commands
 
-- `hc-proxy run codex --profile api [--mode observe|compact] [--model MODEL] [--session ID] [--upstream URL] [--api-key-env VAR] [--router] [--] [args...]` starts the relay and points Codex at it. The default API mode is `observe`; `--router` (or `HC_ROUTER=1`) opts into the cost-aware router.
-- `hc-proxy run codex --profile native -- [args...]` starts Codex with its configured provider and authentication.
-- `hc-proxy show ID [--lines FIRST:LAST] [--session ID]` recovers the exact original or an inclusive line range.
-- `hc-proxy facts <REF_ID>`, `hc-proxy search <REF_ID>`, and `hc-proxy around <REF_ID>` provide progressive recovery with the same session selection as `show` and the [shared evidence options](hooks-cli.md#commands).
-- `hc-proxy stats [--session ID]` prints request, output, byte, and provider token counters.
-- `hc-proxy report [--session ID]` reports a stored session or reads Responses JSON or SSE from stdin.
-- `hc-proxy doctor [codex]` inspects CLI availability, API key presence, and local state settings.
+- `hypercomp proxy run codex --profile api [--mode observe|compact] [--model MODEL] [--session ID] [--upstream URL] [--api-key-env VAR] [--router] [--] [args...]` starts the relay and points Codex at it. The default API mode is `observe`; `--router` (or `HC_ROUTER=1`) opts into the cost-aware router.
+- `hypercomp proxy run codex --profile native -- [args...]` starts Codex with its configured provider and authentication.
+- `hypercomp codex show ID [--lines FIRST:LAST] [--session ID]` recovers the exact original or an inclusive line range.
+- `hypercomp proxy facts <REF_ID>`, `hypercomp proxy search <REF_ID>`, and `hypercomp proxy around <REF_ID>` provide progressive recovery with the same session selection as `show` and the [shared evidence options](hooks-cli.md#commands).
+- `hypercomp codex stats [--session ID]` prints request, output, byte, and provider token counters.
+- `hypercomp codex report [--session ID]` reports a stored session or reads Responses JSON or SSE from stdin.
+- `hypercomp codex doctor [codex]` inspects CLI availability, API key presence, and local state settings.
 
 `hypercomp codex --profile api` invokes the same launcher. The `show`, `search`, `around`, `facts`, `stats`, `report`, and `doctor` subcommands are also available under `hypercomp codex`.
 
@@ -32,13 +32,13 @@ When `--router` (or `HC_ROUTER=1`) is enabled in compact mode, the coordinator u
 Recover a result from the same workspace using the output ID from the marker and the session ID printed when the relay starts:
 
 ```sh
-hc-proxy show ID --session SESSION_ID
+hypercomp codex show ID --session SESSION_ID
 ```
 
 Or use progressive recovery with `facts`, `search`, and `around`:
 
 ```sh
-hc-proxy around REF_ID QUERY --context 2
+hypercomp proxy around REF_ID QUERY --context 2
 ```
 
 ## Evaluation

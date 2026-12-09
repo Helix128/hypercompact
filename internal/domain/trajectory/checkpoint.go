@@ -23,7 +23,7 @@ type CheckpointResult struct {
 }
 
 var (
-	hcHooksRefRe   = regexp.MustCompile(`hc-hooks\s+show\s+[A-Za-z0-9._:/-]+`)
+	hcHooksRefRe   = regexp.MustCompile(`(?:hypercomp|hc-hooks)\s+show\s+[A-Za-z0-9._:/-]+`)
 	slashPathRe    = regexp.MustCompile(`(?:\.{0,2}/)?(?:[A-Za-z0-9_.-]+/)+[A-Za-z0-9_.-]+`)
 	extFilenameRe  = regexp.MustCompile(`\b[A-Za-z0-9_-]+\.(?:go|mod|sum|ts|tsx|js|jsx|py|md|json|yaml|yml|toml|sh|sql|txt)\b`)
 	nonZeroExitRe  = regexp.MustCompile(`(?i)\b(?:exit\s+(?:status|code)|exited\s+with\s+code)\s+[1-9]\d*\b`)
@@ -68,7 +68,7 @@ func isURLMatch(text string, start int) bool {
 	return false
 }
 
-// ExtractMechanicalManifest deterministically extracts file paths, hc-hooks
+// ExtractMechanicalManifest deterministically extracts file paths, hypercomp/hc-hooks
 // artifact references, and non-zero exit/error markers from turns.
 func ExtractMechanicalManifest(turns []Turn) []string {
 	var manifest []string
@@ -77,8 +77,8 @@ func ExtractMechanicalManifest(turns []Turn) []string {
 	for _, t := range turns {
 		if t.ArtifactRef != "" {
 			ref := strings.TrimSpace(t.ArtifactRef)
-			if !strings.HasPrefix(ref, "hc-hooks ") {
-				ref = "hc-hooks show " + ref
+			if !strings.HasPrefix(ref, "hypercomp ") && !strings.HasPrefix(ref, "hc-hooks ") {
+				ref = "hypercomp show " + ref
 			}
 			manifest = appendUnique(manifest, seen, ref)
 		}

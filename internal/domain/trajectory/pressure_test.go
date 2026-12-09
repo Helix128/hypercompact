@@ -90,7 +90,7 @@ func TestPlanPressureAndCheckpoint_MaskingAndPreservesNegativeEvidence(t *testin
 	if !strings.Contains(plan.RenderedCheckpoint, "--- FAIL: TestRegression") {
 		t.Fatalf("expected negative evidence in rendered checkpoint:\n%s", plan.RenderedCheckpoint)
 	}
-	if !strings.Contains(plan.RenderedCheckpoint, "hc-hooks show "+ref1) {
+	if !strings.Contains(plan.RenderedCheckpoint, "hypercomp show "+ref1) {
 		t.Fatalf("expected artifact ref in rendered checkpoint:\n%s", plan.RenderedCheckpoint)
 	}
 }

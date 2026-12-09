@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-const defaultRecoverCmd = "hc-hooks show"
+const defaultRecoverCmd = "hypercomp show"
 
 // SliceLines returns 1-based inclusive FIRST:LAST lines from text.
 func SliceLines(text, spec string) (string, error) {

@@ -75,7 +75,7 @@ func updateCmd(ctx context.Context, args []string, out, errOut io.Writer) error 
 	}); err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(out, "Updated hypercomp, hc-hooks, and hc-proxy in %s (%s)\n", *dir, plan.Version)
+	_, err = fmt.Fprintf(out, "Updated hypercomp in %s (%s)\n", *dir, plan.Version)
 	return err
 }
 

@@ -46,24 +46,24 @@ Plain `hypercomp claude` opens Claude Code as usual.
 
 ## Recover output
 
-Copy the `hc-hooks show` ID from any compacted result and run it from the same workspace.
+Copy the `hypercomp show` ID from any compacted result and run it from the same workspace.
 
 Recover the full original output:
 
 ```sh
-hc-hooks show 0123456789ab
+hypercomp show 0123456789ab
 ```
 
 Fetch only a 1-based inclusive line range:
 
 ```sh
-hc-hooks show 0123456789ab --lines 2:41
+hypercomp show 0123456789ab --lines 2:41
 ```
 
 Or inspect the saved artifact without dumping everything using `facts`, `search`, or `around`:
 
 ```sh
-hc-hooks search 0123456789ab "FAILED"
+hypercomp search 0123456789ab "FAILED"
 ```
 
 Check how many bytes the hooks saved in your Claude sessions:

@@ -23,7 +23,7 @@ func TestFoldFailingPytest(t *testing.T) {
 		"FAILED tests/test_calc.py::test_vip_discount_exact - ERR_1234 expected 80 got 100",
 		"E   assert 100 == 80",
 		"[hypercompact: omitted ",
-		"hc-hooks show id1 --lines ",
+		"hypercomp show id1 --lines ",
 	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("missing %q in:\n%s", want, out)

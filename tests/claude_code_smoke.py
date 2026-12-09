@@ -75,10 +75,10 @@ def main():
                     elif n == 2:
                         outputs[mode] = result(request, "toolu_fixture_1")
                         if mode == "compact":
-                            match = re.search(r"hc-hooks show ([0-9a-f]{12,32})", outputs[mode])
+                            match = re.search(r"hypercomp show ([0-9a-f]{12,32})", outputs[mode])
                             if not match or "warning: fixture diagnostic" not in outputs[mode]:
                                 raise AssertionError("folded tool result or diagnostic missing")
-                            command = "hc-hooks show " + match.group(1)
+                            command = "hypercomp show " + match.group(1)
                         else:
                             command = None
                     elif n == 3 and mode == "compact":
@@ -133,7 +133,7 @@ def main():
                 worker.join()
         assert outputs["native"] == outputs["observe"], "observation changed the native tool output"
         assert outputs["native"] == outputs["recovered"], "recovery differs from native tool output"
-        assert "hc-hooks show " in outputs["compact"] and len(outputs["compact"]) < len(outputs["native"])
+        assert "hypercomp show " in outputs["compact"] and len(outputs["compact"]) < len(outputs["native"])
         print(f"PASS: seven loopback calls. Bash result bytes seen by Claude Code: "
               f"native={len(outputs['native'].encode())}, observe={len(outputs['observe'].encode())}, "
               f"compact={len(outputs['compact'].encode())}, recovered={len(outputs['recovered'].encode())}.")

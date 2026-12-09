@@ -1,6 +1,6 @@
 # Claude integration design
 
-Hypercompact compacts eligible Claude Code hook output through `hc-hooks`; it does not provide a Messages API client. The [reference](../reference/claude-hooks.md) documents the implemented hook contract, and the [usage guide](../guides/claude.md) covers installation, recovery and the local smoke test.
+Hypercompact compacts eligible Claude Code hook output through `hypercomp`; it does not provide a Messages API client. The [reference](../reference/claude-hooks.md) documents the implemented hook contract, and the [usage guide](../guides/claude.md) covers installation, recovery and the local smoke test.
 
 ---
 

@@ -165,7 +165,7 @@ def retrieval(binary, count, iterations):
                 "recovery_bytes": len(recovered.encode()), "recovery_calls": 1, "reruns": 0,
                 **{f"recovery_p{p}_ms": percentile(elapsed, p) for p in (50, 95, 99)},
             }
-        annotation = f"\nSearch saved output: hc-hooks search {ref} QUERY\n"
+        annotation = f"\nSearch saved output: hypercomp search {ref} QUERY\n"
         extra = count(view + annotation) - count(view)
         full_range = rows["current-hc-range-recovery"]
         targeted = rows["hc-evidence-search"]
@@ -251,7 +251,7 @@ def query_discovery_fixture(binary, count):
             "original_tokens": count(cargo.stdout),
             "fold_tokens": count(view),
             "recovery_tokens": count(page),
-            "recovery_command_tokens": count(" ".join(("hc-hooks", *command))),
+            "recovery_command_tokens": count(" ".join(("hypercomp", *command))),
             "matches": len(matches),
             "needle_line": exact["line"],
             "mcp_text_tokens": count(mcp_text),
@@ -270,7 +270,7 @@ def pressure_trials(count):
             ref = f"{len(turns) + 1:032x}"
             turn.update(ToolOutput=text, ArtifactRef=ref)
             if maskable:
-                marker = f"[hypercompact: masked observation; recover: hc-hooks show {ref}]"
+                marker = f"[hypercompact: masked observation; recover: hypercomp show {ref}]"
                 marker_tokens[ref] = count(marker)
         turns.append(turn)
     add("user", "Diagnose the lease reaper before making any edits.")
@@ -388,8 +388,8 @@ def multi_encoding_es_en():
 def marker_breakeven(count):
     """Compare enriched markers (L0+facts vs L0+search hint) across recovery probabilities."""
     ref = "beac15e73ade09bf957a012e05b5453a"
-    base_l0 = f"[hypercompact: masked observation; recover: hc-hooks show {ref}]"
-    hint_l0 = base_l0 + f"\nSearch saved output: hc-hooks search {ref} QUERY"
+    base_l0 = f"[hypercompact: masked observation; recover: hypercomp show {ref}]"
+    hint_l0 = base_l0 + f"\nSearch saved output: hypercomp search {ref} QUERY"
     facts_l0 = base_l0 + "\nFacts: 10000 passed; 1 failed (auth::reject_invalid); needle index available"
 
     hint_tok = count(hint_l0)
@@ -507,7 +507,7 @@ def checkpoint_pressure_trials(count):
             ref = f"{len(turns) + 1:032x}"
             t.update(ToolOutput=text, ArtifactRef=ref)
             if maskable:
-                marker_tokens[ref] = count(f"[hypercompact: masked observation; recover: hc-hooks show {ref}]")
+                marker_tokens[ref] = count(f"[hypercompact: masked observation; recover: hypercomp show {ref}]")
         turns.append(t)
     observed = sum(t["Tokens"] for t in turns)
     limit = observed + 160

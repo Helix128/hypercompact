@@ -39,9 +39,7 @@ func Install(dir string, bundle update.Bundle) error {
 		contents []byte
 		existed  bool
 	}{
-		{name: "hc-proxy", contents: bundle.Proxy},
-		{name: "hc-hooks", contents: bundle.Hooks},
-		{name: "hypercomp", contents: bundle.Launcher},
+		{name: "hypercomp", contents: bundle.Binary},
 	}
 	for i := range files {
 		file := &files[i]
@@ -97,6 +95,10 @@ func Install(dir string, bundle update.Bundle) error {
 			}
 			return err
 		}
+	}
+	// Best-effort cleanup of legacy multi-binary leftovers after successful swap.
+	for _, legacy := range []string{"hc-hooks", "hc-proxy", "hc-claude"} {
+		_ = os.Remove(filepath.Join(dir, legacy))
 	}
 	return nil
 }
