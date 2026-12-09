@@ -1,30 +1,30 @@
 # Benchmarks
 
-These benchmarks test two separate parts of Hypercompact on Claude Opus 5.5 and Claude Sonnet 5.5: **tool-output hooks** (which shorten what the model reads from a command) and **response skills** (which keep what it writes concise), plus a multi-turn suite that combines both. Every suite compares against the unmodified native client on the exact same tasks, fixtures, and seeded order.
+These benchmarks measure two parts of Hypercompact on Claude Opus 5.5 and Claude Sonnet 5.5: the tool-output hooks, which shorten what the model reads from a command, and the response skills, which keep what it writes concise. A multi-turn suite combines both. Every suite compares against the unmodified native client on the same tasks, fixtures, and seeded order.
 
 > [!NOTE]
-> **Currency:** Live side-by-side **Native vs. Hypercompact `v0.1.7` vs. `v0.2.0` (`--router` & `artifact_evidence` MCP)** runs across Claude Opus 5.5, Claude Sonnet 5.5, and Codex CLI (`gpt-6.2-sol`) were added on December 3, 2026 ([v0.1.7 vs v0.2.0 results](#live-v017-vs-v020-comparison-december-3-2026)). The local recovery suite ([hooks-local.json](hooks-local.json)) and 7-arm local matrix ([router-local-matrix.json](router-local-matrix.json)) were also measured on `v0.2.0` (zero paid API calls). The historical Caveman comparison tables further below are from December 2, 2026 (`v0.1.x` hooks).
+> **Currency:** Live side-by-side runs of Native vs. Hypercompact `v0.1.7` vs. `v0.2.0` (`--router` and `artifact_evidence` MCP) across Claude Opus 5.5, Claude Sonnet 5.5, and Codex CLI (`gpt-6.2-sol`) were added on December 3, 2026 ([v0.1.7 vs v0.2.0 results](#live-v017-vs-v020-comparison-december-3-2026)). The local recovery suite ([hooks-local.json](hooks-local.json)) and 7-arm local matrix ([router-local-matrix.json](router-local-matrix.json)) were also measured on `v0.2.0` (zero paid API calls). The historical Caveman comparison tables further below are from December 2, 2026 (`v0.1.x` hooks).
 
 ## How to read the results
 
-Token prices use standard Claude API equivalents as of December 2, 2026 ([pricing calculator](../../tests/benchmark_costs.py) · [Claude pricing](https://platform.claude.com/docs/en/about-claude/pricing)). Live runs used existing sign-ins where cache warmth varied, so compare task pass rate first and estimated cost second.
+Token prices use standard Claude API equivalents as of December 2, 2026 ([pricing calculator](../../tests/benchmark_costs.py) · [Claude pricing](https://platform.claude.com/docs/en/about-claude/pricing)). Live runs used existing sign-ins, so cache warmth varied. Compare task pass rate first and estimated cost second.
 
-- **Single-command tool output:** Four tasks run twice on each model (Cargo progress, a passing suite, literal diagnostics, and JSON). The Caveman runs load its shrink hook and engine, and a saved rewrite flag confirms when the hook offered a replacement command.
-- **Response skills:** Four tasks (an incident update, a developer diagnosis, an operator handoff, and a strict JSON reply) checked for key details and exact JSON formatting. Skill bodies are supplied directly as instructions, so these runs do not test client discovery.
-- **Long multi-turn sessions:** Four 4–6 turn scenarios on Claude Sonnet 5.5 with `--resume`: `debug-fix-retest` (failing pytest, edit `calc.py`, retest, JSON), `omitted-line-recovery` (21 KB Cargo log, follow-ups, recover line 210), `multi-tool-triage` (`cargo` + `rg` + JSON report, synthesis, JSON), and `non-regression-control` (`git diff` + failing check + short check, JSON).
+- Single-command tool output: four tasks run twice on each model (Cargo progress, a passing suite, literal diagnostics, and JSON). The Caveman runs load its shrink hook and engine, and a saved rewrite flag confirms when the hook offered a replacement command.
+- Response skills: four tasks (an incident update, a developer diagnosis, an operator handoff, and a strict JSON reply), checked for key details and exact JSON formatting. Skill bodies are supplied directly as instructions, so these runs do not test client discovery.
+- Long multi-turn sessions: four 4–6 turn scenarios on Claude Sonnet 5.5 with `--resume`: `debug-fix-retest` (failing pytest, edit `calc.py`, retest, JSON), `omitted-line-recovery` (21 KB Cargo log, follow-ups, recover line 210), `multi-tool-triage` (`cargo` + `rg` + JSON report, synthesis, JSON), and `non-regression-control` (`git diff` + failing check + short check, JSON).
 
 ### Limitations of these numbers
 
-- **Cache TTL pricing:** Estimated USD prices cache writes at the 1-hour TTL rate, which matches subscription sessions. The API default is a 5-minute TTL, which would make the same runs roughly 26–33% cheaper; those figures are an estimate, not a recomputation. New harness rows record `ephemeral_5m_input_tokens` and `ephemeral_1h_input_tokens` per turn, and `tests/benchmark_costs.py` accepts `ttl="5m"` to reprice them.
-- **Local matrix tokenizer:** The local matrix counts tokens with `o200k_base`, an OpenAI tokenizer. It underestimates Claude token counts, so absolute token and cost figures there are indicative only.
-- **Sample size:** Most live comparisons have a small n (a handful of runs per cell). Differences are not statistically significant. The long-session harness now defaults to 5 repetitions as the minimum.
-- **Hypercompact arm configuration:** The Hypercompact arms launch `hypercomp claude --mode compact` with `--setting-sources ""`. That is not the installed configuration: the temporary settings carry no `SessionStart` hook, so the benchmarks did not measure a real `hypercomp install`. The `hc-installed` and `native-noop-sessionstart` arms in `tests/long_session_eval.py` exist to close that gap; they have not been run for any table here.
+- Cache TTL pricing: estimated USD prices cache writes at the 1-hour TTL rate, which matches subscription sessions. The API default is a 5-minute TTL, which would make the same runs roughly 26–33% cheaper. That range is an estimate, not a recomputation. New harness rows record `ephemeral_5m_input_tokens` and `ephemeral_1h_input_tokens` per turn, and `tests/benchmark_costs.py` accepts `ttl="5m"` to reprice them.
+- Local matrix tokenizer: the local matrix counts tokens with `o200k_base`, an OpenAI tokenizer. It underestimates Claude token counts, so absolute token and cost figures there are indicative only.
+- Sample size: most live comparisons have a small n (a handful of runs per cell), so differences are not statistically significant. The long-session harness now defaults to 5 repetitions as the minimum.
+- Hypercompact arm configuration: the Hypercompact arms launch `hypercomp claude --mode compact` with `--setting-sources ""`. This differs from an installed setup, because the temporary settings carry no `SessionStart` hook. The benchmarks therefore did not measure a real `hypercomp install`. The `hc-installed` and `native-noop-sessionstart` arms in `tests/long_session_eval.py` exist to close that gap; they have not been run for any table here.
 
 ## Live v0.1.7 vs. v0.2.0 comparison (December 3, 2026)
 
 ![Hypercompact v0.1.7 vs v0.2.0 live comparison on Claude Opus 5.5 and Sonnet 5.5.](../assets/benchmark-v01-vs-v02.png)
 
-All `v0.1.7` vs. `v0.2.0` runs below used the official GitHub Release binaries side by side under identical seeds and tasks.
+All `v0.1.7` vs. `v0.2.0` runs below used the official GitHub Release binaries side by side, with identical seeds and tasks.
 
 ### Single-command tool output (v0.1.7 vs. v0.2.0)
 
@@ -73,7 +73,7 @@ Includes the new `v0.2.0` `unknown-query-recovery` scenario alongside `debug-fix
 | Hypercompact `v0.2.0` + MCP | 4/5 | 639,378 | 3,888 | **$0.242039** | 9 | 0 |
 | Hypercompact `v0.2.0` `--router` | 4/5 | 723,369 | 3,691 | $0.295123 | 9 | 0 |
 
-\*`hc-v0.2.0-hooks` timed out on one turn of `debug-fix-retest` (usage incomplete for that turn); it passed the other 3 non-`unknown-query-recovery` scenarios. At `--effort low`, `unknown-query-recovery` failed across all 7 arms (including `native`), and the model did not invoke `artifact_evidence` (`MCP calls = 0`). `--router` passed 4/5 but cost more (`$0.295123`) than default `v0.2.0` (`$0.244082`), confirming why it stays opt-in.
+\*`hc-v0.2.0-hooks` timed out on one turn of `debug-fix-retest` (usage incomplete for that turn); it passed the other 3 non-`unknown-query-recovery` scenarios. At `--effort low`, `unknown-query-recovery` failed across all 7 arms (including `native`), and the model did not invoke `artifact_evidence` (`MCP calls = 0`). `--router` passed 4/5 but cost more (`$0.295123`) than default `v0.2.0` (`$0.244082`), which is why it stays opt-in.
 
 ### Long multi-turn sessions — Codex CLI (`gpt-6.2-sol`, 5 scenarios)
 
@@ -88,7 +88,7 @@ Measured across the same 5 scenarios on Codex CLI (`gpt-6.2-sol`, `--effort low`
 | Hypercompact `v0.2.0` + MCP | 2/5 | 3,708,745 | 5,005 | $1.145210–$2.464889 | 4 | 0 |
 | Hypercompact `v0.2.0` `--router` | 1/5 | 3,616,609 | 4,845 | $1.123722–$2.426691 | 4 | 0 |
 
-All default `v0.1.7` and `v0.2.0` arms matched `native`'s 2/5 pass rate (`omitted-line-recovery` and `unknown-query-recovery`), with `hc-v0.2.0-mcp` cutting estimated cost by ~14.0%–16.5% vs. `native`, whereas `--router` dropped to 1/5 by failing `unknown-query-recovery`.
+All default `v0.1.7` and `v0.2.0` arms matched `native`'s 2/5 pass rate (`omitted-line-recovery` and `unknown-query-recovery`), and `hc-v0.2.0-mcp` cut estimated cost by ~14.0%–16.5% vs. `native`. `--router` dropped to 1/5 because it also failed `unknown-query-recovery`.
 
 ## Tool-output compaction (December 2, 2026 vs. Caveman)
 
@@ -167,7 +167,7 @@ All default `v0.1.7` and `v0.2.0` arms matched `native`'s 2/5 pass rate (`omitte
 
 ## Local recovery (v0.2.0)
 
-The local suite feeds synthetic tool events to the Claude and Codex hooks and checks that every compacted output comes back byte for byte, while keeping short outputs, diffs, and failures intact. Across 31 test rows (27 compacted, 4 untouched controls), compacted output shrank by **63.86%** (`221,952` to `80,211` bytes) with **100%** exact recovery and **9.30 ms** median latency. This suite makes zero model calls. [Local results](hooks-local.json)
+The local suite feeds synthetic tool events to the Claude and Codex hooks. It checks that every compacted output can be recovered byte for byte, and that short outputs, diffs, and failures are left intact. Across 31 test rows (27 compacted, 4 untouched controls), compacted output shrank by 63.86% (`221,952` to `80,211` bytes), with 100% exact recovery and 9.30 ms median latency. The suite makes no model calls. [Local results](hooks-local.json)
 
 ## Local router and evidence matrix (v0.2.0)
 
@@ -190,13 +190,13 @@ Reproduced offline with the repository's `hc-hooks` (no model calls): the two fa
 - `compiler-diagnostics` (entity recall 0.5): the grep-hit codec hoists the path into a `# root: src/generated/diagnostics/` header and a `## compiler_fixture.rs` heading, so the literal `src/generated/diagnostics/compiler_fixture.rs` no longer appears.
 - `gh-json` (entity recall 0.0): the uniform-record codec turns the JSON into a tab-separated table, so the literal `"number":` and `"title":` no longer appear. This scenario has no `query`, so no recovery was attempted.
 
-Both views keep the information and a `hc-hooks show <id>` recovery reference. The 0.50 therefore measures surface-form changes in a lossless re-encoding, not lost data, and the `index` and `progressive` arms inherit it because they reuse the same view. The harness was too strict, so `tests/router_matrix_eval.py` now also records `semantic_entity_recall` and `semantic_success` per scenario record (entities may be split into parts that must all appear) and exposes `semantic_success_rate`. The archived [router-local-matrix.json](router-local-matrix.json) was regenerated offline on the current build (tiktoken 0.12.0, `o200k_base`, zero paid calls): strict `success_rate` stays at 0.50 for `hc-current`, `index`, and `progressive` (0.75 for both routers, 1.00 for `native` and `caveman`), while `semantic_success_rate` is 1.00 for every arm. `hc-current` input is now 2,911 tokens, down from 2,953, because of the shorter fold marker.
+Both views keep the information and a `hc-hooks show <id>` recovery reference. So the 0.50 reflects surface-form changes in a lossless re-encoding, and no data was lost. The `index` and `progressive` arms inherit it because they reuse the same view. The harness was too strict, so `tests/router_matrix_eval.py` now also records `semantic_entity_recall` and `semantic_success` per scenario record (entities may be split into parts that must all appear) and exposes `semantic_success_rate`. The archived [router-local-matrix.json](router-local-matrix.json) was regenerated offline on the current build (tiktoken 0.12.0, `o200k_base`, zero paid calls): strict `success_rate` stays at 0.50 for `hc-current`, `index`, and `progressive` (0.75 for both routers, 1.00 for `native` and `caveman`), while `semantic_success_rate` is 1.00 for every arm. `hc-current` input is now 2,911 tokens, down from 2,953, because of the shorter fold marker.
 
 ## Where each approach wins
 
-On **long multi-turn sessions**, Hypercompact won all three noisy scenarios (`debug-fix-retest` at `$0.0531`, `omitted-line-recovery` at `$0.0442`, and `multi-tool-triage` at `$0.0562`) because folding happens deterministically before the model reads huge logs, and `hc-hooks show` recovers line 210 of a 21.7 KB log without re-running `cargo`. Total estimated cost fell **40.7%** (`$0.1980` hooks + skill vs. `$0.3339` native), beating Caveman's `$0.2436` (hooks) and `$0.2803` (hooks + skill) while writing the fewest output tokens (`2,491` vs. `2,673`).
+In long multi-turn sessions, Hypercompact had the lowest cost in all three noisy scenarios (`debug-fix-retest` at `$0.0531`, `omitted-line-recovery` at `$0.0442`, and `multi-tool-triage` at `$0.0562`). The fold happens before the model reads the huge log, and `hc-hooks show` recovers line 210 of a 21.7 KB log without re-running `cargo`. Total estimated cost fell 40.7% (`$0.1980` hooks + skill vs. `$0.3339` native). That beats Caveman's `$0.2436` (hooks) and `$0.2803` (hooks + skill), and Hypercompact also wrote the fewest output tokens (`2,491` vs. `2,673`).
 
-On **standalone response skills**, Hypercompact passed **8/8** on both Opus 5.5 and Sonnet 5.5 (Caveman passed **7/8**), cutting output tokens by **60.5%** on Opus and **38.6%** on Sonnet with far less input prompt overhead. On **isolated single-command fixtures** without recovery needs, Caveman's shrink hook trimmed medium fixtures harder (`$0.1057` vs. `$0.1790` on Opus; `$0.0499` vs. `$0.0787` on Sonnet) because it discards the original instead of keeping a recoverable copy.
+For standalone response skills, Hypercompact passed 8/8 on both Opus 5.5 and Sonnet 5.5 (Caveman passed 7/8). It cut output tokens by 60.5% on Opus and 38.6% on Sonnet, with much less input prompt overhead than Caveman. On isolated single-command fixtures that need no recovery, Caveman's shrink hook trimmed medium fixtures harder (`$0.1057` vs. `$0.1790` on Opus; `$0.0499` vs. `$0.0787` on Sonnet). It can do that because it discards the original instead of keeping a recoverable copy.
 
 ## Reproduce
 

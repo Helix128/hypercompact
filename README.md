@@ -97,7 +97,7 @@ tests/test_calc.py::test_regular_249 PASSED
 FAILED tests/test_calc.py::test_vip_discount_exact - AssertionError: expected 80 got 100
 ```
 
-The failure stays intact. Only the passing noise is folded.
+The failure is untouched; only the passing lines are folded.
 
 <h3 id="how-recovery-works"><img alt="How recovery works" src="docs/assets/headings/h3-how-recovery-works.svg" height="32"></h3>
 
@@ -126,9 +126,16 @@ It leaves non-test failures, diffs, file readers such as `cat` and `sed`, raw-ou
 
 <h2 id="benchmarks"><img alt="Benchmarks" src="docs/assets/headings/h2-benchmarks.svg" height="44"></h2>
 
-In local `v0.2.0` recovery checks, compacted tool output shrank by **63.86%** (`221,952` to `80,211` bytes) with **100%** exact recovery and **9.30 ms** median latency. In the local 7-arm `v0.2.0` matrix (`o200k_base`, zero paid API calls), the opt-in router cut input tokens from `105,053` (`native`) down to `2,867` (`token-router`) and `3,712` (`full-router`).
+Local `v0.2.0` recovery checks shrank compacted tool output by 63.86% (`221,952` to `80,211` bytes), with 100% exact recovery and a 9.30 ms median latency. In the local 7-arm matrix (`o200k_base`, zero paid API calls), the opt-in router cut input tokens from `105,053` (`native`) to `2,867` (`token-router`) and `3,712` (`full-router`).
 
-On live `v0.1.7` vs. `v0.2.0` Claude runs (December 3, 2026), single-command setups passed 8/8 on both models, with `v0.2.0` cutting estimated API cost by **44.2%** vs. `native` on Opus 5.5 (`$0.1870` vs. `$0.3355`, and **7.8%** below `v0.1.7`) and **47.7%** on Sonnet 5.5 (`$0.0855` vs. `$0.1635`, and **11.6%** below `v0.1.7`). Across 5-scenario long multi-turn Sonnet 5.5 sessions, `v0.2.0` + MCP passed 4/5 at **$0.2420** (**36.4%** below `native`'s `$0.3805` at 3/5), while on Codex `gpt-6.2-sol` it matched `native` at 2/5 with ~14%–17% lower estimated cost. On December 2, 2026 Caveman comparisons, 4–6 turn Sonnet 5.5 estimated API cost dropped **40.7%** (`$0.1980` with hooks and skill vs. `$0.3339` native, and **29.4%** below Caveman full).
+Live Claude runs compared `v0.1.7` and `v0.2.0` on December 3, 2026. Single-command setups passed 8/8 on both models:
+
+| Model | Estimated cost, `v0.2.0` | `native` | vs. `native` | vs. `v0.1.7` |
+| --- | --- | --- | --- | --- |
+| Opus 5.5 | `$0.1870` | `$0.3355` | 44.2% lower | 7.8% lower |
+| Sonnet 5.5 | `$0.0855` | `$0.1635` | 47.7% lower | 11.6% lower |
+
+In 5-scenario long multi-turn Sonnet 5.5 sessions, `v0.2.0` with MCP passed 4/5 at `$0.2420`, which is 36.4% below `native`'s `$0.3805` at 3/5. On Codex `gpt-6.2-sol` it matched `native` at 2/5 with about 14% to 17% lower estimated cost. In the December 2, 2026 Caveman comparisons (4 to 6 turn Sonnet 5.5 sessions), estimated API cost dropped 40.7%: `$0.1980` with hooks and skill versus `$0.3339` native, and 29.4% below Caveman full.
 
 Caveats: estimated USD prices cache writes at the 1-hour TTL (subscription); on the API's 5-minute default the same runs would be roughly 26–33% cheaper. The local matrix counts `o200k_base` tokens, which underestimates Claude tokens. Sample sizes are small and the differences are not statistically significant. The Hypercompact arms use `hypercomp claude --mode compact`, not an installed configuration.
 
@@ -140,7 +147,7 @@ See [results and trade-offs](docs/benchmarks/results.md) for all tables, per-att
 
 The [Hypercompact skill](skills/hypercompact/SKILL.md) works on the other side of the conversation. The hooks shorten what the model reads, and the skill keeps what it writes concise and complete.
 
-In matched skill evaluations it passed 8/8 on both models, with **60.5% fewer output tokens** than native on Opus 5.5 and **38.6% fewer** on Sonnet 5.5. Combined with the hooks, it gave the lowest cost on 6-turn multi-tool triage. It uses model-specific prompting guidance when it knows the model, and a general approach otherwise. More details in [skill results](docs/benchmarks/results.md#response-skills).
+In matched skill evaluations it passed 8/8 on both models, with 60.5% fewer output tokens than native on Opus 5.5 and 38.6% fewer on Sonnet 5.5. Combined with the hooks, it gave the lowest cost on 6-turn multi-tool triage. The skill uses model-specific prompting guidance when it knows the model, and a general approach otherwise. More details in [skill results](docs/benchmarks/results.md#response-skills).
 
 To enable it in a project, copy `skills/hypercompact` into `.agents/skills/` for Codex or `.claude/skills/` for Claude Code, then ask the agent to use the Hypercompact skill.
 
@@ -158,7 +165,7 @@ To run Codex against a loopback Responses API relay for an API-key session (see 
 hypercomp codex --profile api --mode compact -- exec "Run the tests"
 ```
 
-Both `hypercomp` also support an opt-in cost-aware router (`--router` or `HC_ROUTER=1`, off by default) that scores versioned `codec/v1/*` representations against protected-invariant checks and anchored compaction checkpoints. See [context router status](docs/architecture/context-router.md).
+Both commands also accept an opt-in cost-aware router (`--router` or `HC_ROUTER=1`, off by default) that scores versioned `codec/v1/*` representations against protected-invariant checks and anchored compaction checkpoints. See [context router status](docs/architecture/context-router.md).
 
 <h2 id="documentation"><img alt="Documentation" src="docs/assets/headings/h2-documentation.svg" height="44"></h2>
 

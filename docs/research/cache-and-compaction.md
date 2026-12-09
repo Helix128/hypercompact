@@ -1,6 +1,6 @@
 # Prompt compaction and provider cache research
 
-Long-running coding agents pay for context twice: once as raw input tokens, and again when an edit to the history breaks the provider's prefix cache. This note collects each provider's caching rules and the recent (2025–2026) research on cache-aware compaction.
+Long-running coding agents pay for context twice: once as raw input tokens, and again when an edit to the history breaks the provider's prefix cache. This note collects each provider's caching rules and recent (2025–2026) research on cache-aware compaction.
 
 ---
 
@@ -14,19 +14,19 @@ Long-running coding agents pay for context twice: once as raw input tokens, and 
 
 ### Rules for each provider
 
-**Anthropic Claude**
+Anthropic Claude:
 
 - Keep the prefix order fixed: `tools`, then `system`, then append-only `messages`.
 - Pick one TTL and stick with it: `5m` for interactive loops, `1h` for sparse or background work.
 - Watch `cache_read_input_tokens` against `cache_creation_input_tokens` every turn. A sudden read of `0` means the prefix changed.
 
-**OpenAI / Codex**
+OpenAI / Codex:
 
-- Pad static instructions and tool schemas past **1,152–1,280 tokens**, so small variations never drop below the 1,024-token floor.
+- Pad static instructions and tool schemas past 1,152–1,280 tokens, so small variations never drop below the 1,024-token floor.
 - Freeze the tool array order and the JSON key serialization across turns.
 - Push volatile fields (timestamps, turn counters, the user query) to the end of the prompt.
 
-**Google Gemini**
+Google Gemini:
 
 - Load large tool catalogs lazily (`defer_loading: true` or `tool_search`) so the static prefix stays small and stable.
 - Keep `system_instruction`, `generation_config`, `thinking_level` and `response_schema` constant within a cached session.
@@ -51,7 +51,7 @@ Earlier work we already track: *Token Reduction Is Not Cost Reduction*, *Context
 
 ## What this means for Hypercompact
 
-1. **Fold at ingestion, not afterwards.** Compacting tool output before it enters the message array (through `hc-hooks`) leaves every earlier turn byte-identical, so prefix caches survive on Anthropic, OpenAI and Gemini.
-2. **Lossless recovery answers delayed utility.** Because the exact original stays on disk (`hc-hooks show --lines`), the model never permanently loses an early observation. It pays only for the lines it later needs. That is the failure Liu et al. and *StepKV* describe.
-3. **Fold passing tests even when the suite fails.** Folding `PASSED` and `... ok` lines in a non-zero run trims noise without hiding failures or stack traces, which helps debug loops and stays deterministic.
-4. **Next for `hc-proxy`.** Canonicalize tool-definition JSON key order, avoid changing `thinking_level`, `response_schema` or TTL markers mid-session, make sure static prefixes clear each provider's minimum, and show `cache_read / total_input` hit ratios in `hc-hooks stats`.
+1. Fold at ingestion, not afterwards. Compacting tool output before it enters the message array (through `hc-hooks`) leaves every earlier turn byte-identical, so prefix caches survive on Anthropic, OpenAI and Gemini.
+2. Lossless recovery covers the delayed-utility case. The exact original stays on disk (`hc-hooks show --lines`), so the model never permanently loses an early observation and pays only for the lines it later needs. That is the failure Liu et al. and *StepKV* describe.
+3. Fold passing tests even when the suite fails. Folding `PASSED` and `... ok` lines in a non-zero run trims noise without hiding failures or stack traces, which helps debug loops and gives the same result every time.
+4. Next for `hc-proxy`: canonicalize tool-definition JSON key order, avoid changing `thinking_level`, `response_schema` or TTL markers mid-session, make sure static prefixes clear each provider's minimum, and show `cache_read / total_input` hit ratios in `hc-hooks stats`.

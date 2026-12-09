@@ -2,47 +2,53 @@
 
 [Adoption decision matrix](../architecture/context-router.md)
 
-On `main`, the opt-in router (`--router` / `HC_ROUTER=1`) exposes the five
-`OPT_IN_READY` `codec/v1/*` codecs (`codec/v1/table-schema`,
-`codec/v1/search-grouped`, `codec/v1/mixed-tests`, `codec/v1/path-prefix`, and
-`codec/v1/diagnostics-columnar`). Experimental representations (`exp/stack-codecs`,
-`exp/terse-micro`, `exp/unpinned-codecs`) live on exclusive local branches, and
-rejected representations (`diagnostics-delta` / `compiler-delta`, bare `short_l0`)
-were removed. The sections below preserve the full historical measurements that
-motivated those decisions.
+This page collects the measurements behind the context router: which
+representations of tool output were tried, what they cost in tokens, and why
+some shipped and others did not. For the decision matrix, see
+[Adoption decision matrix](../architecture/context-router.md).
 
-The hooks and relay persist a deterministic view and verify it by replaying
-the codec. Existing decisions use their original compactor family. The
+On `main`, the opt-in router (`--router` / `HC_ROUTER=1`) offers five
+`OPT_IN_READY` codecs: `codec/v1/table-schema`, `codec/v1/search-grouped`,
+`codec/v1/mixed-tests`, `codec/v1/path-prefix` and
+`codec/v1/diagnostics-columnar`. Experimental representations
+(`exp/stack-codecs`, `exp/terse-micro`, `exp/unpinned-codecs`) live on
+exclusive local branches, and rejected ones (`diagnostics-delta` /
+`compiler-delta`, bare `short_l0`) were removed. The sections below keep the
+full historical measurements behind those decisions.
+
+When the hooks and relay persist a view, they verify it by replaying the
+codec. Existing decisions keep their original compactor family. The
 experimental stack views have versioned disk kinds,
 `codec/v1/stack-frame-ranges` and `codec/v1/stack-offset-exceptions`.
-Explicit projections pin their kind, so
-reading the decision does not call the candidate selector. New writes
-with an unknown reserved codec version fall back to literal. A persisted
-transformed view with an unknown version fails verification. Earlier builds
-cannot replay newly tagged views. No production hook or relay selects the
-versioned codec yet.
+Explicit projections pin their kind, so reading a decision does not call the
+candidate selector. A new write with an unknown reserved codec version falls
+back to literal. A persisted transformed view with an unknown version fails
+verification, and earlier builds cannot replay newly tagged views. No
+production hook or relay selects the versioned codecs yet.
 
-`hc-hooks facts`, `search`, `around` and `show` form a local recovery path from
-artifact description through exact matches, neighborhoods and original bytes.
-The evidence index is built in memory over each verified original. An artifact
-eligible for projection is capped at 1 MiB. Scanning it on demand adds no
-persistent index, migration or second copy of tool output. Diagnostics, paths
-and symbols are candidate lines identified by heuristics. Literal and RE2
-queries scan the entire artifact, including content missed by those classifiers.
-Evidence retrieval is available through both local CLIs. The skills MCP
-server can expose a read-only evidence tool for an explicitly configured
-workspace. Its default catalog stays the same.
+`hc-hooks facts`, `search`, `around` and `show` give the agent a local
+recovery path: start from a description of the artifact, find exact matches,
+look at the neighborhood, and fetch the original bytes if needed. The
+evidence index is built in memory over each verified original, and an
+artifact eligible for projection is capped at 1 MiB. Scanning on demand means
+no persistent index, no migration and no second copy of tool output.
+Diagnostics, paths and symbols are candidate lines picked by heuristics, but
+literal and RE2 queries scan the whole artifact, including content those
+heuristics miss. Evidence retrieval is available through both local CLIs.
+The skills MCP server can expose a read-only evidence tool for an explicitly
+configured workspace; its default catalog is unchanged.
 
 ## Reproduce
 
 The baseline was built from the worktree whose storage changes are in commit
-`46576d0`. It passed the Go race suite, 16 Python tests, four dry-run long-session
-scenarios, and the Codex proxy and transport smokes against loopback fixtures.
-The local hooks benchmark used five repetitions per case. It recorded exact
-recovery in 27/27 compacted cases, 4/4 literal controls and 221,952 original
-bytes versus 80,211 presented bytes across compacted cases. The new build
-matched the baseline byte and exact-recovery results in all 31 cases. The
-median of case p50s was 4.36 ms before and 4.31 ms after on these runs.
+`46576d0`. It passed the Go race suite, 16 Python tests, four dry-run
+long-session scenarios, and the Codex proxy and transport smokes against
+loopback fixtures. The local hooks benchmark used five repetitions per case
+and recovered the original exactly in 27/27 compacted cases and 4/4 literal
+controls. Across compacted cases, 221,952 original bytes became 80,211
+presented bytes. The new build matched the baseline byte and exact-recovery
+results in all 31 cases, and the median of case p50s was 4.36 ms before and
+4.31 ms after.
 
 ```sh
 go test -race ./...
@@ -60,10 +66,10 @@ python3 -m venv /tmp/hc-router/tokenizer
 
 ## Artifact lookup
 
-The original reference lookup loaded all workspace sessions to build a list,
-then reopened sessions to find the matching artifact. The lookup now stops at
-the first verified match and opens each visited session once. The on-disk
-format and workspace checks are shared with the previous recovery path.
+The original reference lookup loaded every workspace session to build a list,
+then reopened sessions to find the matching artifact. It now stops at the
+first verified match and opens each visited session once. The on-disk format
+and workspace checks are the same as in the previous recovery path.
 
 ```sh
 go test ./internal/adapters/storage/fs -run '^$' -bench '^BenchmarkFindByRef$' -benchtime=300ms -count=3
@@ -279,8 +285,8 @@ and include the question, chat template and any dictionary.
 | Frame offset | Returned line `14` instead of offset `0x29` at 599 | Same error at 142 |
 
 The delta saving did not survive the correctness check on this model.
-Both failing literal controls are reported so they do not inflate claims
-of codec-induced regression. These are comprehension probes on one small
+Both failing literal controls are listed so a literal-side failure is not
+mistaken for a codec-induced regression. These are comprehension probes on one small
 quantized model, with no recovery tools available in the prompts. They
 cannot establish production quality, recovery behavior or solve rate.
 
@@ -365,8 +371,8 @@ The model read the duration correctly from the text-only evidence but
 omitted the namespace and returned fenced JSON. A separate probe enforced
 bare JSON and the generic `namespace::identifier` pattern, with no
 answer strings in the schema. It returned syntactically valid identifiers
-by inventing a namespace. The strong retrieval result therefore does
-not establish that either model can finish the task on this fixture.
+by inventing a namespace. Good retrieval therefore does not show that either model can finish the
+task on this fixture.
 
 ### Choosing evidence before copying values
 
@@ -377,8 +383,8 @@ does not generate either value. The parser has no access to the expected
 answer. The ranker still uses the original task question.
 
 Using Qwen2.5-1.5B, three display rotations of each of three fixtures
-gave **6/9 strict passes in 1,927 tokens** across all attempts, or **3.11
-passes per 1,000 tokens**. The correct row was selected every time when
+gave 6/9 strict passes in 1,927 tokens across all attempts, or 3.11
+passes per 1,000 tokens. The correct row was selected every time when
 shown first or second and never when shown third. Each third-place
 miss chose the warm-cache decoy. The exact line was ranked first by
 retrieval in all nine runs before the display rotation.
@@ -397,10 +403,10 @@ benchmark component scoped to the fixture's passing Cargo lines. The
 position failures prevent treating this method as a reliable production
 fallback.
 
-In a paired rerun, choosing among three rows scored **6/9 in 1,921
-tokens**. Comparing the first two rows, then the winner against the
-third, scored **9/9 in 3,532 tokens**. This traded higher reliability
-for lower efficiency, from 3.12 to 2.55 exact passes per 1,000 model
+In a paired rerun, choosing among three rows scored 6/9 in 1,921
+tokens. Comparing the first two rows, then the winner against the
+third, scored 9/9 in 3,532 tokens. That buys reliability at the cost of
+efficiency, from 3.12 to 2.55 exact passes per 1,000 model
 tokens. Both arms used the same three seeded artifacts and three
 display rotations. Add `hypercompact-query-pairwise` to the command
 above to rerun the paired comparison.
@@ -413,13 +419,13 @@ is safe when the ranker is wrong or a task requires several records.
 
 ## Research and activation gates
 
-- **Text-only with closed APIs.** Deterministic structural views, exact
+- Text-only with closed APIs. Structural views, exact
   retrieval, and observation masking can operate on API-visible text.
   Observation masking motivates retaining an exact pointer when earlier
   results leave the working context. ContextBench motivates measuring whether
   agents find relevant evidence as well as solve tasks.
   [Observation masking](https://arxiv.org/abs/2508.21433) · [ContextBench](https://arxiv.org/abs/2602.05892)
-- **Auxiliary model with text output.** LLMLingua and LongLLMLingua use a
+- Auxiliary model with text output. LLMLingua and LongLLMLingua use a
   compressor model. LLMLingua-2 uses an encoder trained for token
   classification. Selective Context ranks lexical units by self-information.
   Perception Compressor uses model scoring and query information without
@@ -428,13 +434,13 @@ is safe when the ranker is wrong or a task requires several records.
   guarantees. Prioritize deterministic query retrieval in tool logs before
   adding auxiliary inference.
   [LLMLingua](https://arxiv.org/abs/2310.05736) · [LongLLMLingua](https://arxiv.org/abs/2310.06839) · [LLMLingua-2](https://arxiv.org/abs/2403.12968) · [Selective Context](https://arxiv.org/abs/2310.06201) · [Perception Compressor](https://aclanthology.org/2025.findings-naacl.229/)
-- **Access to model internals.** Gist Tokens and AutoCompressors require
+- Access to model internals. Gist Tokens and AutoCompressors require
   adapted model behavior. ICAE and 500xCompressor use learned compact
   representations that must be passed as model-side vectors or cache state.
   SnapKV modifies inference-time KV state. None of these representations
   can be passed as ordinary text to the closed Responses API.
   [Gist Tokens](https://arxiv.org/abs/2304.08467) · [AutoCompressors](https://arxiv.org/abs/2305.14788) · [ICAE](https://arxiv.org/abs/2307.06945) · [500xCompressor](https://arxiv.org/abs/2408.03094) · [SnapKV](https://arxiv.org/abs/2404.14469)
-- **Long-session validation.** Compare the current hooks, Caveman, retrieval,
+- Long-session validation. Compare the current hooks, Caveman, retrieval,
   progressive views and individual codecs under the same replay and model
   settings. Include unknown-query tasks, later revisits and interrupted tool
   groups. Compare marker overhead against the marginal cost of recovery.
@@ -530,7 +536,7 @@ rerun with 908 model tokens.
 Reproduce using `--multiline --arms hypercompact-query-around-structured
 hypercompact-query-around-wide-structured hypercompact-query-around-three-structured`
 with and without `--adversarial`. Every trial used one recovery and zero
-Cargo reruns. The harness supplied the retrieval query. This isolates a
+Cargo reruns. The harness supplied the retrieval query. The point is to isolate a
 failure after retrieval: the correct records can be present while the
 model pairs them incorrectly.
 
@@ -599,7 +605,7 @@ persistence, reopening, exact recovery and replay compatibility with
 legacy decisions. It is an integration test of the routing path. The
 CLI and relay still use their existing projection entry points.
 
-The local `router_eval.py` benchmark now reports `persisted_routing`.
+The local `router_eval.py` benchmark reports `persisted_routing`.
 It scores the actual candidate text, including the random reference
 generated by the store, with tiktoken 0.12.0 (`o200k_base`). The probe
 closes and reopens the session and checks exact recovery of both
@@ -767,7 +773,7 @@ OPENBLAS_NUM_THREADS=1 /path/to/local-model/bin/python tests/router_model_eval.p
   /path/to/qwen2.5-1.5b-instruct-q4_k_m.gguf --stack-holdout --recover-stack
 ```
 
-*(Note: All Qwen2.5-0.5B and Qwen2.5-1.5B runs above are retained as historical baseline; current local-model evaluations below use Qwen3.5-0.8B and Qwen3.5-2B via `llama-server` with thinking disabled.)*
+Note: the Qwen2.5-0.5B and Qwen2.5-1.5B runs above are kept as a historical baseline. The local-model evaluations below use Qwen3.5-0.8B and Qwen3.5-2B through `llama-server` with thinking disabled.
 
 ---
 
@@ -786,8 +792,8 @@ Measured in `/tmp/hc-router-baseline/final-router-eval.json` (`new_codecs_and_ca
 | `search_grouped` | `existing-fold` | 448 | 147 | `false` | 169 | 1.150 |
 | `search_grouped` | `codec/v1/search-grouped` | 430 | 144 | `true` | 160 | 1.111 |
 
-- **Protected invariants (`VerifyProtectedInvariants`):** The negative probe (`passed: false`) caught 4 missing protected items across classes: `exit-status` (`exit code 2`), `warnings` (`warning: lease must not exceed 17 ms`), `numbers-units` (`17 ms`), and `negations` (`must not`). The positive probe returned `passed: true`.
-- **Policy selection (`CostPolicy`):** Selected `literal` (`verified: true`) on the unverified/insufficient-savings probe and `codec/v1/search-grouped` (`verified: true`) when verified and cost-effective.
+- Protected invariants (`VerifyProtectedInvariants`): the negative probe (`passed: false`) caught 4 missing protected items across classes: `exit-status` (`exit code 2`), `warnings` (`warning: lease must not exceed 17 ms`), `numbers-units` (`17 ms`), and `negations` (`must not`). the positive probe returned `passed: true`.
+- Policy selection (`CostPolicy`): selected `literal` (`verified: true`) on the unverified/insufficient-savings probe and `codec/v1/search-grouped` (`verified: true`) when verified and cost-effective.
 
 ---
 
@@ -805,7 +811,7 @@ Measured in `final-router-eval.json` (`multi_encoding_es_en`):
 | `json_es` | 66 | 24 (2.75) | 24 (2.75) | 27 (2.444) |
 | `compact_notation` | 39 | 14 (2.786) | 14 (2.786) | 16 (2.438) |
 
-Spanish prose incurs higher token counts on older BPE vocabularies (`p50k_base`: 41 ES vs 22 EN; `o200k_base`: 29 ES vs 25 EN).
+Spanish prose costs more tokens on older BPE vocabularies (`p50k_base`: 41 ES vs 22 EN; `o200k_base`: 29 ES vs 25 EN).
 
 ---
 
@@ -813,8 +819,8 @@ Spanish prose incurs higher token counts on older BPE vocabularies (`p50k_base`:
 
 Measured in `final-router-eval.json` (`marker_breakeven`):
 
-- **Marker sizes:** `short_l0` = 30 tokens (91 B); `facts_l0` = 49 tokens (168 B, +19 extra tokens); `hint_l0` = 55 tokens (167 B, +25 extra tokens).
-- **Break-even recovery probabilities:** `break_even_switch_prob_hint = 0.00025`, `break_even_avoid_prob_facts = 0.00019`.
+- Marker sizes: `short_l0` = 30 tokens (91 B); `facts_l0` = 49 tokens (168 B, +19 extra tokens); `hint_l0` = 55 tokens (167 B, +25 extra tokens).
+- Break-even recovery probabilities: `break_even_switch_prob_hint = 0.00025`, `break_even_avoid_prob_facts = 0.00019`.
 
 | Recovery probability $p$ | `short_l0` expected tok | `hint_l0` expected tok | `facts_l0` expected tok |
 | ---: | ---: | ---: | ---: |
@@ -886,12 +892,12 @@ Measured in `/tmp/hc-router-baseline/final-matrix-eval.json` (`environment: loca
 
 Executed with `llama.cpp` (`llama-server`, build `b12952` `1.1.0-dev` CUDA 12.8, `thinking_disabled: true`, `temperature: 0`, `seed: 42`):
 
-- **Qwen3.5-0.8B-Q4_K_M:** [`unsloth/Qwen3.5-0.8B-GGUF`](https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/main/Qwen3.5-0.8B-Q4_K_M.gguf) (`sha256: bd258782e35f7f458f8aced1adc053e6e92e89bc735ba3be89d38a06121dc517`)
-- **Qwen3.5-2B-Q4_K_M:** [`unsloth/Qwen3.5-2B-GGUF`](https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/main/Qwen3.5-2B-Q4_K_M.gguf) (`sha256: aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223`)
+- Qwen3.5-0.8B-Q4_K_M: [`unsloth/Qwen3.5-0.8B-GGUF`](https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/main/Qwen3.5-0.8B-Q4_K_M.gguf) (`sha256: bd258782e35f7f458f8aced1adc053e6e92e89bc735ba3be89d38a06121dc517`)
+- Qwen3.5-2B-Q4_K_M: [`unsloth/Qwen3.5-2B-GGUF`](https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/main/Qwen3.5-2B-Q4_K_M.gguf) (`sha256: aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223`)
 
 ### Multiformat ES/EN (`final-model-qwen35-*-multiformat.json`)
 
-Both `Qwen3.5-0.8B` and `Qwen3.5-2B` passed **8/8** (`table-es`: 94 tok, `json-en`: 61 tok, `terse-en`: 46 tok, `terse-es`: 54 tok, `table-en`: 86 tok, `compact-notation`: 53 tok, `prose-en`: 69 tok, `prose-es`: 80 tok).
+Both `Qwen3.5-0.8B` and `Qwen3.5-2B` passed 8/8 (`table-es`: 94 tok, `json-en`: 61 tok, `terse-en`: 46 tok, `terse-es`: 54 tok, `table-en`: 86 tok, `compact-notation`: 53 tok, `prose-en`: 69 tok, `prose-es`: 80 tok).
 
 ### Fixtures (`final-model-qwen35-*-fixtures.json`)
 

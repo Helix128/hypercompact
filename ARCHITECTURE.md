@@ -2,10 +2,10 @@
 
 Hypercompact has two entry points that share the same compaction and session rules:
 
-- **Hooks.** The client calls `hypercomp` whenever it emits a lifecycle event.
-- **Relay.** For Codex API-key sessions, `hypercomp proxy` compacts eligible output inside the outgoing Responses API request.
+- Hooks: the client calls `hypercomp` whenever it emits a lifecycle event.
+- Relay: for Codex API-key sessions, `hypercomp proxy` compacts eligible output inside the outgoing Responses API request.
 
-The filesystem, agent protocols and HTTP relay live in adapters at the edge, so the core stays free of I/O. [Client setup](README.md#install-and-launch)
+The filesystem, agent protocols and HTTP relay live in adapters at the edge, so the core does no I/O. [Client setup](README.md#install-and-launch)
 
 ---
 
@@ -159,6 +159,8 @@ sequenceDiagram
     end
 ```
 
-Both CLIs use the same evidence adapter for artifact facts, search and neighborhoods. Each CLI resolves the original through its own existing recovery store.
+Both CLIs share one evidence adapter for artifact facts, search and neighborhoods. Each CLI resolves the original through its own existing recovery store.
 
-The filesystem store keeps the session JSON format stable. Recovery checks saved views against the original output, and relay replay preserves every byte outside the projected fields. When `--router` (or `HC_ROUTER=1`) is enabled, both `hypercomp` opt into `CostPolicy` selection over `codec/v1/*` candidates with `VerifyProtectedInvariants`, `PlanPressureAndCheckpoint` coordination (`PreCompact`/`PostCompact` anchored `Checkpoint` manifests), and separated `ProviderPrefixMetrics` / `LocalStoreMetrics` telemetry (`PressureTelemetry()`). Unknown future codec versions fail closed on replay. [Session model](internal/domain/session/state.go) · [Responses codec](internal/adapters/protocol/responses/request.go) · [Pressure & checkpoint](internal/domain/trajectory/pressure.go)
+The filesystem store keeps the session JSON format stable. Recovery checks saved views against the original output, and relay replay preserves every byte outside the projected fields.
+
+When `--router` (or `HC_ROUTER=1`) is enabled, both `hypercomp` opt into `CostPolicy` selection over `codec/v1/*` candidates with `VerifyProtectedInvariants`. They also coordinate through `PlanPressureAndCheckpoint` (`PreCompact`/`PostCompact` anchored `Checkpoint` manifests) and report `ProviderPrefixMetrics` and `LocalStoreMetrics` separately (`PressureTelemetry()`). Unknown future codec versions fail closed on replay. [Session model](internal/domain/session/state.go) · [Responses codec](internal/adapters/protocol/responses/request.go) · [Pressure & checkpoint](internal/domain/trajectory/pressure.go)

@@ -1,8 +1,8 @@
 # Research notes
 
-Start with a tracked fixture and one question. Record the revision, test conditions, results and next decision, so another contributor can reproduce the run.
+Start with a tracked fixture and one question. Record the revision, the test conditions, the results and the next decision, so another contributor can reproduce the run.
 
-The existing hook and relay benchmarks cover tool-output compaction. Skill retrieval and long-session checkpoints are separate experiments, and both are still open. [Existing measurements and protocol](../benchmarks/evaluation.md)
+The existing hook and relay benchmarks cover tool-output compaction. Skill retrieval and long-session checkpoints are separate experiments and both are still open. [Existing measurements and protocol](../benchmarks/evaluation.md)
 
 ---
 
@@ -34,7 +34,7 @@ Write at least two tasks per case type. Record each task’s required skill IDs 
 
 Report task passes, required skills retrieved, irrelevant skills exposed, correct empty results, and tokens spent on discovery and recovery. Include total provider-reported input and output, cache counters, extra calls, and wall time for each attempt. Keep prepared-text bytes separate from provider token counts.
 
-Retain dependency expansion for a larger trial if it finds more required dependencies on held-out tasks within the same budget and preserves task success. If lexical search misses relevant skills, inspect those failures before adding embeddings or a reranker. The small pilot helps choose what to test next. Use a larger corpus before making a general performance claim.
+Retain dependency expansion for a larger trial if it finds more required dependencies on held-out tasks within the same budget and preserves task success. If lexical search misses relevant skills, inspect those failures before adding embeddings or a reranker. A small pilot only tells you what to test next. Use a larger corpus before making a general performance claim.
 
 ---
 

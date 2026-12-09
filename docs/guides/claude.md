@@ -60,7 +60,7 @@ Fetch only a 1-based inclusive line range:
 hypercomp show 0123456789ab --lines 2:41
 ```
 
-Or inspect the saved artifact without dumping everything using `facts`, `search`, or `around`:
+To inspect the saved artifact without dumping all of it, use `facts`, `search`, or `around`:
 
 ```sh
 hypercomp search 0123456789ab "FAILED"

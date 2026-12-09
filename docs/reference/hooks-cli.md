@@ -1,6 +1,6 @@
 # Hooks and plugins
 
-`hypercomp hooks` runs `hypercomp`, the CLI that installs and manages Hypercompact's integrations. Your client loads the hook or plugin from its own configuration when a session starts.
+`hypercomp hooks` installs and manages Hypercompact's integrations with Claude Code, Codex CLI and Antigravity. Each client loads the hook or plugin from its own configuration when a session starts.
 
 ## Install the hooks
 
@@ -22,9 +22,9 @@ Pass `--scope project` to install in the current checkout, `--dir PATH` to targe
 
 | Agent | Hook events and mechanisms | Config location (`--scope user` / `--scope project`) | Notes |
 | --- | --- | --- | --- |
-| **Claude Code** (`claude`) | `SessionStart` (`additionalContext`), `PreToolUse` (`updatedInput.command`) for `Bash`, `PostToolUse` (`updatedToolOutput` for `Bash`, `Grep`, `Glob`, `WebFetch`, `WebSearch`, `mcp__*`), `PostToolUseFailure`, `PreCompact`, `PostCompact` (`additionalContext`) | `~/.claude/settings.json` / `.claude/settings.json` | Replaces tool output after completion. Re-injects recoverable `hypercomp show` IDs after `/compact`. |
-| **Codex CLI** (`codex`) | `SessionStart`, `SubagentStart` (`additionalContext`), `PreToolUse` (`updatedInput.command`), `PreCompact`, `PostCompact` | `~/.codex/hooks.json` / `.codex/hooks.json` | Wraps eligible shell commands with `hypercomp exec`. Prints the original output when the sandbox blocks its state writes. |
-| **Antigravity** (`agy`) | `SessionStart` (`injectSteps`), `PreToolUse` (`overwrite.CommandLine` with `"decision": "ask"`), `PostInvocation` (zero-token `user_markdown` badge) | `~/.gemini/config/plugins/hypercompact/` / `.agents/plugins/hypercompact/` | Ships `plugin.json` and `hooks.json`. Keeps user permission prompts and sandbox rules. |
+| Claude Code (`claude`) | `SessionStart` (`additionalContext`), `PreToolUse` (`updatedInput.command`) for `Bash`, `PostToolUse` (`updatedToolOutput` for `Bash`, `Grep`, `Glob`, `WebFetch`, `WebSearch`, `mcp__*`), `PostToolUseFailure`, `PreCompact`, `PostCompact` (`additionalContext`) | `~/.claude/settings.json` / `.claude/settings.json` | Replaces tool output after completion. Re-injects recoverable `hypercomp show` IDs after `/compact`. |
+| Codex CLI (`codex`) | `SessionStart`, `SubagentStart` (`additionalContext`), `PreToolUse` (`updatedInput.command`), `PreCompact`, `PostCompact` | `~/.codex/hooks.json` / `.codex/hooks.json` | Wraps eligible shell commands with `hypercomp exec`. Prints the original output when the sandbox blocks its state writes. |
+| Antigravity (`agy`) | `SessionStart` (`injectSteps`), `PreToolUse` (`overwrite.CommandLine` with `"decision": "ask"`), `PostInvocation` (zero-token `user_markdown` badge) | `~/.gemini/config/plugins/hypercompact/` / `.agents/plugins/hypercompact/` | Ships `plugin.json` and `hooks.json`. Keeps user permission prompts and sandbox rules. |
 
 ## Commands
 
@@ -61,19 +61,19 @@ Pass the recovery ID as `ref`. Supply `query` for literal search, `regex: true` 
 
 ## How output is shortened
 
-The wrapper runs simple eligible commands such as `cargo test`, `go test`, `pytest`, `docker build`, `rg`, and `gh` directly, and sends eligible shell-syntax commands through the shell path.
+The wrapper runs simple eligible commands such as `cargo test`, `go test`, `pytest`, `docker build`, `rg` and `gh` directly, and sends eligible commands that use shell syntax through the shell.
 
 The parser folds repeated progress and passing test logs, groups search hits by file or directory, formats uniform arrays as tables, and collapses repeated web navigation text. See [selection and recovery rules](../architecture/compaction-pipeline.md).
 
 ### Opt-in cost-aware router (`--router` / `HC_ROUTER=1`)
 
-By default, `hypercomp` uses only legacy backward-compatible folds. Pass `--router` to `hypercomp handle` or `hypercomp exec`, or set `HC_ROUTER=1`, to enable the cost-aware router.
+By default, `hypercomp` uses only the legacy folds. Pass `--router` to `hypercomp handle` or `hypercomp exec`, or set `HC_ROUTER=1`, to enable the cost-aware router.
 
-When enabled, it evaluates candidate views, including the versioned `codec/v1/*` codecs (`codec/v1/table-schema`, `codec/v1/search-grouped`, `codec/v1/mixed-tests`, `codec/v1/path-prefix`, and `codec/v1/diagnostics-columnar`), using `CostPolicy` and `VerifyProtectedInvariants`, falling back to `literal` if any invariant fails or token savings are insufficient. On `PreCompact` and `PostCompact` lifecycle events, it also emits an anchored `Checkpoint` manifest (`User Intent`, `Hard Constraints`, `Verified Decisions`, `Artifact Manifest`, `Negative Evidence`, `Next Step`) coordinated with `PlanPressureAndCheckpoint`. See [context router status](../architecture/context-router.md) for readiness and gated live-provider benchmarks.
+When enabled, the router evaluates candidate views, including the versioned `codec/v1/*` codecs (`codec/v1/table-schema`, `codec/v1/search-grouped`, `codec/v1/mixed-tests`, `codec/v1/path-prefix` and `codec/v1/diagnostics-columnar`), using `CostPolicy` and `VerifyProtectedInvariants`. It falls back to `literal` if any invariant fails or the token savings are too small. On `PreCompact` and `PostCompact` lifecycle events, it also emits an anchored `Checkpoint` manifest (`User Intent`, `Hard Constraints`, `Verified Decisions`, `Artifact Manifest`, `Negative Evidence`, `Next Step`) coordinated with `PlanPressureAndCheckpoint`. See [context router status](../architecture/context-router.md) for readiness and gated live-provider benchmarks.
 
 ## Local state and verification
 
-Run the recovery command from the same workspace. The hook store lives in `$HC_HOOKS_STATE_DIR` or `$XDG_STATE_HOME/hypercompact/hooks` (`~/.local/state/hypercompact/hooks` by default). State is scoped by agent and workspace, directories use mode `0700`, files use `0600`, and closed sessions expire after 24 hours. See [state protections](../../SECURITY.md).
+Run recovery commands from the same workspace. The hook store lives in `$HC_HOOKS_STATE_DIR` or `$XDG_STATE_HOME/hypercompact/hooks` (`~/.local/state/hypercompact/hooks` by default). State is scoped by agent and workspace, directories use mode `0700`, files use `0600`, and closed sessions expire after 24 hours. See [state protections](../../SECURITY.md).
 
 <details>
 <summary>Local Go and smoke test commands</summary>
@@ -102,14 +102,8 @@ Run the hooks smoke test against `hypercomp`:
 python3 tests/hooks_smoke.py /tmp/hc-install-test/hypercomp
 ```
 
-Run the hooks smoke test against `hypercomp`:
-
-```sh
-python3 tests/hooks_smoke.py /tmp/hc-install-test/hypercomp
-```
-
 </details>
 
 ## Benchmarks
 
-Local tests verify exact byte recovery, while live tests measure task success, token use, and estimated API cost with Claude Code and Codex. See [benchmark results](../benchmarks/results.md).
+Local tests verify exact byte recovery. Live tests measure task success, token use and estimated API cost with Claude Code and Codex. See [benchmark results](../benchmarks/results.md).
