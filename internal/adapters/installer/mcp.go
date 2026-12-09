@@ -135,45 +135,36 @@ func isMCPInstalled(agent, scope, projectDir string) bool {
 }
 
 func upsertJSONMCP(path, selfBin string) error {
-	rootDoc, err := readJSONMap(path)
-	if err != nil {
-		return err
-	}
-	servers, ok := rootDoc["mcpServers"].(map[string]any)
-	if !ok || servers == nil {
-		servers = map[string]any{}
-	}
-	servers[skillsMCPName] = map[string]any{
-		"type":    "stdio",
-		"command": selfBin,
-		"args":    []string{"skills", "mcp"},
-	}
-	rootDoc["mcpServers"] = servers
-	return writeAtomicJSON(path, rootDoc)
+	return modifyJSON(path, func(rootDoc map[string]any) error {
+		servers, ok := rootDoc["mcpServers"].(map[string]any)
+		if !ok || servers == nil {
+			servers = map[string]any{}
+		}
+		servers[skillsMCPName] = map[string]any{
+			"type":    "stdio",
+			"command": selfBin,
+			"args":    []string{"skills", "mcp"},
+		}
+		rootDoc["mcpServers"] = servers
+		return nil
+	})
 }
 
 func removeJSONMCP(path string) error {
-	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
-	rootDoc, err := readJSONMap(path)
-	if err != nil {
-		return err
-	}
-	servers, ok := rootDoc["mcpServers"].(map[string]any)
-	if !ok || servers == nil {
+	return modifyJSON(path, func(rootDoc map[string]any) error {
+		servers, ok := rootDoc["mcpServers"].(map[string]any)
+		if _, exists := servers[skillsMCPName]; !ok || !exists {
+			return errNoChange
+		}
+		delete(servers, skillsMCPName)
+		if len(servers) == 0 {
+			delete(rootDoc, "mcpServers")
+		}
 		return nil
-	}
-	if _, exists := servers[skillsMCPName]; !exists {
-		return nil
-	}
-	delete(servers, skillsMCPName)
-	if len(servers) == 0 {
-		delete(rootDoc, "mcpServers")
-	} else {
-		rootDoc["mcpServers"] = servers
-	}
-	return writeAtomicJSON(path, rootDoc)
+	})
 }
 
 func hasJSONMCP(path string) bool {
@@ -258,25 +249,5 @@ func stripTOMLBlock(s string) string {
 }
 
 func writeAtomicText(path, content string) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(filepath.Dir(path), ".hc-mcp-")
-	if err != nil {
-		return err
-	}
-	tmp := f.Name()
-	defer os.Remove(tmp)
-	if err := f.Chmod(0600); err == nil {
-		_, err = f.WriteString(content)
-	}
-	if err == nil {
-		err = f.Close()
-	} else {
-		_ = f.Close()
-	}
-	if err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return writeAtomicBytes(path, []byte(content))
 }

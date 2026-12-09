@@ -189,3 +189,60 @@ func TestLegacyHcHooksDetectionAndReplacement(t *testing.T) {
 		t.Fatalf("expected preserved user hook, got %s", s)
 	}
 }
+
+func TestConfigRewritePreservesBigIntsAndSymlink(t *testing.T) {
+	dir := t.TempDir()
+	real := filepath.Join(dir, "real.json")
+	link := filepath.Join(dir, "link.json")
+	if err := os.WriteFile(real, []byte(`{"big":12345678901234567890,"s":"a<b&c"}`), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := upsertJSONMCP(link, "/bin/hc"); err != nil {
+		t.Fatal(err)
+	}
+	if fi, _ := os.Lstat(link); fi.Mode()&os.ModeSymlink == 0 {
+		t.Fatal("symlink was replaced")
+	}
+	b, _ := os.ReadFile(real)
+	if !strings.Contains(string(b), "12345678901234567890") || !strings.Contains(string(b), "a<b&c") {
+		t.Fatalf("lossy rewrite: %s", b)
+	}
+	if fi, _ := os.Stat(real); fi.Mode().Perm() != 0o640 {
+		t.Fatalf("mode changed: %v", fi.Mode())
+	}
+	dangling := filepath.Join(dir, "dangling.json")
+	if err := os.Symlink(filepath.Join(dir, "missing.json"), dangling); err != nil {
+		t.Fatal(err)
+	}
+	if err := upsertJSONMCP(dangling, "/bin/hc"); err == nil {
+		t.Fatal("expected refusal for dangling symlink")
+	}
+}
+
+func TestModifyJSONRetriesOnConcurrentChange(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "c.json")
+	if err := os.WriteFile(p, []byte(`{"a":1}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	err := modifyJSON(p, func(m map[string]any) error {
+		calls++
+		if calls == 1 { // concurrent writer sneaks in
+			if err := os.WriteFile(p, []byte(`{"a":1,"other":2}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		m["mine"] = true
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(p)
+	if !strings.Contains(string(b), `"other"`) || !strings.Contains(string(b), `"mine"`) || calls != 2 {
+		t.Fatalf("calls=%d content=%s", calls, b)
+	}
+}
