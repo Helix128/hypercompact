@@ -1,0 +1,35 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+      - name: Build
+        run: go build ./...
+      - name: Vet
+        run: go vet ./...
+      - name: Go tests
+        run: go test -race ./...
+      - name: Python tests
+        run: python3 -m unittest discover -s tests
+      # TODO: gofmt gate is advisory (continue-on-error) because
+      # internal/application/proxy/coordinator_test.go,
+      # internal/domain/compact/parsers.go and
+      # internal/domain/trajectory/pressure.go are not gofmt-clean yet.
+      # Format them, then delete continue-on-error to make this a hard gate.
+      - name: gofmt (advisory until files are formatted)
+        continue-on-error: true
+        run: test -z "$(gofmt -l cmd internal tests skills)"
