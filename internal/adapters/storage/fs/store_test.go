@@ -722,3 +722,19 @@ func TestCleanupDecidesFromMetadataOnly(t *testing.T) {
 		t.Fatal("active session removed", err)
 	}
 }
+
+func TestOpenOrCreateWaitsForBriefLockHolder(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "store")
+	work := t.TempDir()
+	id := domain.SessionIDForKey("contended")
+	first, err := OpenOrCreate(root, work, id, "writer", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { time.Sleep(300 * time.Millisecond); first.Close() }()
+	second, err := OpenOrCreate(root, work, id, "writer", "")
+	if err != nil {
+		t.Fatalf("parallel open lost the session: %v", err)
+	}
+	second.Close()
+}

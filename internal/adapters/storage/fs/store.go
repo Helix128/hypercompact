@@ -199,7 +199,11 @@ func checkRoot(root string) (string, error) {
 	}
 	return p, nil
 }
-func acquire(dir string) (*os.File, error) {
+// lockWait bounds how long a session opener retries a busy lock, so parallel
+// hook calls serialize instead of failing. cleanup never waits.
+const lockWait = 2 * time.Second
+
+func acquire(dir string, wait time.Duration) (*os.File, error) {
 	fd, err := syscall.Open(filepath.Join(dir, "lock"), syscall.O_CREAT|syscall.O_RDWR|syscall.O_NOFOLLOW, 0600)
 	if err != nil {
 		return nil, err
@@ -210,7 +214,14 @@ func acquire(dir string) (*os.File, error) {
 		f.Close()
 		return nil, errors.New("invalid session lock")
 	}
-	if err = syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	deadline := time.Now().Add(wait)
+	for {
+		if err = syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB); err == nil || !time.Now().Before(deadline) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err != nil {
 		f.Close()
 		return nil, errors.New("session already in use")
 	}
@@ -348,7 +359,7 @@ func CreateWithRecover(root, workspace, writer, recoverCmd string) (*Store, stri
 	if err = os.Mkdir(dir, 0700); err != nil {
 		return nil, "", err
 	}
-	lock, err := acquire(dir)
+	lock, err := acquire(dir, lockWait)
 	if err != nil {
 		os.RemoveAll(dir)
 		return nil, "", err
@@ -431,7 +442,7 @@ func OpenOrCreate(root, workspace, id, writer, recoverCmd string) (*Store, error
 	if err = privateDir(dir); err != nil {
 		return nil, errors.New("session directory is not private")
 	}
-	lock, err := acquire(dir)
+	lock, err := acquire(dir, lockWait)
 	if err != nil {
 		return nil, err
 	}
@@ -607,7 +618,7 @@ func Open(root, workspace, id, writer string) (*Store, error) {
 	if err = privateDir(dir); err != nil {
 		return nil, errors.New("session unavailable")
 	}
-	lock, err := acquire(dir)
+	lock, err := acquire(dir, lockWait)
 	if err != nil {
 		return nil, err
 	}
@@ -1043,7 +1054,7 @@ func cleanup(root string) {
 		if privateDir(dir) != nil {
 			continue
 		}
-		lock, err := acquire(dir)
+		lock, err := acquire(dir, 0)
 		if err != nil {
 			continue
 		}
