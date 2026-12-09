@@ -5,7 +5,9 @@ import (
 	"errors"
 	"os"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 func TestExecReport(t *testing.T) {
@@ -120,5 +122,25 @@ func TestExecForwardsStdin(t *testing.T) {
 	var out bytes.Buffer
 	if err := Exec([]string{"--agent", "claude", "--session", "s", "--call-id", "c", "--mode", "observe", "--", "cat"}, &out, &out); err != nil || !strings.Contains(out.String(), "piped-in") {
 		t.Fatalf("got (%q, %v)", out.String(), err)
+	}
+}
+
+func TestExecForwardsSIGTERM(t *testing.T) {
+	t.Setenv("HC_HOOKS_STATE_DIR", t.TempDir())
+	done := make(chan error, 1)
+	go func() {
+		_, err := ExecReport([]string{"--agent", "claude", "--session", "s", "--call-id", "c", "--", "sleep", "20"}, &bytes.Buffer{}, &bytes.Buffer{})
+		done <- err
+	}()
+	time.Sleep(500 * time.Millisecond)
+	syscall.Kill(os.Getpid(), syscall.SIGTERM)
+	select {
+	case err := <-done:
+		var ee *ExitError
+		if !errors.As(err, &ee) || ee.Code != 143 {
+			t.Fatalf("err = %v, want exit 143", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("wrapper did not exit after SIGTERM")
 	}
 }
