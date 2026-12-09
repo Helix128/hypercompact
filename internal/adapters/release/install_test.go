@@ -8,6 +8,26 @@ import (
 	"hypercompact/internal/application/update"
 )
 
+const elfPayload = "\x7fELF\x02\x01\x01new-hypercomp"
+
+func TestInstallRejectsNonExecutablePayload(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "hypercomp"), []byte("old"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := Install(dir, update.Bundle{Binary: []byte("not an executable")}); err == nil {
+		t.Fatal("expected error for text payload")
+	}
+	got, _ := os.ReadFile(filepath.Join(dir, "hypercomp"))
+	if string(got) != "old" {
+		t.Fatalf("existing binary modified: %q", got)
+	}
+	left, _ := filepath.Glob(filepath.Join(dir, ".hypercompact-update-*"))
+	if len(left) != 0 {
+		t.Fatalf("staging left behind: %v", left)
+	}
+}
+
 func TestInstallReplacesBinaryAndCleansLegacyFiles(t *testing.T) {
 	dir := t.TempDir()
 	for _, name := range []string{"hypercomp", "hc-hooks", "hc-proxy", "hc-claude"} {
@@ -16,7 +36,7 @@ func TestInstallReplacesBinaryAndCleansLegacyFiles(t *testing.T) {
 		}
 	}
 
-	err := Install(dir, update.Bundle{Binary: []byte("new-hypercomp")})
+	err := Install(dir, update.Bundle{Binary: []byte(elfPayload)})
 	if err != nil {
 		t.Fatalf("Install failed: %v", err)
 	}
@@ -25,8 +45,8 @@ func TestInstallReplacesBinaryAndCleansLegacyFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(got) != "new-hypercomp" {
-		t.Fatalf("got %q, want %q", string(got), "new-hypercomp")
+	if string(got) != elfPayload {
+		t.Fatalf("got %q, want %q", string(got), elfPayload)
 	}
 	for _, legacy := range []string{"hc-hooks", "hc-proxy", "hc-claude"} {
 		if _, err := os.Stat(filepath.Join(dir, legacy)); !os.IsNotExist(err) {
