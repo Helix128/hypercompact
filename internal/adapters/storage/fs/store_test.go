@@ -686,3 +686,39 @@ func TestVersionedProjectionReopensAndKeepsOriginal(t *testing.T) {
 		t.Fatal("hash mismatch passed verification")
 	}
 }
+
+// writeSession fabricates a session dir with the given raw state.json and meta.json.
+func writeSession(t *testing.T, root, id, state string, meta *metadata) string {
+	t.Helper()
+	dir := filepath.Join(root, id)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "state.json"), []byte(state), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if meta != nil {
+		b, _ := json.Marshal(meta)
+		if err := os.WriteFile(filepath.Join(dir, "meta.json"), b, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+func TestCleanupDecidesFromMetadataOnly(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "store")
+	if err := os.MkdirAll(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	// state.json is undecodable: cleanup must not need it when meta.json is valid.
+	expired := writeSession(t, root, domain.SessionIDForKey("expired"), "not json", &metadata{Version: metadataVersion, Generation: domain.SessionIDForKey("g"), Expires: time.Now().Add(-time.Hour)})
+	active := writeSession(t, root, domain.SessionIDForKey("active"), "not json", &metadata{Version: metadataVersion, Generation: domain.SessionIDForKey("g"), Expires: time.Now().Add(time.Hour)})
+	cleanup(root)
+	if _, err := os.Stat(expired); !os.IsNotExist(err) {
+		t.Fatal("expired session retained", err)
+	}
+	if _, err := os.Stat(active); err != nil {
+		t.Fatal("active session removed", err)
+	}
+}

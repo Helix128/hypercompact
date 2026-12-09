@@ -39,6 +39,7 @@ const maxFailures = 8
 const maxFailureCommand = 160
 
 var recoverPattern = regexp.MustCompile(`^[a-z0-9._-]+ [a-z0-9._-]+$`)
+var errCorruptMeta = errors.New("invalid session metadata")
 var errQuota = errors.New("session quota exceeded")
 var ErrDiverged = domain.ErrDiverged
 
@@ -234,6 +235,24 @@ func openPrivateFile(dir, name string) (*os.File, os.FileInfo, error) {
 	return f, fi, nil
 }
 
+// readMetadata decodes meta.json only. Missing file returns os.ErrNotExist;
+// any other unreadable or invalid content returns errCorruptMeta.
+func readMetadata(dir string) (metadata, error) {
+	mf, _, err := openPrivateFile(dir, "meta.json")
+	if errors.Is(err, os.ErrNotExist) {
+		return metadata{}, err
+	}
+	if err != nil {
+		return metadata{}, errCorruptMeta
+	}
+	defer mf.Close()
+	var m metadata
+	if err = json.NewDecoder(mf).Decode(&m); err != nil || m.Version != metadataVersion || m.Expires.IsZero() {
+		return metadata{}, errCorruptMeta
+	}
+	return m, nil
+}
+
 func loadStored(dir string) (storedState, error) {
 	f, _, err := openPrivateFile(dir, "state.json")
 	if err != nil {
@@ -254,14 +273,11 @@ func loadStored(dir string) (storedState, error) {
 		if !identifier.MatchString(d.Generation) {
 			return storedState{}, errors.New("invalid session generation")
 		}
-		mf, _, metaErr := openPrivateFile(dir, "meta.json")
+		m, metaErr := readMetadata(dir)
 		if metaErr != nil {
-			return storedState{}, errors.New("invalid session metadata")
+			return storedState{}, errCorruptMeta
 		}
-		var m metadata
-		decodeErr := json.NewDecoder(mf).Decode(&m)
-		mf.Close()
-		if decodeErr != nil || m.Version != metadataVersion || m.Generation != d.Generation || m.Expires.IsZero() {
+		if m.Generation != d.Generation {
 			return storedState{}, errors.New("invalid session metadata")
 		}
 		d.Stats, d.Expires = m.Stats, m.Expires
@@ -1031,10 +1047,31 @@ func cleanup(root string) {
 		if err != nil {
 			continue
 		}
-		if stored, err := loadStored(dir); err == nil && !stored.data.Expires.IsZero() && !time.Now().Before(stored.data.Expires) {
+		if expired(dir) {
 			os.RemoveAll(dir)
 		}
 		syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
 		lock.Close()
 	}
+}
+
+// expired decides from meta.json alone (no state.json decode). A corrupt or
+// orphaned meta.json ages out by file mtime; legacy v1 sessions have no
+// meta.json and fall back to their state.json expiry.
+func expired(dir string) bool {
+	m, err := readMetadata(dir)
+	if err == nil {
+		return !time.Now().Before(m.Expires)
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		if stored, err := loadStored(dir); err == nil {
+			return !time.Now().Before(stored.data.Expires)
+		}
+	}
+	for _, name := range []string{"meta.json", "state.json"} {
+		if fi, err := os.Lstat(filepath.Join(dir, name)); err == nil {
+			return time.Since(fi.ModTime()) > lifetime
+		}
+	}
+	return false
 }
