@@ -39,6 +39,8 @@ const maxFailures = 8
 const maxFailureCommand = 160
 
 var recoverPattern = regexp.MustCompile(`^[a-z0-9._-]+ [a-z0-9._-]+$`)
+var errCorruptMeta = errors.New("invalid session metadata")
+var errInvalidFile = errors.New("invalid session file")
 var errQuota = errors.New("session quota exceeded")
 var ErrDiverged = domain.ErrDiverged
 
@@ -198,7 +200,11 @@ func checkRoot(root string) (string, error) {
 	}
 	return p, nil
 }
-func acquire(dir string) (*os.File, error) {
+// lockWait bounds how long a session opener retries a busy lock, so parallel
+// hook calls serialize instead of failing. cleanup never waits.
+const lockWait = 2 * time.Second
+
+func acquire(dir string, wait time.Duration) (*os.File, error) {
 	fd, err := syscall.Open(filepath.Join(dir, "lock"), syscall.O_CREAT|syscall.O_RDWR|syscall.O_NOFOLLOW, 0600)
 	if err != nil {
 		return nil, err
@@ -209,7 +215,14 @@ func acquire(dir string) (*os.File, error) {
 		f.Close()
 		return nil, errors.New("invalid session lock")
 	}
-	if err = syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	deadline := time.Now().Add(wait)
+	for {
+		if err = syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB); err == nil || !time.Now().Before(deadline) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err != nil {
 		f.Close()
 		return nil, errors.New("session already in use")
 	}
@@ -229,9 +242,31 @@ func openPrivateFile(dir, name string) (*os.File, os.FileInfo, error) {
 	}
 	if err != nil || !fi.Mode().IsRegular() || fi.Mode().Perm()&0077 != 0 || fi.Size() > maxSize {
 		f.Close()
-		return nil, nil, errors.New("invalid session file")
+		return nil, nil, errInvalidFile
 	}
 	return f, fi, nil
+}
+
+// readMetadata decodes meta.json only. Missing file returns os.ErrNotExist;
+// invalid content or an invalid file returns errCorruptMeta; other I/O errors
+// are returned unchanged.
+func readMetadata(dir string) (metadata, error) {
+	mf, _, err := openPrivateFile(dir, "meta.json")
+	if errors.Is(err, os.ErrNotExist) {
+		return metadata{}, err
+	}
+	if errors.Is(err, errInvalidFile) || errors.Is(err, syscall.ELOOP) {
+		return metadata{}, errCorruptMeta
+	}
+	if err != nil {
+		return metadata{}, err // transient (EMFILE, EIO, EACCES): never treated as corrupt
+	}
+	defer mf.Close()
+	var m metadata
+	if err = json.NewDecoder(mf).Decode(&m); err != nil || m.Version != metadataVersion || m.Expires.IsZero() {
+		return metadata{}, errCorruptMeta
+	}
+	return m, nil
 }
 
 func loadStored(dir string) (storedState, error) {
@@ -254,14 +289,14 @@ func loadStored(dir string) (storedState, error) {
 		if !identifier.MatchString(d.Generation) {
 			return storedState{}, errors.New("invalid session generation")
 		}
-		mf, _, metaErr := openPrivateFile(dir, "meta.json")
-		if metaErr != nil {
-			return storedState{}, errors.New("invalid session metadata")
+		m, metaErr := readMetadata(dir)
+		if errors.Is(metaErr, os.ErrNotExist) {
+			return storedState{}, errCorruptMeta
 		}
-		var m metadata
-		decodeErr := json.NewDecoder(mf).Decode(&m)
-		mf.Close()
-		if decodeErr != nil || m.Version != metadataVersion || m.Generation != d.Generation || m.Expires.IsZero() {
+		if metaErr != nil {
+			return storedState{}, metaErr
+		}
+		if m.Generation != d.Generation {
 			return storedState{}, errors.New("invalid session metadata")
 		}
 		d.Stats, d.Expires = m.Stats, m.Expires
@@ -332,7 +367,7 @@ func CreateWithRecover(root, workspace, writer, recoverCmd string) (*Store, stri
 	if err = os.Mkdir(dir, 0700); err != nil {
 		return nil, "", err
 	}
-	lock, err := acquire(dir)
+	lock, err := acquire(dir, lockWait)
 	if err != nil {
 		os.RemoveAll(dir)
 		return nil, "", err
@@ -415,7 +450,7 @@ func OpenOrCreate(root, workspace, id, writer, recoverCmd string) (*Store, error
 	if err = privateDir(dir); err != nil {
 		return nil, errors.New("session directory is not private")
 	}
-	lock, err := acquire(dir)
+	lock, err := acquire(dir, lockWait)
 	if err != nil {
 		return nil, err
 	}
@@ -433,7 +468,7 @@ func OpenOrCreate(root, workspace, id, writer, recoverCmd string) (*Store, error
 			}
 		}
 		return s, nil
-	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+	} else if err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, errCorruptMeta) {
 		return fail(err)
 	}
 	if err == nil {
@@ -591,7 +626,7 @@ func Open(root, workspace, id, writer string) (*Store, error) {
 	if err = privateDir(dir); err != nil {
 		return nil, errors.New("session unavailable")
 	}
-	lock, err := acquire(dir)
+	lock, err := acquire(dir, lockWait)
 	if err != nil {
 		return nil, err
 	}
@@ -1027,14 +1062,35 @@ func cleanup(root string) {
 		if privateDir(dir) != nil {
 			continue
 		}
-		lock, err := acquire(dir)
+		lock, err := acquire(dir, 0)
 		if err != nil {
 			continue
 		}
-		if stored, err := loadStored(dir); err == nil && !stored.data.Expires.IsZero() && !time.Now().Before(stored.data.Expires) {
+		if expired(dir) {
 			os.RemoveAll(dir)
 		}
 		syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
 		lock.Close()
 	}
+}
+
+// expired decides from meta.json alone (no state.json decode). A corrupt or
+// orphaned meta.json ages out by file mtime; legacy v1 sessions have no
+// meta.json and fall back to their state.json expiry.
+func expired(dir string) bool {
+	m, err := readMetadata(dir)
+	if err == nil {
+		return !time.Now().Before(m.Expires)
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		if stored, err := loadStored(dir); err == nil {
+			return !time.Now().Before(stored.data.Expires)
+		}
+	}
+	for _, name := range []string{"meta.json", "state.json"} {
+		if fi, err := os.Lstat(filepath.Join(dir, name)); err == nil {
+			return time.Since(fi.ModTime()) > lifetime
+		}
+	}
+	return false
 }

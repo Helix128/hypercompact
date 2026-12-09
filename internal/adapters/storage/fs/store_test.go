@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -684,5 +685,190 @@ func TestVersionedProjectionReopensAndKeepsOriginal(t *testing.T) {
 	tampered.Original += "x"
 	if domain.FutureKind(tampered, "hc-hooks show") {
 		t.Fatal("hash mismatch passed verification")
+	}
+}
+
+// writeSession fabricates a session dir with the given raw state.json and meta.json.
+func writeSession(t *testing.T, root, id, state string, meta *metadata) string {
+	t.Helper()
+	dir := filepath.Join(root, id)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "state.json"), []byte(state), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if meta != nil {
+		b, _ := json.Marshal(meta)
+		if err := os.WriteFile(filepath.Join(dir, "meta.json"), b, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+func TestCleanupDecidesFromMetadataOnly(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "store")
+	if err := os.MkdirAll(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	// state.json is undecodable: cleanup must not need it when meta.json is valid.
+	expired := writeSession(t, root, domain.SessionIDForKey("expired"), "not json", &metadata{Version: metadataVersion, Generation: domain.SessionIDForKey("g"), Expires: time.Now().Add(-time.Hour)})
+	active := writeSession(t, root, domain.SessionIDForKey("active"), "not json", &metadata{Version: metadataVersion, Generation: domain.SessionIDForKey("g"), Expires: time.Now().Add(time.Hour)})
+	cleanup(root)
+	if _, err := os.Stat(expired); !os.IsNotExist(err) {
+		t.Fatal("expired session retained", err)
+	}
+	if _, err := os.Stat(active); err != nil {
+		t.Fatal("active session removed", err)
+	}
+}
+
+func TestOpenOrCreateWaitsForBriefLockHolder(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "store")
+	work := t.TempDir()
+	id := domain.SessionIDForKey("contended")
+	first, err := OpenOrCreate(root, work, id, "writer", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { time.Sleep(300 * time.Millisecond); first.Close() }()
+	second, err := OpenOrCreate(root, work, id, "writer", "")
+	if err != nil {
+		t.Fatalf("parallel open lost the session: %v", err)
+	}
+	second.Close()
+}
+
+func TestCorruptMetadataIsRecreatedAndCleanedUp(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "store")
+	work := t.TempDir()
+	id := domain.SessionIDForKey("corrupt-meta")
+	s, err := OpenOrCreate(root, work, id, "writer", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	meta := filepath.Join(root, id, "meta.json")
+	if err := os.WriteFile(meta, []byte("{garbage"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s, err = OpenOrCreate(root, work, id, "writer", "")
+	if err != nil {
+		t.Fatalf("corrupt meta.json made OpenOrCreate fail: %v", err)
+	}
+	s.Close()
+	if _, err := readMetadata(filepath.Join(root, id)); err != nil {
+		t.Fatal("metadata not recreated:", err)
+	}
+
+	// An abandoned session with corrupt meta ages out by mtime.
+	old := domain.SessionIDForKey("corrupt-old")
+	dir := writeSession(t, root, old, "{}", nil)
+	if err := os.WriteFile(filepath.Join(dir, "meta.json"), []byte("{garbage"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	past := time.Now().Add(-2 * lifetime)
+	if err := os.Chtimes(filepath.Join(dir, "meta.json"), past, past); err != nil {
+		t.Fatal(err)
+	}
+	cleanup(root)
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatal("corrupt abandoned session retained", err)
+	}
+}
+
+func TestConcurrentWritersAndReader(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "store")
+	work := t.TempDir()
+	id := domain.SessionIDForKey("concurrent")
+	const writers, rounds = 8, 10
+	if s, err := OpenOrCreate(root, work, id, "writer", ""); err != nil {
+		t.Fatal(err)
+	} else {
+		s.Close()
+	}
+	done := make(chan struct{})
+	var rd sync.WaitGroup
+	rd.Add(1)
+	go func() {
+		defer rd.Done()
+		for {
+			select {
+			case <-done:
+				return
+			default:
+			}
+			r, err := OpenReadOnly(root, work, id)
+			if err != nil {
+				t.Errorf("reader: %v", err)
+				return
+			}
+			_ = r.Stats()
+			r.Close()
+		}
+	}()
+	var wg sync.WaitGroup
+	for w := 0; w < writers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < rounds; i++ {
+				s, err := OpenOrCreate(root, work, id, "writer", "")
+				if err != nil {
+					t.Errorf("open: %v", err)
+					return
+				}
+				if err := s.UpdateStats(func(st *Stats) { st.HookEligible++ }); err != nil {
+					t.Errorf("update: %v", err)
+				}
+				s.Close()
+			}
+		}()
+	}
+	wg.Wait()
+	close(done)
+	rd.Wait()
+	s, err := OpenReadOnly(root, work, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Stats().HookEligible; got != writers*rounds {
+		t.Fatalf("lost stats: got %d want %d", got, writers*rounds)
+	}
+}
+
+func TestUnreadableMetadataDoesNotResetSession(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("chmod 000 does not block root")
+	}
+	root := filepath.Join(t.TempDir(), "store")
+	work := t.TempDir()
+	id := domain.SessionIDForKey("unreadable-meta")
+	s, err := OpenOrCreate(root, work, id, "writer", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	dir := filepath.Join(root, id)
+	meta, st := filepath.Join(dir, "meta.json"), filepath.Join(dir, "state.json")
+	before, err := os.ReadFile(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(meta, 0); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(meta, 0600)
+	if s, err = OpenOrCreate(root, work, id, "writer", ""); err == nil {
+		s.Close()
+		t.Fatal("transient metadata read error did not fail OpenOrCreate")
+	}
+	after, rerr := os.ReadFile(st)
+	if rerr != nil || !bytes.Equal(before, after) {
+		t.Fatal("state.json modified after transient metadata error")
+	}
+	if _, err := os.Lstat(meta); err != nil {
+		t.Fatal("meta.json removed after transient error:", err)
 	}
 }
