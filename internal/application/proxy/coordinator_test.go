@@ -183,3 +183,12 @@ func TestPrepareOutboundConfigFlipWarnings(t *testing.T) {
 		t.Fatalf("expected still 1 ConfigFlipWarnings when compaction boundary present, got %d", store.stats.ConfigFlipWarnings)
 	}
 }
+
+func TestUnmeasuredNeverNegative(t *testing.T) {
+	store := &stubStore{}
+	coord := New(store, nil, "compact", "gpt-6.2-sol")
+	coord.RecordResponse(false, usageResp(2000, 0, ""))
+	if store.stats.Unmeasured < 0 {
+		t.Fatalf("Unmeasured went negative: %d", store.stats.Unmeasured)
+	}
+}

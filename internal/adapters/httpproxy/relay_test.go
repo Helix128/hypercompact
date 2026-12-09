@@ -1,10 +1,13 @@
 package httpproxy
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -249,4 +252,103 @@ func TestRelayCompactReplayRecoveryAndStateLoss(t *testing.T) {
 
 	// Verify response parsing helper also handles responses.MaxBytes cleanly.
 	_ = responses.MaxBytes
+}
+
+func newTestRelay(t *testing.T, upURL string) *Relay {
+	t.Helper()
+	store, _, err := session.CreateWithRecover(filepath.Join(t.TempDir(), "st"), t.TempDir(), "codex|api|observe|gpt-5.4", "hc-proxy show")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+	relay, err := NewRelay(RelayConfig{UpstreamURL: upURL + "/v1", APIKey: "k", Mode: "observe", Store: store})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { relay.Shutdown(context.Background()) })
+	return relay
+}
+
+func rawPost(t *testing.T, r *Relay, host string, extra string) (net.Conn, *bufio.Reader) {
+	t.Helper()
+	c, err := net.Dial("tcp", r.hostAddr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { c.Close() })
+	fmt.Fprintf(c, "POST /v1/responses HTTP/1.1\r\nHost: %s\r\nAuthorization: Bearer %s\r\n%s\r\n", host, r.LocalToken(), extra)
+	return c, bufio.NewReader(c)
+}
+
+func TestRelaySlowBodiesDoNotPinSlots(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.Copy(io.Discard, r.Body) }))
+	defer up.Close()
+	relay := newTestRelay(t, up.URL)
+	for i := 0; i < maxConcurrent+2; i++ {
+		rawPost(t, relay, relay.hostAddr, "Content-Length: 100\r\n")
+	}
+	res, body := postRelay(t, relay.BaseURL()+"/responses", relay.LocalToken(), []byte(`{"model":"m","input":[]}`))
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("slow bodies pinned slots: %d %s", res.StatusCode, body)
+	}
+}
+
+func TestRelayRejectsHugeDeclaredBody(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("reached upstream") }))
+	defer up.Close()
+	relay := newTestRelay(t, up.URL)
+	_, br := rawPost(t, relay, relay.hostAddr, fmt.Sprintf("Content-Length: %d\r\n", maxRequestBytes+1))
+	res, err := http.ReadResponse(br, nil)
+	if err != nil || res.StatusCode != http.StatusRequestEntityTooLarge {
+		t.Fatalf("want 413, got %v %v", res, err)
+	}
+}
+
+func TestRelayServerTimeouts(t *testing.T) {
+	relay := newTestRelay(t, "http://127.0.0.1:1")
+	if relay.server.ReadTimeout == 0 || relay.server.IdleTimeout == 0 {
+		t.Fatalf("timeouts unset: %v %v", relay.server.ReadTimeout, relay.server.IdleTimeout)
+	}
+}
+
+func TestRelayHostCheckAndGenericErrors(t *testing.T) {
+	relay := newTestRelay(t, "http://127.0.0.1:1")
+	_, port, _ := net.SplitHostPort(relay.hostAddr)
+	for host, want := range map[string]int{
+		"localhost:" + port:    http.StatusBadGateway,
+		"localhost:1":          http.StatusForbidden,
+		"evil.example:" + port: http.StatusForbidden,
+	} {
+		c, br := rawPost(t, relay, host, "Content-Length: 2\r\n\r\n{}")
+		_ = c
+		res, err := http.ReadResponse(br, nil)
+		if err != nil || res.StatusCode != want {
+			t.Fatalf("host %s: want %d got %v %v", host, want, res, err)
+		}
+		b, _ := io.ReadAll(res.Body)
+		if strings.Contains(string(b), "127.0.0.1:1") || !json.Valid(b) {
+			t.Fatalf("host %s: leaked upstream or invalid json: %s", host, b)
+		}
+	}
+}
+
+func TestRelayStripsConnectionNominatedHeaders(t *testing.T) {
+	var got http.Header
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { got = r.Header.Clone(); io.Copy(io.Discard, r.Body) }))
+	defer up.Close()
+	relay := newTestRelay(t, up.URL)
+	req, _ := http.NewRequest(http.MethodPost, relay.BaseURL()+"/responses", strings.NewReader(`{"model":"m","input":[]}`))
+	req.Header.Set("Authorization", "Bearer "+relay.LocalToken())
+	req.Header.Set("Connection", "X-Secret")
+	req.Header.Set("X-Secret", "v")
+	req.Header.Set("Cookie", "a=b")
+	req.Header.Set("X-Keep", "k")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if got.Get("X-Secret") != "" || got.Get("Cookie") != "" || got.Get("X-Keep") != "k" {
+		t.Fatalf("headers: %v", got)
+	}
 }
