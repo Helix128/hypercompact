@@ -3,8 +3,11 @@ package runner
 import (
 	"bytes"
 	"errors"
+	"os"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 func TestExecReport(t *testing.T) {
@@ -82,5 +85,62 @@ func TestExitErrorMessage(t *testing.T) {
 	}
 	if got := (&ExitError{Code: 4, Err: errors.New("boom")}).Error(); got != "boom" {
 		t.Fatal(got)
+	}
+}
+
+func exitCodeOf(t *testing.T, extra ...string) int {
+	t.Helper()
+	t.Setenv("HC_HOOKS_STATE_DIR", t.TempDir())
+	args := append([]string{"--agent", "claude", "--session", "s", "--call-id", "c"}, extra...)
+	_, err := ExecReport(args, &bytes.Buffer{}, &bytes.Buffer{})
+	var ee *ExitError
+	if !errors.As(err, &ee) {
+		t.Fatalf("err = %v, want ExitError", err)
+	}
+	return ee.Code
+}
+
+func TestExecSignalKilledChildExitCode(t *testing.T) {
+	if got := exitCodeOf(t, "--shell", "--", "kill -KILL $$"); got != 137 {
+		t.Fatalf("code = %d, want 137", got)
+	}
+}
+
+func TestExecMissingCommandExit127(t *testing.T) {
+	if got := exitCodeOf(t, "--", "/nonexistent/binary-xyz"); got != 127 {
+		t.Fatalf("code = %d, want 127", got)
+	}
+}
+
+func TestExecForwardsStdin(t *testing.T) {
+	t.Setenv("HC_HOOKS_STATE_DIR", t.TempDir())
+	r, w, _ := os.Pipe()
+	old := os.Stdin
+	os.Stdin = r
+	defer func() { os.Stdin = old }()
+	go func() { w.WriteString("piped-in"); w.Close() }()
+	var out bytes.Buffer
+	if err := Exec([]string{"--agent", "claude", "--session", "s", "--call-id", "c", "--mode", "observe", "--", "cat"}, &out, &out); err != nil || !strings.Contains(out.String(), "piped-in") {
+		t.Fatalf("got (%q, %v)", out.String(), err)
+	}
+}
+
+func TestExecForwardsSIGTERM(t *testing.T) {
+	t.Setenv("HC_HOOKS_STATE_DIR", t.TempDir())
+	done := make(chan error, 1)
+	go func() {
+		_, err := ExecReport([]string{"--agent", "claude", "--session", "s", "--call-id", "c", "--", "sleep", "20"}, &bytes.Buffer{}, &bytes.Buffer{})
+		done <- err
+	}()
+	time.Sleep(500 * time.Millisecond)
+	syscall.Kill(os.Getpid(), syscall.SIGTERM)
+	select {
+	case err := <-done:
+		var ee *ExitError
+		if !errors.As(err, &ee) || ee.Code != 143 {
+			t.Fatalf("err = %v, want exit 143", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("wrapper did not exit after SIGTERM")
 	}
 }

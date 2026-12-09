@@ -6,9 +6,12 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
+	"os/signal"
 	"strings"
+	"syscall"
 
 	"hypercompact/internal/adapters/hookenv"
 	app "hypercompact/internal/application/hooks"
@@ -86,6 +89,7 @@ func ExecReport(args []string, stdout, stderr io.Writer) (folded bool, err error
 	} else {
 		cmd = exec.Command(argv[0], argv[1:]...)
 	}
+	cmd.Stdin = os.Stdin
 	capOut := &boundedCapture{direct: stdout}
 	cmd.Stdout = capOut
 	if *mergeStderr {
@@ -94,12 +98,34 @@ func ExecReport(args []string, stdout, stderr io.Writer) (folded bool, err error
 		cmd.Stderr = stderr
 	}
 
-	runErr := cmd.Run()
+	// Forward SIGINT/SIGTERM so cancelling the wrapper also stops the child.
+	sigs := make(chan os.Signal, 2)
+	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(sigs)
+	if err := cmd.Start(); err != nil {
+		return false, startError(err, stderr)
+	}
+	exited := make(chan struct{})
+	go func() {
+		for {
+			select {
+			case s := <-sigs:
+				_ = cmd.Process.Signal(s)
+			case <-exited:
+				return
+			}
+		}
+	}()
+	runErr := cmd.Wait()
+	close(exited)
 	exitCode := 0
 	if runErr != nil {
 		var exitErr *exec.ExitError
 		if errors.As(runErr, &exitErr) {
 			exitCode = exitErr.ExitCode()
+			if ws, ok := exitErr.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+				exitCode = 128 + int(ws.Signal())
+			}
 		} else {
 			return false, runErr
 		}
@@ -137,4 +163,19 @@ func ExecReport(args []string, stdout, stderr io.Writer) (folded bool, err error
 		return folded, &ExitError{Code: exitCode, Err: runErr}
 	}
 	return folded, nil
+}
+
+// startError maps a failed start to shell-style codes: 127 not found, 126 not executable.
+func startError(err error, stderr io.Writer) error {
+	code := 1
+	switch {
+	case errors.Is(err, exec.ErrNotFound), errors.Is(err, fs.ErrNotExist):
+		code = 127
+	case errors.Is(err, fs.ErrPermission):
+		code = 126
+	default:
+		return err
+	}
+	fmt.Fprintln(stderr, "hypercomp:", err)
+	return &ExitError{Code: code, Err: err}
 }
