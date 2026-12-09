@@ -17,21 +17,24 @@ The filesystem, agent protocols and HTTP relay live in adapters at the edge, so 
 | | [`internal/domain/evidence`](internal/domain/evidence/index.go) | Searches verified originals and builds bounded line-range views |
 | | [`internal/domain/policy`](internal/domain/policy/command.go) | Decides which commands may be compacted or wrapped |
 | | [`internal/domain/session`](internal/domain/session/state.go) | Session identity, state, projection decisions, history and statistics (including `LocalStoreReads`, `LocalStoreHits`, `LocalStoreBytesScanned`) |
+| | [`internal/domain/skills`](internal/domain/skills) | Skill definitions served to agents |
 | | [`internal/domain/trajectory`](internal/domain/trajectory/pressure.go) | Capacity pressure planning, anchored `Checkpoint` manifests (`PlanPressureAndCheckpoint`), and `ProviderPrefixMetrics` vs `LocalStoreMetrics` separation |
 | Application | [`internal/application/hooks`](internal/application/hooks/hooks.go) | Command wrapping, output projection, events, recovery lookup and statistics |
 | | [`internal/application/proxy`](internal/application/proxy/coordinator.go) | Request and response handling through its codec and store interfaces |
 | | [`internal/application/update`](internal/application/update/update.go) | Resolves the requested release, verifies the SHA-256 and validates the bundle before handing it to the installer |
 | Adapters | [`internal/adapters/storage/fs`](internal/adapters/storage/fs/store.go) | Persists session data and implements session storage |
+| | [`storage/skillsfs`](internal/adapters/storage/skillsfs) | Loads the embedded skills ([`skills/embed.go`](skills/embed.go)) |
 | | [`protocol/claude`](internal/adapters/protocol/claude/hooks.go), [`codex`](internal/adapters/protocol/codex/hooks.go), [`agy`](internal/adapters/protocol/agy/hooks.go) | Parse each hook format and shape its response |
 | | [`protocol/responses`](internal/adapters/protocol/responses/codec.go) | Inspects and patches Responses API JSON |
-| | `protocol/strictjson` | Strict JSON support |
+| | [`protocol/mcp`](internal/adapters/protocol/mcp) | MCP server exposing the `hypercompact-skills` tools and `artifact_evidence` |
+| | [`protocol/strictjson`](internal/adapters/protocol/strictjson) | Strict JSON support |
 | | [`hookenv`](internal/adapters/hookenv/hooks.go) | Opens and locates hook sessions |
 | | [`runner`](internal/adapters/runner/exec.go) | Executes wrapped commands |
 | | [`installer`](internal/adapters/installer/install.go) | Installs hook configuration |
 | | [`release`](internal/adapters/release) | Reads release metadata and assets from GitHub and replaces installed binaries |
 | | [`httpproxy`](internal/adapters/httpproxy/relay.go) | Local HTTP and upstream transport |
-| | [`cli/hookscli`](internal/adapters/cli/hookscli/cli.go), [`cli/proxycli`](internal/adapters/cli/proxycli/cli.go) | Command line interfaces |
-| Entry points | [`cmd/hypercomp`](cmd/hypercomp/main.go), [`cmd/hypercomp`](cmd/hypercomp/main.go) | Composition roots |
+| | [`cli/maincli`](internal/adapters/cli/maincli), [`cli/hookscli`](internal/adapters/cli/hookscli/cli.go), [`cli/proxycli`](internal/adapters/cli/proxycli/cli.go), [`cli/evidencecli`](internal/adapters/cli/evidencecli), [`cli/cliargs`](internal/adapters/cli/cliargs) | Top-level dispatcher, hook, proxy and evidence commands, shared argument parsing |
+| Entry points | [`cmd/hypercomp`](cmd/hypercomp/main.go) | Composition root of the single `hypercomp` binary |
 
 All adapter paths above are under `internal/adapters/`.
 
