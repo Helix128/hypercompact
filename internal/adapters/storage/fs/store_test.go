@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -774,5 +775,65 @@ func TestCorruptMetadataIsRecreatedAndCleanedUp(t *testing.T) {
 	cleanup(root)
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
 		t.Fatal("corrupt abandoned session retained", err)
+	}
+}
+
+func TestConcurrentWritersAndReader(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "store")
+	work := t.TempDir()
+	id := domain.SessionIDForKey("concurrent")
+	const writers, rounds = 8, 10
+	if s, err := OpenOrCreate(root, work, id, "writer", ""); err != nil {
+		t.Fatal(err)
+	} else {
+		s.Close()
+	}
+	done := make(chan struct{})
+	var rd sync.WaitGroup
+	rd.Add(1)
+	go func() {
+		defer rd.Done()
+		for {
+			select {
+			case <-done:
+				return
+			default:
+			}
+			r, err := OpenReadOnly(root, work, id)
+			if err != nil {
+				t.Errorf("reader: %v", err)
+				return
+			}
+			_ = r.Stats()
+			r.Close()
+		}
+	}()
+	var wg sync.WaitGroup
+	for w := 0; w < writers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < rounds; i++ {
+				s, err := OpenOrCreate(root, work, id, "writer", "")
+				if err != nil {
+					t.Errorf("open: %v", err)
+					return
+				}
+				if err := s.UpdateStats(func(st *Stats) { st.HookEligible++ }); err != nil {
+					t.Errorf("update: %v", err)
+				}
+				s.Close()
+			}
+		}()
+	}
+	wg.Wait()
+	close(done)
+	rd.Wait()
+	s, err := OpenReadOnly(root, work, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Stats().HookEligible; got != writers*rounds {
+		t.Fatalf("lost stats: got %d want %d", got, writers*rounds)
 	}
 }
