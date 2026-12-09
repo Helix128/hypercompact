@@ -15,7 +15,7 @@ import (
 	"hypercompact/internal/application/update"
 )
 
-const updateUsage = "Usage: hypercomp update [--version TAG | channel stable|nightly] [--dir PATH] [--dry-run] [--help]"
+const updateUsage = "usage: hypercomp update [--version TAG | channel stable|nightly] [--dir PATH] [--dry-run] [--help]"
 
 func updateCmd(ctx context.Context, args []string, out, errOut io.Writer) error {
 	if len(args) > 0 && args[0] == "help" {

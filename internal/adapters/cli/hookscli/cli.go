@@ -49,6 +49,40 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer
 		return err
 	}
 	verb, rest := args[0], args[1:]
+	if wantsHelp(verb, rest) {
+		_, err := io.WriteString(out, help)
+		return err
+	}
+	err := dispatch(ctx, verb, rest, in, out, errOut)
+	if errors.Is(err, flag.ErrHelp) {
+		return nil
+	}
+	return err
+}
+
+// wantsHelp reports whether a subcommand was asked for help. Arguments after
+// "--" belong to the command (search query, exec payload) and are ignored.
+func wantsHelp(verb string, rest []string) bool {
+	switch verb {
+	case "status", "install", "uninstall", "doctor", "show", "search", "around", "facts", "stats", "sessions", "handle", "exec":
+	default:
+		return false
+	}
+	for _, a := range rest {
+		if a == "--" {
+			return false
+		}
+		if a == "--help" || a == "-h" {
+			return true
+		}
+		if verb == "exec" {
+			return false // only a leading --help; later words are the command
+		}
+	}
+	return false
+}
+
+func dispatch(ctx context.Context, verb string, rest []string, in io.Reader, out, errOut io.Writer) error {
 	switch verb {
 	case "status":
 		return statusCmd(rest, out)
@@ -75,9 +109,12 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer
 	case "update":
 		return updateCmd(ctx, rest, out, errOut)
 	default:
-		return fmt.Errorf("unknown command %q; see hypercomp --help", verb)
+		fmt.Fprintf(errOut, "hypercomp: unknown command %q; see hypercomp --help\n", verb)
+		return &runner.ExitError{Code: 2}
 	}
 }
+
+var errMissingTarget = errors.New("specify target: claude, codex, agy, or all")
 
 func expandTargets(target string) ([]string, error) {
 	if target == "all" {
@@ -86,7 +123,7 @@ func expandTargets(target string) ([]string, error) {
 	if policy.ValidAgent(target) {
 		return []string{target}, nil
 	}
-	return nil, fmt.Errorf("target must be claude, codex, agy, or all (got %q)", target)
+	return nil, fmt.Errorf("unknown target %q: must be claude, codex, agy, or all", target)
 }
 
 func statusCmd(args []string, out io.Writer) error {
@@ -137,6 +174,11 @@ func parseTargetAndFlags(args []string) (target string, flagArgs []string) {
 			continue
 		}
 		flagArgs = append(flagArgs, arg)
+		// A value-taking flag keeps its value out of the target slot.
+		if (arg == "--scope" || arg == "--dir" || arg == "--mode") && i+1 < len(args) {
+			i++
+			flagArgs = append(flagArgs, args[i])
+		}
 	}
 	return target, flagArgs
 }
@@ -156,7 +198,7 @@ func installCmd(args []string, out io.Writer) error {
 		if *useTUI || (isTerminal(os.Stdin) && isTerminal(os.Stdout)) {
 			return runInstallTUI(*scope, *dir, *mode, out)
 		}
-		return errors.New("specify target: claude, codex, agy, or all")
+		return errMissingTarget
 	}
 	if *useTUI {
 		return runInstallTUI(*scope, *dir, *mode, out)
@@ -189,7 +231,7 @@ func installCmd(args []string, out io.Writer) error {
 func uninstallCmd(args []string, out io.Writer) error {
 	target, flagArgs := parseTargetAndFlags(args)
 	if target == "" {
-		return errors.New("specify target: claude, codex, agy, or all")
+		return errMissingTarget
 	}
 	f := flag.NewFlagSet("uninstall", flag.ContinueOnError)
 	scope := f.String("scope", "user", "user or project")
@@ -249,7 +291,7 @@ func doctorCmd(args []string, out io.Writer) error {
 func handleCmd(args []string, in io.Reader, out io.Writer) error {
 	target, flagArgs := parseTargetAndFlags(args)
 	if target == "" || !policy.ValidAgent(target) {
-		return errors.New("usage: hypercomp handle <claude|codex|agy> [--mode observe|compact]")
+		return errors.New("usage: hypercomp handle <claude|codex|agy> [--mode observe|compact] [--router]")
 	}
 	f := flag.NewFlagSet("handle", flag.ContinueOnError)
 	mode := f.String("mode", "compact", "observe or compact")
@@ -258,7 +300,7 @@ func handleCmd(args []string, in io.Reader, out io.Writer) error {
 		return err
 	}
 	if !policy.ValidMode(*mode) {
-		return errors.New("mode must be observe or compact")
+		return errors.New("--mode must be observe or compact")
 	}
 	selfBin, err := os.Executable()
 	if err != nil {
@@ -360,7 +402,7 @@ func showCmd(args []string, out io.Writer) error {
 		}
 	}
 	if dir == "" {
-		return errors.New("--dir requires a non-empty path")
+		return errors.New("--dir requires a value")
 	}
 	if refID == "" {
 		return errors.New("usage: hypercomp show <REF_ID> [--lines FIRST:LAST] [--session ID] [--agent claude|codex|agy] [--dir PATH]")
@@ -415,7 +457,7 @@ func statsCmd(args []string, out io.Writer) error {
 		return err
 	}
 	if *dir == "" {
-		return errors.New("--dir requires a non-empty path")
+		return errors.New("--dir requires a value")
 	}
 	agents := []string{"claude", "codex", "agy"}
 	if *agent != "" {
@@ -468,7 +510,7 @@ func sessionsCmd(args []string, out io.Writer) error {
 		return err
 	}
 	if *dir == "" {
-		return errors.New("--dir requires a non-empty path")
+		return errors.New("--dir requires a value")
 	}
 	agents := []string{"claude", "codex", "agy"}
 	if *agent != "" {

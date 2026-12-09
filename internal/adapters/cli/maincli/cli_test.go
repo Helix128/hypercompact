@@ -42,7 +42,7 @@ func TestUnknownCommandReturnsExit2(t *testing.T) {
 	if !errors.As(err, &exitErr) || exitErr.Code != 2 {
 		t.Fatalf("expected exit 2, got %v", err)
 	}
-	if !strings.Contains(errOut.String(), `unsupported command "bogus"`) {
+	if !strings.Contains(errOut.String(), `unknown command "bogus"`) {
 		t.Fatalf("unexpected stderr: %s", errOut.String())
 	}
 }
@@ -171,5 +171,41 @@ func TestClientSubcommandsAndStubLaunch(t *testing.T) {
 	var exitErr *runner.ExitError
 	if !errors.As(err, &exitErr) || exitErr.Code != 127 {
 		t.Fatalf("expected exit 127 for missing agy, got %v", err)
+	}
+}
+
+func TestHelpExitsZeroAndUninstallFlagsOnly(t *testing.T) {
+	for _, args := range [][]string{{"uninstall", "--help"}, {"show", "--help"}, {"status", "--help"}, {"version", "--help"}, {"hooks", "install", "-h"}} {
+		var out, errOut bytes.Buffer
+		if err := Run(context.Background(), args, strings.NewReader(""), &out, &errOut); err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+		if !strings.Contains(out.String(), "Usage:") {
+			t.Fatalf("%v: no help: %q", args, out.String())
+		}
+	}
+
+	// Flags alone must not reach the confirmation/delete-binary path.
+	var out, errOut bytes.Buffer
+	err := Run(context.Background(), []string{"uninstall", "--scope", "project"}, strings.NewReader("y\n"), &out, &errOut)
+	if err == nil || !strings.Contains(err.Error(), "specify target") || strings.Contains(out.String(), "Continue?") {
+		t.Fatalf("err=%v out=%q", err, out.String())
+	}
+}
+
+func TestMissingValueAndUnknownCommandWording(t *testing.T) {
+	var out, errOut bytes.Buffer
+	err := Run(context.Background(), []string{"claude", "--mode"}, strings.NewReader(""), &out, &errOut)
+	var ee *runner.ExitError
+	if !errors.As(err, &ee) || ee.Code != 2 || !strings.Contains(errOut.String(), "--mode requires a value") {
+		t.Fatalf("err=%v stderr=%q", err, errOut.String())
+	}
+	errOut.Reset()
+	err = Run(context.Background(), []string{"status", "bogus-cmd-x"}, strings.NewReader(""), &out, &errOut)
+	_ = err
+	errOut.Reset()
+	err = Run(context.Background(), []string{"hooks", "bogus"}, strings.NewReader(""), &out, &errOut)
+	if !errors.As(err, &ee) || ee.Code != 2 || !strings.Contains(errOut.String(), `unknown command "bogus"`) {
+		t.Fatalf("hooks bogus: err=%v stderr=%q", err, errOut.String())
 	}
 }

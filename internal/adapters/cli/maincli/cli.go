@@ -81,6 +81,10 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer
 		_, err := io.WriteString(out, help)
 		return err
 	case "version", "-v", "--version":
+		if hasFlagArg(rest, "-h", "--help") {
+			_, err := io.WriteString(out, help)
+			return err
+		}
 		return versionCmd(out)
 	case "install":
 		return installCmd(ctx, rest, in, out, errOut)
@@ -99,8 +103,7 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer
 	case "agy":
 		return agyCmd(ctx, rest, in, out, errOut)
 	default:
-		fmt.Fprintf(errOut, "hypercomp: unsupported command %q\n", cmd)
-		_, _ = io.WriteString(errOut, help)
+		fmt.Fprintf(errOut, "hypercomp: unknown command %q; see hypercomp --help\n", cmd)
 		return &runner.ExitError{Code: 2}
 	}
 }
@@ -192,6 +195,11 @@ func uninstallCmd(ctx context.Context, args []string, in io.Reader, out, errOut 
 	}
 
 	if !full {
+		return hookscli.Run(ctx, append([]string{"uninstall"}, filtered...), in, out, errOut)
+	}
+	// Flags alone (e.g. --scope project) never select the delete-binary path;
+	// it needs an explicit "all" or -y/--yes (or no arguments at all).
+	if len(filtered) > 0 && !assumeYes && !hasTargetArg(filtered) {
 		return hookscli.Run(ctx, append([]string{"uninstall"}, filtered...), in, out, errOut)
 	}
 
