@@ -24,6 +24,10 @@ import (
 const DefaultUpstream = "https://api.openai.com/v1"
 const maxConcurrent = 8
 
+// maxRequestBytes hard-caps any client request body, including the oversized
+// path that is streamed upstream without inspection.
+const maxRequestBytes = 64 << 20
+
 type RelayConfig struct {
 	UpstreamURL string
 	APIKey      string
@@ -130,6 +134,8 @@ func NewRelay(cfg RelayConfig) (*Relay, error) {
 	r.server = &http.Server{
 		Handler:           r,
 		ReadHeaderTimeout: 30 * time.Second,
+		ReadTimeout:       2 * time.Minute, // bounds slow request bodies; no WriteTimeout so SSE can stream
+		IdleTimeout:       2 * time.Minute,
 	}
 	go func() { _ = r.server.Serve(ln) }()
 	return r, nil
@@ -193,9 +199,14 @@ func isHopByHop(k string) bool {
 	return false
 }
 
+func (r *Relay) port() string {
+	_, p, _ := net.SplitHostPort(r.hostAddr)
+	return p
+}
+
 func (r *Relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	host := req.Host
-	if host != r.hostAddr && !strings.HasPrefix(host, "localhost:") {
+	if host != r.hostAddr && host != "localhost:"+r.port() {
 		writeJSONError(w, http.StatusForbidden, "invalid_host", "host header not allowed")
 		return
 	}
@@ -216,17 +227,22 @@ func (r *Relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
+	if req.ContentLength > maxRequestBytes {
+		writeJSONError(w, http.StatusRequestEntityTooLarge, "body_too_large", "request body too large")
+		return
+	}
+	req.Body = http.MaxBytesReader(w, req.Body, maxRequestBytes)
+	head, err := io.ReadAll(io.LimitReader(req.Body, responses.MaxBytes+1))
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, "read_error", "failed to read request body")
+		return
+	}
+
 	select {
 	case r.sem <- struct{}{}:
 		defer func() { <-r.sem }()
 	default:
 		writeJSONError(w, http.StatusTooManyRequests, "concurrency_limit", "too many concurrent relay requests")
-		return
-	}
-
-	head, err := io.ReadAll(io.LimitReader(req.Body, responses.MaxBytes+1))
-	if err != nil {
-		writeJSONError(w, http.StatusBadRequest, "read_error", "failed to read request body")
 		return
 	}
 
@@ -255,12 +271,18 @@ func (r *Relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 
 	upReq, err := http.NewRequestWithContext(req.Context(), http.MethodPost, r.upstreamURL(route), bodyReader)
 	if err != nil {
-		writeJSONError(w, http.StatusBadGateway, "upstream_request_error", err.Error())
+		writeJSONError(w, http.StatusBadGateway, "upstream_request_error", "failed to build upstream request")
 		return
+	}
+	nominated := map[string]bool{}
+	for _, v := range req.Header.Values("Connection") {
+		for _, tok := range strings.Split(v, ",") {
+			nominated[http.CanonicalHeaderKey(strings.TrimSpace(tok))] = true
+		}
 	}
 	for k, vals := range req.Header {
 		ck := http.CanonicalHeaderKey(k)
-		if isHopByHop(ck) || ck == "Host" || ck == "Authorization" || ck == "Accept-Encoding" || ck == "Content-Length" {
+		if isHopByHop(ck) || nominated[ck] || ck == "Cookie" || ck == "Host" || ck == "Authorization" || ck == "Accept-Encoding" || ck == "Content-Length" {
 			continue
 		}
 		for _, v := range vals {
@@ -285,7 +307,7 @@ func (r *Relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		if req.Context().Err() != nil {
 			return
 		}
-		writeJSONError(w, http.StatusBadGateway, "upstream_unreachable", err.Error())
+		writeJSONError(w, http.StatusBadGateway, "upstream_unreachable", "upstream request failed")
 		return
 	}
 	defer upRes.Body.Close()
