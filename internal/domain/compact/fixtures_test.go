@@ -112,3 +112,25 @@ func TestRatioReport(t *testing.T) {
 		t.Logf("RATIO %-20s %6d -> %6d  %.3f", f.name, len(f.text), len(v), float64(len(v))/float64(len(f.text)))
 	}
 }
+
+func TestTimestampLogNotRoutedToSearch(t *testing.T) {
+	for _, text := range []string{fxTimestampLog(300), strings.ReplaceAll(fxTimestampLog(300), "2026-12-09T", "")} {
+		out := Compact("auto", text, fuzzID, "")
+		if strings.Contains(out, "grep hits") {
+			t.Fatalf("log mis-routed to search fold:\n%.300s", out)
+		}
+		if len(out)*5 > len(text) {
+			t.Fatalf("log ratio too weak: %d -> %d", len(text), len(out))
+		}
+		if !strings.Contains(out, "ERROR upstream refused connection to 10.0.0.7:5432") {
+			t.Fatal("ERROR line lost")
+		}
+	}
+}
+
+func TestRealGrepStillGrouped(t *testing.T) {
+	text := repeatLines("internal/domain/compact/file%d.go:%d: match here\n", 300)
+	if out := Compact("auto", text, fuzzID, ""); !strings.Contains(out, "grep hits") {
+		t.Fatalf("grep output no longer folded: %.200s", out)
+	}
+}

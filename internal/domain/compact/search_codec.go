@@ -35,10 +35,7 @@ func searchGroupedView(original, pointer string) (string, bool) {
 		if line == "" {
 			continue
 		}
-		m := grepHitLine.FindStringSubmatch(line)
-		if m == nil {
-			m = grepPathHit.FindStringSubmatch(line)
-		}
+		m := grepMatch(line)
 		if m == nil {
 			return "", false
 		}

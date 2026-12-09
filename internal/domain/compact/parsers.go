@@ -369,6 +369,22 @@ var (
 	grepPathHit = regexp.MustCompile(`^([^\s:][^:]*/[^\s:]*):(.*)$`)
 )
 
+// logStamp matches a leading ISO date or HH:MM clock, which grepHitLine would
+// otherwise read as "<path>:<line>:" in timestamped logs.
+var logStamp = regexp.MustCompile(`^(?:\d{4}-\d\d-\d\d|\d{1,2}$)`)
+
+// grepMatch splits a grep hit into path and rest, rejecting timestamp prefixes.
+func grepMatch(line string) []string {
+	m := grepHitLine.FindStringSubmatch(line)
+	if m == nil {
+		m = grepPathHit.FindStringSubmatch(line)
+	}
+	if m != nil && logStamp.MatchString(m[1]) {
+		return nil
+	}
+	return m
+}
+
 func commonDirPrefix(paths []string) string {
 	if len(paths) == 0 {
 		return ""
@@ -417,10 +433,7 @@ func foldSearch(original, id, recoverCmd string) string {
 		if line == "" {
 			continue
 		}
-		m := grepHitLine.FindStringSubmatch(line)
-		if m == nil {
-			m = grepPathHit.FindStringSubmatch(line)
-		}
+		m := grepMatch(line)
 		if m == nil {
 			allGrep = false
 			break
