@@ -23,11 +23,7 @@ hypercomp update channel nightly
 
 `hypercomp update` defaults to stable. Both channels use the bundled Go updater to verify the archive's SHA-256 against the selected release's `checksums.txt` before installing. To install a specific release, use `hypercomp update --version <tag>` or pass `HYPERCOMPACT_VERSION` to the installer.
 
-Register the hooks across your installed clients:
-
-```sh
-hypercomp install
-```
+The installer also runs `hypercomp install`, which registers the hooks across your installed clients. Set `HYPERCOMPACT_SKIP_SETUP=1` to skip that step, or run it again later with `hypercomp install`.
 
 Add `$HOME/.local/bin` to your `PATH` if it isn't there yet, then open `claude`, `codex`, or Antigravity as usual.
 

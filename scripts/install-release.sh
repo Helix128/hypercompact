@@ -159,3 +159,8 @@ mv -f "$install_dir/hypercomp.tmp.$$" "$install_dir/hypercomp"
 rm -f -- "$install_dir/hc-hooks" "$install_dir/hc-proxy" "$install_dir/hc-claude"
 
 printf 'Installed hypercomp in %s\n' "$install_dir"
+
+if [ -z "${HYPERCOMPACT_SKIP_SETUP:-}" ]; then
+    "$install_dir/hypercomp" install ||
+        printf '%s\n' 'Hook setup failed; run: hypercomp install' >&2
+fi
