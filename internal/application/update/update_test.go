@@ -139,8 +139,15 @@ func TestApply(t *testing.T) {
 		"empty binary":     {{name: "hypercomp", body: ""}},
 	}
 	bundleErr := map[string]string{"binary missing": "missing from release archive"}
-	for _, n := range []string{"path traversal", "absolute path", "too deep", "symlink entry", "duplicate binary", "empty binary"} {
-		bundleErr[n] = "invalid archive entry"
+	for n, entry := range map[string]string{
+		"path traversal":   "../hypercomp",
+		"absolute path":    "/hypercomp",
+		"too deep":         "a/b/hypercomp",
+		"symlink entry":    "hypercomp",
+		"duplicate binary": "hypercomp",
+		"empty binary":     "hypercomp",
+	} {
+		bundleErr[n] = fmt.Sprintf("invalid archive entry %q", entry)
 	}
 	for name, es := range badBundles {
 		b := makeTarGz(t, es...)

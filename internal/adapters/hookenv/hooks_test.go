@@ -171,7 +171,7 @@ func TestOpenSession(t *testing.T) {
 			t.Fatal(err)
 		}
 		_, err := OpenSession(empty, cwd, id, "w", false)()
-		if err == nil || strings.Contains(err.Error(), "not private") {
+		if err == nil || !strings.Contains(err.Error(), "session unavailable") {
 			t.Fatalf("want missing-session error, got %v", err)
 		}
 		t.Logf("err = %v", err)
