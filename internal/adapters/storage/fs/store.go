@@ -460,7 +460,7 @@ func OpenOrCreate(root, workspace, id, writer, recoverCmd string) (*Store, error
 			}
 		}
 		return s, nil
-	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+	} else if err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, errCorruptMeta) {
 		return fail(err)
 	}
 	if err == nil {

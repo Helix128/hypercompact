@@ -738,3 +738,41 @@ func TestOpenOrCreateWaitsForBriefLockHolder(t *testing.T) {
 	}
 	second.Close()
 }
+
+func TestCorruptMetadataIsRecreatedAndCleanedUp(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "store")
+	work := t.TempDir()
+	id := domain.SessionIDForKey("corrupt-meta")
+	s, err := OpenOrCreate(root, work, id, "writer", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	meta := filepath.Join(root, id, "meta.json")
+	if err := os.WriteFile(meta, []byte("{garbage"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s, err = OpenOrCreate(root, work, id, "writer", "")
+	if err != nil {
+		t.Fatalf("corrupt meta.json made OpenOrCreate fail: %v", err)
+	}
+	s.Close()
+	if _, err := readMetadata(filepath.Join(root, id)); err != nil {
+		t.Fatal("metadata not recreated:", err)
+	}
+
+	// An abandoned session with corrupt meta ages out by mtime.
+	old := domain.SessionIDForKey("corrupt-old")
+	dir := writeSession(t, root, old, "{}", nil)
+	if err := os.WriteFile(filepath.Join(dir, "meta.json"), []byte("{garbage"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	past := time.Now().Add(-2 * lifetime)
+	if err := os.Chtimes(filepath.Join(dir, "meta.json"), past, past); err != nil {
+		t.Fatal(err)
+	}
+	cleanup(root)
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatal("corrupt abandoned session retained", err)
+	}
+}
