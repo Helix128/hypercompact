@@ -2,10 +2,12 @@
 package fs
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -40,6 +42,7 @@ const maxFailureCommand = 160
 
 var recoverPattern = regexp.MustCompile(`^[a-z0-9._-]+ [a-z0-9._-]+$`)
 var errCorruptMeta = errors.New("invalid session metadata")
+var errCorruptState = errors.New("invalid session state")
 var errInvalidFile = errors.New("invalid session file")
 var errQuota = errors.New("session quota exceeded")
 var ErrDiverged = domain.ErrDiverged
@@ -120,12 +123,17 @@ func WorkspaceKey(dir string) (string, error) {
 	return workspaceKey(dir)
 }
 
+// gitTimeout bounds the git probe so a hung git never blocks a hook.
+var gitTimeout = 2 * time.Second
+
 func workspaceKey(dir string) (string, error) {
 	canon, err := canonical(dir)
 	if err != nil {
 		return "", err
 	}
-	cmd := exec.Command("git", "-C", canon, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	ctx, cancel := context.WithTimeout(context.Background(), gitTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", "-C", canon, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	cmd.Env = cleanGitEnv()
 	out, err := cmd.Output()
 	if err != nil {
@@ -272,23 +280,33 @@ func readMetadata(dir string) (metadata, error) {
 
 func loadStored(dir string) (storedState, error) {
 	f, _, err := openPrivateFile(dir, "state.json")
+	if errors.Is(err, errInvalidFile) || errors.Is(err, syscall.ELOOP) {
+		return storedState{}, errCorruptState
+	}
 	if err != nil {
 		return storedState{}, err
 	}
 	defer f.Close()
 	var d state
-	err = json.NewDecoder(f).Decode(&d)
+	dec := json.NewDecoder(f)
+	err = dec.Decode(&d)
+	if err == nil {
+		// Trailing data after the JSON value means a torn or tampered file.
+		if _, e := dec.Token(); e != io.EOF {
+			err = errCorruptState
+		}
+	}
 	if err != nil || (d.Version != 1 && d.Version != stateVersion) || d.Calls == nil || d.Decisions == nil {
-		return storedState{}, errors.New("invalid session state")
+		return storedState{}, errCorruptState
 	}
 
 	if d.Version == 1 {
 		if d.Expires.IsZero() {
-			return storedState{}, errors.New("invalid legacy session expiry")
+			return storedState{}, errCorruptState
 		}
 	} else {
 		if !identifier.MatchString(d.Generation) {
-			return storedState{}, errors.New("invalid session generation")
+			return storedState{}, errCorruptState
 		}
 		m, metaErr := readMetadata(dir)
 		if errors.Is(metaErr, os.ErrNotExist) {
@@ -298,7 +316,7 @@ func loadStored(dir string) (storedState, error) {
 			return storedState{}, metaErr
 		}
 		if m.Generation != d.Generation {
-			return storedState{}, errors.New("invalid session metadata")
+			return storedState{}, errCorruptMeta
 		}
 		d.Stats, d.Expires = m.Stats, m.Expires
 	}
@@ -319,6 +337,14 @@ func removeMetadata(dir string) error {
 func removeState(dir string) error {
 	err := os.Remove(filepath.Join(dir, "state.json"))
 	if err != nil {
+		return err
+	}
+	return syncDir(dir)
+}
+
+func quarantineState(dir string) error {
+	err := os.Rename(filepath.Join(dir, "state.json"), filepath.Join(dir, "state.json.corrupt"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	return syncDir(dir)
@@ -469,11 +495,17 @@ func OpenOrCreate(root, workspace, id, writer, recoverCmd string) (*Store, error
 			}
 		}
 		return s, nil
-	} else if err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, errCorruptMeta) {
+	} else if err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, errCorruptMeta) && !errors.Is(err, errCorruptState) {
 		return fail(err)
 	}
 	if err == nil {
 		if err = removeState(dir); err != nil {
+			return fail(err)
+		}
+	} else if errors.Is(err, errCorruptState) {
+		// Quarantine rather than delete so the bad bytes stay inspectable;
+		// the directory (and the quarantined file) ages out via cleanup.
+		if err = quarantineState(dir); err != nil {
 			return fail(err)
 		}
 	}
@@ -1069,6 +1101,8 @@ func cleanup(root string) {
 		}
 		if expired(dir) {
 			os.RemoveAll(dir)
+		} else {
+			removeStaleTemps(dir)
 		}
 		syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
 		lock.Close()
@@ -1094,4 +1128,25 @@ func expired(dir string) bool {
 		}
 	}
 	return false
+}
+
+// staleTemp is how old an orphaned .session-* temp file must be to be removed.
+const staleTemp = time.Hour
+
+// removeStaleTemps deletes temp files left by a crashed writer. Callers hold
+// the session lock, and every writer holds it while writing, so no live
+// writer's file is touched; the age check is an extra margin.
+func removeStaleTemps(dir string) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if !strings.HasPrefix(e.Name(), ".session-") {
+			continue
+		}
+		if fi, err := e.Info(); err == nil && fi.Mode().IsRegular() && time.Since(fi.ModTime()) > staleTemp {
+			os.Remove(filepath.Join(dir, e.Name()))
+		}
+	}
 }

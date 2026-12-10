@@ -3,6 +3,7 @@ package fs
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -870,5 +871,141 @@ func TestUnreadableMetadataDoesNotResetSession(t *testing.T) {
 	}
 	if _, err := os.Lstat(meta); err != nil {
 		t.Fatal("meta.json removed after transient error:", err)
+	}
+}
+
+func TestCorruptStateIsQuarantinedAndRecovered(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "store")
+	work := t.TempDir()
+	bad, good := domain.SessionIDForKey("bad-state"), domain.SessionIDForKey("good-state")
+	s, err := OpenOrCreate(root, work, good, "writer", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	s, err = OpenOrCreate(root, work, bad, "writer", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	st := filepath.Join(root, bad, "state.json")
+	if err := os.WriteFile(st, []byte("{garbage"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s, err = OpenOrCreate(root, work, bad, "writer", "")
+	if err != nil {
+		t.Fatalf("corrupt state.json is sticky: %v", err)
+	}
+	s.Close()
+	if b, err := os.ReadFile(st + ".corrupt"); err != nil || string(b) != "{garbage" {
+		t.Fatal("corrupt state not quarantined", err)
+	}
+	g, err := Open(root, work, good, "writer")
+	if err != nil {
+		t.Fatalf("valid session lost: %v", err)
+	}
+	g.Close()
+}
+
+func TestTrailingGarbageStateRejected(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "store")
+	s, id, err := Create(root, t.TempDir(), "writer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	dir := filepath.Join(root, id)
+	if _, err := loadStored(dir); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(filepath.Join(dir, "state.json"), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.WriteString("\n{\"x\":1}")
+	f.Close()
+	if _, err := loadStored(dir); !errors.Is(err, errCorruptState) {
+		t.Fatalf("trailing garbage accepted: %v", err)
+	}
+}
+
+func TestStaleSessionTempsCleaned(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "store")
+	s, id, err := Create(root, t.TempDir(), "writer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	dir := filepath.Join(root, id)
+	stale, fresh := filepath.Join(dir, ".session-old"), filepath.Join(dir, ".session-new")
+	for _, p := range []string{stale, fresh} {
+		if err := os.WriteFile(p, []byte("x"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	past := time.Now().Add(-2 * staleTemp)
+	os.Chtimes(stale, past, past)
+	// Held lock (active writer): nothing may be touched.
+	lock, err := acquire(dir, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cleanup(root)
+	if _, err := os.Stat(stale); err != nil {
+		t.Fatal("temp removed under active writer lock")
+	}
+	lock.Close()
+	cleanup(root)
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Fatal("stale temp retained")
+	}
+	if _, err := os.Stat(fresh); err != nil {
+		t.Fatal("fresh temp removed")
+	}
+}
+
+func TestUpdateStatsNoChangeSkipsWrite(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "store")
+	s, id, err := Create(root, t.TempDir(), "writer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	meta := filepath.Join(root, id, "meta.json")
+	before, _ := os.Stat(meta)
+	if err := s.UpdateStats(func(*Stats) {}); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := os.Stat(meta)
+	if !os.SameFile(before, after) {
+		t.Fatal("no-op UpdateStats rewrote meta.json")
+	}
+	if err := s.UpdateStats(func(v *Stats) { v.Attempts++ }); err != nil {
+		t.Fatal(err)
+	}
+	after, _ = os.Stat(meta)
+	if os.SameFile(before, after) {
+		t.Fatal("changed stats not persisted")
+	}
+}
+
+func TestWorkspaceKeyGitTimeout(t *testing.T) {
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\nexec sleep 30\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	old := gitTimeout
+	gitTimeout = 200 * time.Millisecond
+	defer func() { gitTimeout = old }()
+	dir := t.TempDir()
+	want, _ := canonical(dir)
+	start := time.Now()
+	got, err := workspaceKey(dir)
+	if err != nil || got != want {
+		t.Fatalf("got %q,%v want %q", got, err, want)
+	}
+	if time.Since(start) > 5*time.Second {
+		t.Fatal("git probe not bounded")
 	}
 }

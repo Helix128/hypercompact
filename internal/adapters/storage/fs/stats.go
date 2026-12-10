@@ -13,6 +13,9 @@ func (s *Store) UpdateStats(update func(*Stats)) error {
 	}
 	d := s.data
 	update(&d.Stats)
+	if d.Stats == s.data.Stats {
+		return nil // nothing changed: skip the fsync'd rewrite
+	}
 	if err := s.saveMetadata(d); err != nil {
 		return err
 	}
