@@ -78,6 +78,17 @@ func TestLatestStable(t *testing.T) {
 	}
 }
 
+func TestLatestStableSkipsUnsafeTags(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `[{"tag_name":"..","prerelease":false},{"tag_name":".","prerelease":false},{"tag_name":"v9/../x","prerelease":false},{"tag_name":"v9?x","prerelease":false},{"tag_name":"v1","prerelease":false}]`)
+	}))
+	defer srv.Close()
+	got, err := NewGitHub(srv.URL).LatestStable(context.Background())
+	if err != nil || got != "v1" {
+		t.Fatalf("got (%q, %v), want v1", got, err)
+	}
+}
+
 func mustReq(t *testing.T, u string) *http.Request {
 	r, err := http.NewRequest(http.MethodGet, u, nil)
 	if err != nil {

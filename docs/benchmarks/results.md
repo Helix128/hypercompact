@@ -207,7 +207,7 @@ Byte ratio is after/before (lower is better), default non-router path, from `go 
 | `ls -la`, 300 files | auto | 0.020 (file names dropped) | 0.380 (all file names kept); 0.008 with the T019 listing fold |
 | `ps aux`, 150 rows | auto | 0.041 (PIDs, worker names dropped) | 0.354 (all kept); 0.338 with the T019 listing fold (re-measured T020) |
 | `kubectl get pods`, 120 rows | auto | 0.061 (pod names dropped) | 0.424 (all kept); 0.041 with the T019 listing fold |
-| gcc/tsc error flood, Go panic dump (exit != 0) | failing-test | 1.000 | 1.000 for header-only gcc/tsc floods (every diagnostic line kept; see below); T020 block fold: Go panic dump 0.055, multi-line gcc/tsc/rustc 0.2-0.6 |
+| gcc/tsc error flood, Go panic dump (exit != 0) | failing-test | 1.000 | 1.000 for header-only gcc/tsc floods (every diagnostic line kept; see below); T020 block fold: Go panic dump 0.071, multi-line gcc/tsc/rustc 0.2-0.6 |
 
 The ratio rise on `ls`/`ps`/`kubectl` in the T008 column was deliberate (superseded for these three formats by the T019 listing fold below): unique identifiers (file names, PIDs, pod names, hashes) now stay visible instead of requiring a `hypercomp show --lines` round trip. Timestamps and short counters are not treated as identifiers, so logs still collapse to about 0.02. If the identifier list would cost more than half of the omitted bytes it is dropped and the lines stay recoverable through the pointer.
 
