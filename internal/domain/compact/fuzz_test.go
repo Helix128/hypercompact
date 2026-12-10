@@ -42,6 +42,7 @@ func fuzzSeeds() []string {
 		"npm warn deprecated inflight: no longer supported\nadded 300 packages\n",
 		"\xff\xfe invalid utf8 \x00\n",
 		fxTimestampLog(60), fxLsLa(40), fxPS(30), fxPods(30), fxGoErrorNames(20), fxGCC(15),
+		strings.Repeat("\n", 11) + "0", // web: blank collapse once yielded a pointerless "\n0"
 		fuzzListing(mixedLs(100)), fuzzListing(mixedPS(100)), fuzzListing(mixedKC(100)),
 	}
 }
