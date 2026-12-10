@@ -1,0 +1,33 @@
+---
+schema_version: 1
+kind: spec
+id: architecture
+required_sections:
+  - Stack
+  - Directory Structure
+  - Data Model
+  - API/CLI Contracts
+---
+## Stack
+
+Go 1.24 (run through `mise x go@1.24.13 -- go`), stdlib only plus existing deps, Python 3 scripts for evals, GitHub Actions CI. Hexagonal layout: domain, application, adapters, composition roots. Full detail in the root `ARCHITECTURE.md`.
+
+## Directory Structure
+
+- `cmd/hypercomp`: composition root.
+- `internal/domain/{compact,evidence,policy,session,skills,trajectory}`: pure logic, no I/O.
+- `internal/application/{hooks,proxy,update}`: use cases behind interfaces.
+- `internal/adapters/{cli,protocol,storage,installer,release,runner,httpproxy,hookenv}`: edges.
+- `tests/`: Python evals and smoke tests. `docs/`: guides, benchmarks, research.
+- Boundary rule: domain imports nothing from adapters; adapters never import each other except through application interfaces and `hookenv`.
+
+## Data Model
+
+Session store (`storage/fs`) holds verified originals keyed by short ID plus per-session state and statistics. Folded views are deterministic functions of the original and a versioned codec (`codec/v1/*`). A `codec/v2` must read v1 originals and never invalidate existing store entries.
+
+## API/CLI Contracts
+
+- `hypercomp` subcommands: hooks, proxy, install, uninstall, update, status, doctor, show, search, around, facts, stats, sessions, handle, exec, skills, claude, codex, agy, version. The MCP server exposes `hypercompact-skills` and the `artifact_evidence` tool. Behavior and flags stay backward compatible unless a task explicitly records a breaking change in the README.
+- `hypercomp show <id> [--lines A:B]` returns exact original bytes.
+- MCP server `hypercompact-skills`: `skill_search`, `skill_open`.
+- Hook responses are valid JSON for the target client on every code path, including errors.

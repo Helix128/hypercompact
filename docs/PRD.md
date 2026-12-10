@@ -1,0 +1,55 @@
+---
+schema_version: 1
+kind: spec
+id: prd
+required_sections:
+  - Objective
+  - Scope
+  - Out of Scope
+  - User Stories
+  - Edge Cases
+  - Acceptance Criteria
+---
+## Objective
+
+Polish Hypercompact to a release-grade state: better compaction ratio at equal or better fidelity, tested edges, hardened I/O and security paths, and accurate docs and CLI behavior. Aggressive scope: a `codec/v2` and package refactors are allowed when they measurably help.
+
+## Scope
+
+- Compaction quality in `internal/domain/compact` (codecs, invariants, cost policy) with measured fidelity and ratio.
+- Unit tests for packages that have none: `cliargs`, `evidencecli`, `proxycli`, `hookenv`, `protocol/agy`, `protocol/codex`, `protocol/strictjson`, `runner`, `application/update`.
+- Robustness and security: hooks, proxy relay, installer, updater, and the filesystem store under concurrency and malformed input.
+- Docs and DX: README, ARCHITECTURE.md, CLI help and errors, CI, stale `.gitignore` entries.
+
+## Out of Scope
+
+- Any use of Antigravity from this agent (see AGENTS.md).
+- New client integrations beyond Claude Code, Codex CLI and Antigravity.
+- Changing the license or release channel policy.
+
+## User Stories
+
+- As an agent user, I get fewer tokens for the same recoverable information.
+- As a maintainer, I can change a package and tests catch regressions at its boundary.
+- As an installer user, a bad config, a corrupt archive or a hostile hook payload fails safely.
+
+## Edge Cases
+
+- Empty, huge, binary, non-UTF-8 and ANSI-heavy tool output.
+- Malformed or truncated hook JSON and Responses API bodies.
+- Concurrent hook invocations on one session store.
+- Checksum mismatch or missing asset on update.
+- Existing v1 stored originals must stay recoverable.
+
+## Acceptance Criteria
+
+- AC-001: `go build ./...`, `go vet ./...` and `go test ./...` pass on main after every merged task.
+- AC-002: Offline fidelity scorecard (`tests/fidelity_eval.py`) shows no recall regression, and aggregate fold ratio on the benchmark corpus does not worsen; improvements are recorded in `docs/benchmarks/results.md`.
+- AC-003: Each previously untested package listed in Scope has table-driven tests covering success and at least two failure paths.
+- AC-004: Fuzz or property tests exist for fold round-trip (original recoverable byte-exact) and for strict JSON parsing.
+- AC-005: Store and session operations are race-free: `go test -race` passes on `storage/fs` and `application/hooks` including a concurrent-writers test.
+- AC-006: Updater and installer reject checksum mismatch, path traversal in archives, and unwritable targets with a clear error and no partial install.
+- AC-007: Hook and proxy entry points never panic on malformed input and never emit invalid JSON to the client.
+- AC-008: ARCHITECTURE.md and README match the real package layout and CLI; no duplicate or dead references; `.gitignore` has no obsolete binaries.
+- AC-009: CLI `--help` and error messages are consistent across subcommands and covered by tests.
+- AC-010: CI runs build, vet, test and race on push, and python tests under `tests/`.
