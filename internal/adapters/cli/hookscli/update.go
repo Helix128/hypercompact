@@ -69,10 +69,20 @@ func updateCmd(ctx context.Context, args []string, out, errOut io.Writer) error 
 			return err
 		}
 	}
+	keysOverride := os.Getenv("HYPERCOMPACT_TRUSTED_PUBKEYS")
 	source := release.NewGitHub(apiURL)
 	plan, err := update.Resolve(ctx, source, channel, *version, baseURL, runtime.GOOS, runtime.GOARCH)
 	if err != nil {
 		return err
+	}
+	if keysOverride != "" {
+		// Test-only: honoured solely when both URLs are loopback http, so env alone cannot downgrade production.
+		if !isLoopbackHTTP(apiURL) || !isLoopbackHTTP(baseURL) {
+			return errors.New("HYPERCOMPACT_TRUSTED_PUBKEYS is only allowed with loopback http release URLs")
+		}
+		if plan.Keys, err = update.ParseKeys(keysOverride); err != nil {
+			return err
+		}
 	}
 	if *dryRun {
 		_, err = fmt.Fprintf(out, "OS: %s\nArch: %s\nVersion: %s\nArchive URL: %s\nChecksums URL: %s\nInstall dir: %s\n", runtime.GOOS, runtime.GOARCH, plan.Version, plan.ArchiveURL, plan.ChecksumsURL, *dir)
@@ -100,15 +110,20 @@ func checkSecureURL(name, raw string) error {
 	if err != nil || u.Host == "" {
 		return fmt.Errorf("%s: invalid URL %q", name, raw)
 	}
-	if u.Scheme == "https" {
+	if u.Scheme == "https" || isLoopbackHTTP(raw) {
 		return nil
 	}
-	if u.Scheme == "http" {
-		if h := u.Hostname(); h == "localhost" || (net.ParseIP(h) != nil && net.ParseIP(h).IsLoopback()) {
-			return nil
-		}
-	}
 	return fmt.Errorf("%s must use https (http only allowed for loopback): %q", name, raw)
+}
+
+func isLoopbackHTTP(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "http" {
+		return false
+	}
+	h := u.Hostname()
+	ip := net.ParseIP(h)
+	return h == "localhost" || (ip != nil && ip.IsLoopback())
 }
 
 // selfTarget returns the directory and file name of the real running binary,

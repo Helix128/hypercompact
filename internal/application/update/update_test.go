@@ -5,7 +5,9 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
@@ -29,10 +31,13 @@ func (f fakeSource) LatestStable(context.Context) (string, error) {
 	}
 	return f.stable, nil
 }
-func (f fakeSource) Read(_ context.Context, u string, _ int64) ([]byte, error) {
+func (f fakeSource) Read(_ context.Context, u string, limit int64) ([]byte, error) {
 	b, ok := f.files[u]
 	if !ok {
 		return nil, fmt.Errorf("404 %s", u)
+	}
+	if int64(len(b)) > limit {
+		return nil, fmt.Errorf("download exceeds %d bytes: %s", limit, u)
 	}
 	return b, nil
 }
@@ -68,6 +73,34 @@ func makeTarGz(t *testing.T, entries ...entry) []byte {
 	tw.Close()
 	gz.Close()
 	return buf.Bytes()
+}
+
+func testKey(seed byte) ed25519.PrivateKey {
+	return ed25519.NewKeyFromSeed(bytes.Repeat([]byte{seed}, ed25519.SeedSize))
+}
+
+func pub(k ed25519.PrivateKey) ed25519.PublicKey { return k.Public().(ed25519.PublicKey) }
+
+func signHex(k ed25519.PrivateKey, msg []byte) []byte {
+	return []byte(hex.EncodeToString(ed25519.Sign(k, msg)) + "\n")
+}
+
+var signer = testKey(1)
+
+func testPlan(archive string) Plan {
+	return Plan{Archive: archive, ArchiveURL: "a", ChecksumsURL: "c", SignatureURL: "s", Keys: []ed25519.PublicKey{pub(signer)}}
+}
+
+// withSig adds a valid signature for "c" unless the case supplies its own.
+func withSig(files map[string][]byte) map[string][]byte {
+	out := map[string][]byte{}
+	for k, v := range files {
+		out[k] = v
+	}
+	if _, ok := out["s"]; !ok && out["c"] != nil {
+		out["s"] = signHex(signer, out["c"])
+	}
+	return out
 }
 
 func sum(b []byte) string { d := sha256.Sum256(b); return fmt.Sprintf("%x", d) }
@@ -108,7 +141,7 @@ func TestResolve(t *testing.T) {
 			if err != nil || p.Version != tt.wantVersion || p.ArchiveURL != tt.wantArchiveURL {
 				t.Fatalf("got (%+v, %v)", p, err)
 			}
-			if !strings.HasSuffix(p.ChecksumsURL, "/checksums.txt") {
+			if !strings.HasSuffix(p.ChecksumsURL, "/checksums.txt") || !strings.HasSuffix(p.SignatureURL, "/checksums.txt.sig") || len(p.Keys) == 0 {
 				t.Fatalf("checksums url %q", p.ChecksumsURL)
 			}
 		})
@@ -117,7 +150,7 @@ func TestResolve(t *testing.T) {
 
 func TestApply(t *testing.T) {
 	good := makeTarGz(t, entry{name: "hypercomp", body: "BIN"})
-	plan := Plan{Archive: "hypercompact_linux_amd64.tar.gz", ArchiveURL: "a", ChecksumsURL: "c"}
+	plan := testPlan("hypercompact_linux_amd64.tar.gz")
 	checks := func(h, name string) []byte { return []byte(h + "  " + name + "\n") }
 	wrongSum := strings.Repeat("0", 64)
 
@@ -179,7 +212,7 @@ func TestApply(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var got Bundle
 			installed := false
-			err := Apply(context.Background(), fakeSource{files: tt.files}, plan, func(b Bundle) error {
+			err := Apply(context.Background(), fakeSource{files: withSig(tt.files)}, plan, func(b Bundle) error {
 				installed, got = true, b
 				return nil
 			})
@@ -201,8 +234,8 @@ func TestApply(t *testing.T) {
 
 func TestApplyInstallErrorAndCancel(t *testing.T) {
 	good := makeTarGz(t, entry{name: "hypercomp", body: "BIN"})
-	plan := Plan{Archive: "x.tar.gz", ArchiveURL: "a", ChecksumsURL: "c"}
-	src := fakeSource{files: map[string][]byte{"c": []byte(sum(good) + " x.tar.gz"), "a": good}}
+	plan := testPlan("x.tar.gz")
+	src := fakeSource{files: withSig(map[string][]byte{"c": []byte(sum(good) + " x.tar.gz"), "a": good})}
 
 	want := errors.New("disk full")
 	if err := Apply(context.Background(), src, plan, func(Bundle) error { return want }); err != want {
@@ -242,6 +275,8 @@ func TestApplyHTTP(t *testing.T) {
 		switch r.URL.Path {
 		case "/checksums.txt":
 			fmt.Fprintf(w, "%s  %s\n", sum(good), archive)
+		case "/checksums.txt.sig":
+			w.Write(signHex(signer, []byte(fmt.Sprintf("%s  %s\n", sum(good), archive))))
 		case "/" + archive:
 			w.Write(good)
 		default:
@@ -252,7 +287,7 @@ func TestApplyHTTP(t *testing.T) {
 	src := httpSource{srv.Client()}
 
 	var got Bundle
-	plan := Plan{Archive: archive, ArchiveURL: srv.URL + "/" + archive, ChecksumsURL: srv.URL + "/checksums.txt"}
+	plan := Plan{Archive: archive, ArchiveURL: srv.URL + "/" + archive, ChecksumsURL: srv.URL + "/checksums.txt", SignatureURL: srv.URL + "/checksums.txt.sig", Keys: []ed25519.PublicKey{pub(signer)}}
 	if err := Apply(context.Background(), src, plan, func(b Bundle) error { got = b; return nil }); err != nil || string(got.Binary) != "BIN" {
 		t.Fatalf("got (%q, %v)", got.Binary, err)
 	}
@@ -264,8 +299,8 @@ func TestApplyHTTP(t *testing.T) {
 
 func TestApplyAcceptsDotSlashEntry(t *testing.T) {
 	good := makeTarGz(t, entry{name: "./", typ: tar.TypeDir}, entry{name: "./hypercomp", body: "BIN"})
-	plan := Plan{Archive: "a.tar.gz", ArchiveURL: "a", ChecksumsURL: "c"}
-	src := fakeSource{files: map[string][]byte{"c": []byte(sum(good) + "  a.tar.gz\n"), "a": good}}
+	plan := testPlan("a.tar.gz")
+	src := fakeSource{files: withSig(map[string][]byte{"c": []byte(sum(good) + "  a.tar.gz\n"), "a": good})}
 	var got Bundle
 	if err := Apply(context.Background(), src, plan, func(b Bundle) error { got = b; return nil }); err != nil || string(got.Binary) != "BIN" {
 		t.Fatalf("got (%q, %v)", got.Binary, err)
@@ -279,5 +314,73 @@ func TestResolveLatestPinsTagOnce(t *testing.T) {
 	if err != nil || n != 1 || strings.Contains(p.ArchiveURL, "latest") || strings.Contains(p.ChecksumsURL, "latest") ||
 		!strings.Contains(p.ChecksumsURL, "/download/v2/") || !strings.Contains(p.ArchiveURL, "/download/v2/") {
 		t.Fatalf("got (%+v, %v, calls=%d)", p, err, n)
+	}
+}
+
+func TestDefaultKeys(t *testing.T) {
+	keys := DefaultKeys()
+	if len(keys) == 0 || hex.EncodeToString(keys[0]) != "146f302a230c7d7ce5c063de35c8a679938dcb925a065ac73fcd54e8e4d65dfa" {
+		t.Fatalf("keys = %x", keys)
+	}
+}
+
+func TestApplySignature(t *testing.T) {
+	good := makeTarGz(t, entry{name: "hypercomp", body: "BIN"})
+	archive := "x.tar.gz"
+	checks := []byte(sum(good) + "  " + archive + "\n")
+	other := testKey(2)
+	tampered := []byte(strings.Repeat("0", 64) + "  " + archive + "\n")
+	for _, tt := range []struct {
+		name    string
+		sig     []byte // nil means missing
+		checks  []byte
+		keys    []ed25519.PublicKey
+		wantErr string
+	}{
+		{name: "good", sig: signHex(signer, checks), keys: []ed25519.PublicKey{pub(signer)}},
+		{name: "good, no trailing newline", sig: bytes.TrimSpace(signHex(signer, checks)), keys: []ed25519.PublicKey{pub(signer)}},
+		{name: "multi-key: second matches", sig: signHex(other, checks), keys: []ed25519.PublicKey{pub(signer), pub(other)}},
+		{name: "multi-key: first matches", sig: signHex(signer, checks), keys: []ed25519.PublicKey{pub(signer), pub(other)}},
+		{name: "multi-key: none match", sig: signHex(testKey(3), checks), keys: []ed25519.PublicKey{pub(signer), pub(other)}, wantErr: "any trusted key"},
+		{name: "missing", keys: []ed25519.PublicKey{pub(signer)}, wantErr: "signature download"},
+		{name: "wrong key", sig: signHex(other, checks), keys: []ed25519.PublicKey{pub(signer)}, wantErr: "any trusted key"},
+		{name: "tampered checksums", sig: signHex(signer, checks), checks: tampered, keys: []ed25519.PublicKey{pub(signer)}, wantErr: "any trusted key"},
+		{name: "garbage", sig: []byte("not hex"), keys: []ed25519.PublicKey{pub(signer)}, wantErr: "hex-encoded"},
+		{name: "short", sig: []byte("abcd"), keys: []ed25519.PublicKey{pub(signer)}, wantErr: "hex-encoded"},
+		{name: "oversized", sig: bytes.Repeat([]byte("a"), maxSigBytes+1), keys: []ed25519.PublicKey{pub(signer)}, wantErr: "exceeds"},
+		{name: "no trusted keys", sig: signHex(signer, checks), wantErr: "any trusted key"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c := checks
+			if tt.checks != nil {
+				c = tt.checks
+			}
+			files := map[string][]byte{"c": c, "a": good}
+			if tt.sig != nil {
+				files["s"] = tt.sig
+			}
+			plan := testPlan(archive)
+			plan.Keys = tt.keys
+			installed := false
+			err := Apply(context.Background(), fakeSource{files: files}, plan, func(Bundle) error { installed = true; return nil })
+			if tt.wantErr == "" {
+				if err != nil || !installed {
+					t.Fatalf("err = %v installed = %v", err, installed)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) || installed {
+				t.Fatalf("err = %v installed = %v, want %q", err, installed, tt.wantErr)
+			}
+		})
+	}
+}
+
+// The signature must be checked before any hash is parsed.
+func TestSignatureCheckedBeforeParsing(t *testing.T) {
+	files := map[string][]byte{"c": []byte("zz  x.tar.gz\n"), "s": signHex(testKey(2), []byte("zz  x.tar.gz\n"))}
+	err := Apply(context.Background(), fakeSource{files: files}, testPlan("x.tar.gz"), func(Bundle) error { return nil })
+	if err == nil || !strings.Contains(err.Error(), "any trusted key") {
+		t.Fatalf("err = %v", err)
 	}
 }

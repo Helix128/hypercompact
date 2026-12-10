@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -17,7 +18,52 @@ import (
 const (
 	maxArchiveBytes = 64 << 20
 	maxBundleBytes  = 128 << 20
+	maxSigBytes     = 1 << 10
 )
+
+// trustedKeyHex lists the ed25519 public keys (hex, 32 bytes) that may sign
+// checksums.txt. A signature valid under ANY entry is accepted, which allows
+// key rotation: ship a release trusting old+new keys, then sign with the new one.
+var trustedKeyHex = []string{
+	"146f302a230c7d7ce5c063de35c8a679938dcb925a065ac73fcd54e8e4d65dfa",
+}
+
+// DefaultKeys returns the embedded trusted public keys.
+func DefaultKeys() []ed25519.PublicKey {
+	keys, err := ParseKeys(strings.Join(trustedKeyHex, ","))
+	if err != nil {
+		panic(err) // embedded constants are covered by a unit test
+	}
+	return keys
+}
+
+// ParseKeys parses comma-separated hex ed25519 public keys.
+func ParseKeys(csv string) ([]ed25519.PublicKey, error) {
+	var keys []ed25519.PublicKey
+	for _, h := range strings.Split(csv, ",") {
+		raw, err := hex.DecodeString(strings.TrimSpace(h))
+		if err != nil || len(raw) != ed25519.PublicKeySize {
+			return nil, fmt.Errorf("invalid ed25519 public key %q", h)
+		}
+		keys = append(keys, ed25519.PublicKey(raw))
+	}
+	return keys, nil
+}
+
+// verifySignature checks a hex-encoded ed25519 signature of the exact
+// checksums bytes against every trusted key.
+func verifySignature(checksums, sigHex []byte, keys []ed25519.PublicKey) error {
+	sig, err := hex.DecodeString(strings.TrimSpace(string(sigHex)))
+	if err != nil || len(sig) != ed25519.SignatureSize {
+		return fmt.Errorf("checksums.txt.sig is not a hex-encoded %d-byte ed25519 signature", ed25519.SignatureSize)
+	}
+	for _, key := range keys {
+		if ed25519.Verify(key, checksums, sig) {
+			return nil
+		}
+	}
+	return fmt.Errorf("checksums.txt signature does not match any trusted key")
+}
 
 type Source interface {
 	LatestNightly(context.Context) (string, error)
@@ -26,7 +72,9 @@ type Source interface {
 }
 
 type Plan struct {
-	Version, Archive, ArchiveURL, ChecksumsURL string
+	Version, Archive, ArchiveURL, ChecksumsURL, SignatureURL string
+	// Keys are the trusted signing keys; Apply fails closed when empty.
+	Keys []ed25519.PublicKey
 }
 
 type Bundle struct {
@@ -57,12 +105,19 @@ func Resolve(ctx context.Context, source Source, channel, version, baseURL, goos
 	baseURL = strings.TrimRight(baseURL, "/")
 	prefix := baseURL + "/download/" + url.PathEscape(version)
 	archive := fmt.Sprintf("hypercompact_%s_%s.tar.gz", goos, goarch)
-	return Plan{Version: version, Archive: archive, ArchiveURL: prefix + "/" + archive, ChecksumsURL: prefix + "/checksums.txt"}, nil
+	return Plan{Version: version, Archive: archive, ArchiveURL: prefix + "/" + archive, ChecksumsURL: prefix + "/checksums.txt", SignatureURL: prefix + "/checksums.txt.sig", Keys: DefaultKeys()}, nil
 }
 
 func Apply(ctx context.Context, source Source, plan Plan, install func(Bundle) error) error {
 	checksums, err := source.Read(ctx, plan.ChecksumsURL, 64<<10)
 	if err != nil {
+		return err
+	}
+	sig, err := source.Read(ctx, plan.SignatureURL, maxSigBytes)
+	if err != nil {
+		return fmt.Errorf("signature download: %w", err)
+	}
+	if err := verifySignature(checksums, sig, plan.Keys); err != nil {
 		return err
 	}
 	expected, err := checksumFor(checksums, plan.Archive)
