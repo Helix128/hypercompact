@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -156,12 +155,15 @@ func TestExecForwardsSIGTERM(t *testing.T) {
 }
 
 func TestShellPrefersSHELL(t *testing.T) {
-	bash, err := exec.LookPath("bash")
-	if err != nil {
-		t.Skip("no bash")
-	}
 	t.Setenv("HC_HOOKS_STATE_DIR", t.TempDir())
-	args := []string{"--agent", "claude", "--session", "0123456789abcdef0123456789abcdef", "--call-id", "c1", "--mode", "observe", "--shell", "--", "echo \"v=$BASH_VERSION\""}
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "marker")
+	fake := filepath.Join(dir, "bash")
+	script := "#!/bin/sh\necho \"$0 $*\" > " + marker + "\nexec /bin/sh \"$@\"\n"
+	if err := os.WriteFile(fake, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"--agent", "claude", "--session", "0123456789abcdef0123456789abcdef", "--call-id", "c1", "--mode", "observe", "--shell", "--", "echo hi"}
 	run := func() string {
 		var out, errOut bytes.Buffer
 		if _, err := ExecReport(args, &out, &errOut); err != nil {
@@ -169,16 +171,19 @@ func TestShellPrefersSHELL(t *testing.T) {
 		}
 		return out.String()
 	}
-	t.Setenv("SHELL", bash)
-	if got := run(); strings.TrimSpace(got) == "v=" {
-		t.Fatalf("SHELL not used: %q", got)
+	t.Setenv("SHELL", fake)
+	if got := run(); strings.TrimSpace(got) != "hi" {
+		t.Fatalf("out = %q", got)
+	}
+	if b, err := os.ReadFile(marker); err != nil || !strings.Contains(string(b), fake+" -c") {
+		t.Fatalf("SHELL not used: marker %q err %v", b, err)
 	}
 	for _, bad := range []string{"relative/bash", "/nonexistent/bash", "/usr/bin/fish"} {
 		t.Setenv("SHELL", bad)
 		if got := shellPath(); got != "/bin/sh" {
 			t.Fatalf("SHELL=%q -> %q, want /bin/sh", bad, got)
 		}
-		if got := run(); !strings.Contains(got, "v=") {
+		if got := run(); strings.TrimSpace(got) != "hi" {
 			t.Fatalf("fallback failed: %q", got)
 		}
 	}
@@ -191,11 +196,13 @@ func TestExecObserveStreamsLive(t *testing.T) {
 	script := "echo first; i=0; while [ ! -f " + flag + " ] && [ $i -lt 100 ]; do sleep 0.05; i=$((i+1)); done; echo second"
 	args := []string{"--agent", "claude", "--session", "0123456789abcdef0123456789abcdef", "--call-id", "c1", "--mode", "observe", "--shell", "--", script}
 	var errOut bytes.Buffer
+	start := time.Now()
 	if _, err := ExecReport(args, w, &errOut); err != nil {
 		t.Fatal(err)
 	}
-	if !w.sawBeforeExit() || w.buf.String() != "first\nsecond\n" {
-		t.Fatalf("output not streamed live: %q", w.buf.String())
+	// Buffered output would leave the child waiting its full 5s timeout.
+	if d := time.Since(start); d > 2*time.Second || w.buf.String() != "first\nsecond\n" {
+		t.Fatalf("output not streamed live: %q after %v", w.buf.String(), d)
 	}
 }
 
@@ -211,9 +218,4 @@ func (w *flagWriter) Write(p []byte) (int, error) {
 		_ = os.WriteFile(w.path, nil, 0o600)
 	}
 	return w.buf.Write(p)
-}
-
-func (w *flagWriter) sawBeforeExit() bool {
-	_, err := os.Stat(w.path)
-	return err == nil
 }
