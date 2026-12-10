@@ -70,16 +70,16 @@ func updateCmd(ctx context.Context, args []string, out, errOut io.Writer) error 
 		}
 	}
 	keysOverride := os.Getenv("HYPERCOMPACT_TRUSTED_PUBKEYS")
+	// Test-only override: honoured solely when both URLs are loopback http, so env alone cannot downgrade production. Checked before any network access.
+	if keysOverride != "" && (!isLoopbackHTTP(apiURL) || !isLoopbackHTTP(baseURL)) {
+		return errors.New("HYPERCOMPACT_TRUSTED_PUBKEYS is only allowed with loopback http release URLs")
+	}
 	source := release.NewGitHub(apiURL)
 	plan, err := update.Resolve(ctx, source, channel, *version, baseURL, runtime.GOOS, runtime.GOARCH)
 	if err != nil {
 		return err
 	}
 	if keysOverride != "" {
-		// Test-only: honoured solely when both URLs are loopback http, so env alone cannot downgrade production.
-		if !isLoopbackHTTP(apiURL) || !isLoopbackHTTP(baseURL) {
-			return errors.New("HYPERCOMPACT_TRUSTED_PUBKEYS is only allowed with loopback http release URLs")
-		}
 		if plan.Keys, err = update.ParseKeys(keysOverride); err != nil {
 			return err
 		}

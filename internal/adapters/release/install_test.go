@@ -3,12 +3,19 @@ package release
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"hypercompact/internal/application/update"
 )
 
-const elfPayload = "\x7fELF\x02\x01\x01new-hypercomp"
+// elfPayload carries the magic bytes validExecutable expects on this OS.
+var elfPayload = func() string {
+	if runtime.GOOS == "darwin" {
+		return "\xcf\xfa\xed\xfenew-hypercomp"
+	}
+	return "\x7fELF\x02\x01\x01new-hypercomp"
+}()
 
 func TestInstallRejectsNonExecutablePayload(t *testing.T) {
 	dir := t.TempDir()
