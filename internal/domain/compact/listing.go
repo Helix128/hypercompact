@@ -22,6 +22,7 @@ const (
 	listingCmdLong  = 100  // ps commands longer than this are anomalies
 	listingBigFloor = 1 << 20
 	listingMinLs    = 12
+	listingMaxParts = 40 // max listed ranges/values per name pattern; the rest is counted
 )
 
 var (
@@ -37,6 +38,7 @@ var (
 	psStatRe     = regexp.MustCompile(`^[A-Za-z<][A-Za-z0-9<+]*$`)
 	digitRunRe   = regexp.MustCompile(`\d+`)
 	hexNoiseRe   = regexp.MustCompile(`[0-9a-f]{8,}`)
+	hexLetterRe  = regexp.MustCompile(`[a-f]`)
 	allDigitsRe  = regexp.MustCompile(`^\d+$`)
 	listingNoPtn = "{}\r"
 )
@@ -155,6 +157,8 @@ func parseLs(lines []string) (hdr, anom []string, groups []listingGroup, normal 
 		}
 		cls := "file"
 		switch {
+		case p[0] == 'd' && p[4:] == "------":
+			cls = "private-dir"
 		case strings.HasPrefix(r.name, "."):
 			cls = "hidden"
 		case p[0] == 'd':
@@ -163,13 +167,24 @@ func parseLs(lines []string) (hdr, anom []string, groups []listingGroup, normal 
 		byClass[cls] = append(byClass[cls], r.name)
 		normal++
 	}
-	for _, cls := range []string{"dir", "hidden", "file"} {
+	for _, cls := range []string{"dir", "private-dir", "hidden", "file"} {
 		if names := byClass[cls]; len(names) > 0 {
 			groups = append(groups, listingGroup{cls, len(names), compressNames(names)})
 		}
 	}
 	ok = true
 	return
+}
+
+// isHashName reports a name with an 8+ hex run that contains a letter; pure
+// digit runs (dates such as backup_20240101.tar) are listed, not counted.
+func isHashName(n string) bool {
+	for _, m := range hexNoiseRe.FindAllString(n, -1) {
+		if hexLetterRe.MatchString(m) {
+			return true
+		}
+	}
+	return false
 }
 
 func modal(m map[string]int) string {
@@ -195,8 +210,13 @@ func compressNames(names []string) string {
 	hashed := map[string]int{}
 	var hashOrder, raw []string
 	for _, n := range names {
-		if hexNoiseRe.MatchString(n) {
-			t := hexNoiseRe.ReplaceAllString(n, "<hex>")
+		if isHashName(n) {
+			t := hexNoiseRe.ReplaceAllStringFunc(n, func(m string) string {
+				if hexLetterRe.MatchString(m) {
+					return "<hex>"
+				}
+				return m
+			})
 			if hashed[t] == 0 {
 				hashOrder = append(hashOrder, t)
 			}
@@ -246,6 +266,9 @@ func compressNames(names []string) string {
 			}
 			i = j + 1
 		}
+		if len(parts) > listingMaxParts {
+			parts = append(parts[:listingMaxParts], fmt.Sprintf("+%d more", len(parts)-listingMaxParts))
+		}
 		out = append(out, fmt.Sprintf("%s{%s}%s", k.pre, strings.Join(parts, ","), k.suf))
 	}
 	out = append(out, raw...)
@@ -267,7 +290,7 @@ func parsePS(lines []string) (hdr, anom []string, groups []listingGroup, normal 
 	var rows []psRow
 	for _, l := range lines[1:] {
 		f := fieldsN(l, 11)
-		if len(f) != 11 || !allDigitsRe.MatchString(f[1]) || !psStatRe.MatchString(f[7]) {
+		if len(f) != 11 || strings.HasPrefix(f[0], "[") || !allDigitsRe.MatchString(f[1]) || !psStatRe.MatchString(f[7]) {
 			return
 		}
 		cpu, e1 := strconv.ParseFloat(f[2], 64)
@@ -310,7 +333,7 @@ func parsePS(lines []string) (hdr, anom []string, groups []listingGroup, normal 
 			anom = append(anom, r.raw)
 			continue
 		case size[cls[i]] <= 3:
-			k, v = gk{true, r.user + " small"}, capRow(r.pid+" "+r.cmd)
+			k, v = gk{true, "[" + r.user + ": few-row commands]"}, capRow(r.pid+" "+r.cmd)
 		default:
 			k, v = gk{false, capRow(cls[i])}, r.pid
 		}

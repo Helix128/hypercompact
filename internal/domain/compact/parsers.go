@@ -12,7 +12,7 @@ import (
 )
 
 func compactEnough(original, view string) bool {
-	return len(view)+512 <= len(original) && len(view)*5 <= len(original)*4
+	return strings.Contains(view, "recover: ") && len(view)+512 <= len(original) && len(view)*5 <= len(original)*4
 }
 
 func Compact(kind, original, id, recoverCmd string) string {
@@ -703,7 +703,26 @@ func uniqueKeyLines(omitted, head, tail []string) string {
 	return out.String()
 }
 
+// foldGeneric never returns a changed view without a recover pointer: blank/CR
+// collapses that carry none get one appended, and the original wins if that is
+// not smaller.
 func foldGeneric(original, id, recoverCmd string) string {
+	view := foldGenericRaw(original, id, recoverCmd)
+	if view == original || strings.Contains(view, "recover: "+recoverCmd+" "+id) {
+		return view
+	}
+	view += fmt.Sprintf("[hypercompact: collapsed blank/progress lines; recover: %s %s]\n", recoverCmd, id)
+	if len(view) >= len(original) {
+		return original
+	}
+	return view
+}
+
+// protectedRow matches ps state rows (Z/D/T/X) and unhealthy kubectl pod
+// statuses that must stay verbatim wherever the generic fold runs.
+var protectedRow = regexp.MustCompile(`^\S+\s+\d+\s+\d+(?:\.\d+)?\s+\d+(?:\.\d+)?\s+\d+\s+\d+\s+\S+\s+[ZDTX]\S*\s|\s(?:CrashLoopBackOff|Error|Evicted|ImagePullBackOff|ErrImagePull|OOMKilled|CreateContainerConfigError)\s`)
+
+func foldGenericRaw(original, id, recoverCmd string) string {
 	lines := strings.SplitAfter(original, "\n")
 	if len(lines) > 0 && lines[len(lines)-1] == "" {
 		lines = lines[:len(lines)-1]
@@ -725,7 +744,7 @@ func foldGeneric(original, id, recoverCmd string) string {
 			p1Changed = true
 		}
 		cleaned[i] = cl
-		diag[i] = hasDiagnostic(cl) || compilerLoc.MatchString(cl)
+		diag[i] = hasDiagnostic(cl) || compilerLoc.MatchString(cl) || protectedRow.MatchString(cl)
 		tmpl[i] = lineTemplate(cl)
 	}
 
@@ -782,6 +801,9 @@ func foldGeneric(original, id, recoverCmd string) string {
 	best := original
 	if p1Changed && p1.Len() < len(best) {
 		best = p1.String()
+	}
+	if blk := foldDiagBlocks(original, id, recoverCmd); len(blk) < len(best) {
+		best = blk
 	}
 	if compactEnough(original, best) {
 		return best
