@@ -60,18 +60,34 @@ type callToolResult struct {
 
 // ServeStdio runs a newline-delimited JSON-RPC 2.0 MCP server exposing skills and optionally workspace evidence.
 func ServeStdio(ctx context.Context, in io.Reader, out io.Writer, svc SkillService, evidence OriginalReader) error {
-	scanner := bufio.NewScanner(in)
-	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+	rd := bufio.NewReaderSize(in, 64*1024)
 	enc := json.NewEncoder(out)
 
-	for scanner.Scan() {
+	for {
+		raw, tooLong, rerr := readLine(rd, maxLineBytes)
+		if rerr != nil && len(raw) == 0 && !tooLong {
+			if rerr == io.EOF {
+				return nil
+			}
+			return rerr
+		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		default:
 		}
+		if tooLong {
+			if err := enc.Encode(rpcResponse{
+				JSONRPC: "2.0",
+				ID:      json.RawMessage("null"),
+				Error:   &rpcError{Code: -32600, Message: "invalid request: line too long"},
+			}); err != nil {
+				return err
+			}
+			continue
+		}
 
-		line := strings.TrimSpace(scanner.Text())
+		line := strings.TrimSpace(string(raw))
 		if line == "" {
 			continue
 		}
@@ -96,7 +112,27 @@ func ServeStdio(ctx context.Context, in io.Reader, out io.Writer, svc SkillServi
 			return err
 		}
 	}
-	return scanner.Err()
+}
+
+const maxLineBytes = 4 * 1024 * 1024
+
+// readLine reads one newline-terminated line. A line over max bytes is drained
+// and reported as tooLong so the caller can reply and keep serving.
+func readLine(r *bufio.Reader, max int) (line []byte, tooLong bool, err error) {
+	for {
+		chunk, e := r.ReadSlice('\n')
+		if !tooLong {
+			if len(line)+len(chunk) > max {
+				tooLong, line = true, nil
+			} else {
+				line = append(line, chunk...)
+			}
+		}
+		if e == bufio.ErrBufferFull {
+			continue
+		}
+		return line, tooLong, e
+	}
 }
 
 func handleRequest(req rpcRequest, svc SkillService, evidence OriginalReader) rpcResponse {
