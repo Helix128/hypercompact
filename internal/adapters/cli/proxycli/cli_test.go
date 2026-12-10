@@ -139,3 +139,11 @@ func TestReportStdin(t *testing.T) {
 		t.Fatal("expected size error")
 	}
 }
+
+func TestReportRejectsMalformedStdin(t *testing.T) {
+	t.Setenv("HC_CODEX_SESSION", "")
+	var out bytes.Buffer
+	if err := Run(context.Background(), []string{"report"}, strings.NewReader("not json"), &out); err == nil {
+		t.Fatalf("expected error, out %q", out.String())
+	}
+}

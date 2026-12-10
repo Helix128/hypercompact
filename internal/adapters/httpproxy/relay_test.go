@@ -352,3 +352,34 @@ func TestRelayStripsConnectionNominatedHeaders(t *testing.T) {
 		t.Fatalf("headers: %v", got)
 	}
 }
+
+func TestRelayRejectsHugeChunkedBody(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, err := io.Copy(io.Discard, r.Body); err == nil {
+			t.Error("upstream received a complete oversized body")
+		}
+	}))
+	defer up.Close()
+	relay := newTestRelay(t, up.URL)
+	pr, pw := io.Pipe()
+	go func() {
+		buf := make([]byte, 1<<20)
+		for i := 0; i <= maxRequestBytes>>20; i++ {
+			if _, err := pw.Write(buf); err != nil {
+				return
+			}
+		}
+		pw.Close()
+	}()
+	req, _ := http.NewRequest("POST", relay.BaseURL()+"/responses", pr) // unknown length => chunked
+	req.Header.Set("Authorization", "Bearer "+relay.LocalToken())
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	pr.CloseWithError(io.EOF)
+	if res.StatusCode != http.StatusRequestEntityTooLarge {
+		t.Fatalf("want 413, got %d", res.StatusCode)
+	}
+}

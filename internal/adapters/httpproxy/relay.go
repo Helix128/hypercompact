@@ -307,6 +307,11 @@ func (r *Relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		if req.Context().Err() != nil {
 			return
 		}
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			writeJSONError(w, http.StatusRequestEntityTooLarge, "body_too_large", "request body too large")
+			return
+		}
 		writeJSONError(w, http.StatusBadGateway, "upstream_unreachable", "upstream request failed")
 		return
 	}

@@ -629,3 +629,31 @@ func TestExecExitNoteIgnoresLiteralRecoveryText(t *testing.T) {
 		t.Fatalf("literal output must pass through without exit note, got %q", got)
 	}
 }
+
+func TestUpdateRejectsInsecureURLs(t *testing.T) {
+	for _, tc := range []struct {
+		env, url string
+		ok       bool
+	}{
+		{"HYPERCOMPACT_BASE_URL", "http://example.com/r", false},
+		{"HYPERCOMPACT_RELEASES_API_URL", "http://example.com/r", false},
+		{"HYPERCOMPACT_BASE_URL", "ftp://localhost/r", false},
+		{"HYPERCOMPACT_BASE_URL", "http://127.0.0.1:1/r", true},
+		{"HYPERCOMPACT_BASE_URL", "http://localhost:1/r", true},
+		{"HYPERCOMPACT_RELEASES_API_URL", "http://[::1]:1/r", true},
+	} {
+		t.Run(tc.env+"="+tc.url, func(t *testing.T) {
+			t.Setenv(tc.env, tc.url)
+			err := checkSecureURL(tc.env, tc.url)
+			if (err == nil) != tc.ok {
+				t.Fatalf("err = %v, ok want %v", err, tc.ok)
+			}
+			if !tc.ok {
+				var out bytes.Buffer
+				if err := updateCmd(context.Background(), []string{"--dry-run", "--version", "v1.0.0", "--dir", t.TempDir()}, &out, &out); err == nil {
+					t.Fatal("updateCmd accepted insecure URL")
+				}
+			}
+		})
+	}
+}

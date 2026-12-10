@@ -200,6 +200,7 @@ func checkRoot(root string) (string, error) {
 	}
 	return p, nil
 }
+
 // lockWait bounds how long a session opener retries a busy lock, so parallel
 // hook calls serialize instead of failing. cleanup never waits.
 const lockWait = 2 * time.Second

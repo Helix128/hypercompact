@@ -6,6 +6,8 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -60,8 +62,14 @@ func updateCmd(ctx context.Context, args []string, out, errOut io.Writer) error 
 		}
 		*dir = filepath.Dir(executable)
 	}
-	source := release.NewGitHub(updateEnv("HYPERCOMPACT_RELEASES_API_URL", "https://api.github.com/repos/Helix128/hypercompact/releases"))
+	apiURL := updateEnv("HYPERCOMPACT_RELEASES_API_URL", "https://api.github.com/repos/Helix128/hypercompact/releases")
 	baseURL := updateEnv("HYPERCOMPACT_BASE_URL", "https://github.com/Helix128/hypercompact/releases")
+	for name, u := range map[string]string{"HYPERCOMPACT_RELEASES_API_URL": apiURL, "HYPERCOMPACT_BASE_URL": baseURL} {
+		if err := checkSecureURL(name, u); err != nil {
+			return err
+		}
+	}
+	source := release.NewGitHub(apiURL)
 	plan, err := update.Resolve(ctx, source, channel, *version, baseURL, runtime.GOOS, runtime.GOARCH)
 	if err != nil {
 		return err
@@ -84,4 +92,21 @@ func updateEnv(name, fallback string) string {
 		return value
 	}
 	return fallback
+}
+
+// checkSecureURL requires https; plain http is allowed only for loopback hosts.
+func checkSecureURL(name, raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return fmt.Errorf("%s: invalid URL %q", name, raw)
+	}
+	if u.Scheme == "https" {
+		return nil
+	}
+	if u.Scheme == "http" {
+		if h := u.Hostname(); h == "localhost" || (net.ParseIP(h) != nil && net.ParseIP(h).IsLoopback()) {
+			return nil
+		}
+	}
+	return fmt.Errorf("%s must use https (http only allowed for loopback): %q", name, raw)
 }

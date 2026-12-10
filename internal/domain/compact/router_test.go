@@ -109,3 +109,10 @@ func TestRouterChargesCacheReadsAndWrites(t *testing.T) {
 		}
 	}
 }
+
+func TestCandidatesLonePipeNoPanic(t *testing.T) {
+	Candidates("auto", "|\n\n\n\n\n0", "id", "")
+	if _, ok := splitPipeRow("|"); ok {
+		t.Fatal("lone pipe is not a row")
+	}
+}

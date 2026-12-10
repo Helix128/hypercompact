@@ -25,11 +25,5 @@ jobs:
         run: go test -race ./...
       - name: Python tests
         run: python3 -m unittest discover -s tests
-      # TODO: gofmt gate is advisory (continue-on-error) because
-      # internal/application/proxy/coordinator_test.go,
-      # internal/domain/compact/parsers.go and
-      # internal/domain/trajectory/pressure.go are not gofmt-clean yet.
-      # Format them, then delete continue-on-error to make this a hard gate.
-      - name: gofmt (advisory until files are formatted)
-        continue-on-error: true
+      - name: gofmt
         run: test -z "$(gofmt -l cmd internal tests skills)"

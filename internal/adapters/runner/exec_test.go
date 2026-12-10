@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
@@ -128,11 +129,19 @@ func TestExecForwardsStdin(t *testing.T) {
 func TestExecForwardsSIGTERM(t *testing.T) {
 	t.Setenv("HC_HOOKS_STATE_DIR", t.TempDir())
 	done := make(chan error, 1)
+	ready := filepath.Join(t.TempDir(), "ready")
 	go func() {
-		_, err := ExecReport([]string{"--agent", "claude", "--session", "s", "--call-id", "c", "--", "sleep", "20"}, &bytes.Buffer{}, &bytes.Buffer{})
+		_, err := ExecReport([]string{"--agent", "claude", "--session", "s", "--call-id", "c", "--shell", "--", "touch " + ready + "; exec sleep 20"}, &bytes.Buffer{}, &bytes.Buffer{})
 		done <- err
 	}()
-	time.Sleep(500 * time.Millisecond)
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if _, err := os.Stat(ready); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("child never became ready")
+		}
+	}
 	syscall.Kill(os.Getpid(), syscall.SIGTERM)
 	select {
 	case err := <-done:

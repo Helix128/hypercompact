@@ -436,6 +436,9 @@ func reportCmd(args []string, in io.Reader, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if parsed.ResponseID == "" && parsed.Model == "" && parsed.Status == "" && !parsed.UsagePresent {
+		return errors.New("input is not a Responses API response")
+	}
 	return json.NewEncoder(out).Encode(map[string]any{
 		"provider":      "openai_responses",
 		"response_id":   parsed.ResponseID,

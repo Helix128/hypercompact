@@ -1,9 +1,11 @@
 package proxy
 
 import (
+	"fmt"
 	"math"
 	"testing"
 
+	"hypercompact/internal/domain/compact"
 	"hypercompact/internal/domain/session"
 )
 
@@ -11,19 +13,19 @@ type stubStore struct {
 	stats session.Stats
 }
 
-func (s *stubStore) HasTransformed() bool                            { return false }
-func (s *stubStore) VerifyPersisted() error                          { return nil }
-func (s *stubStore) Views() (map[string]string, error)               { return nil, nil }
-func (s *stubStore) KnownCalls() (map[string]string, error)          { return nil, nil }
-func (s *stubStore) Project(id, original string) (string, error)     { return original, nil }
+func (s *stubStore) HasTransformed() bool                                        { return false }
+func (s *stubStore) VerifyPersisted() error                                      { return nil }
+func (s *stubStore) Views() (map[string]string, error)                           { return nil, nil }
+func (s *stubStore) KnownCalls() (map[string]string, error)                      { return nil, nil }
+func (s *stubStore) Project(id, original string) (string, error)                 { return original, nil }
 func (s *stubStore) ProjectBatch(m map[string]string) (map[string]string, error) { return m, nil }
-func (s *stubStore) HasDecision(string) (bool, error)                { return false, nil }
-func (s *stubStore) CheckHistory([]string, string, string) error     { return nil }
-func (s *stubStore) AdvanceHistory([]string, string, string) error   { return nil }
-func (s *stubStore) RememberCompactedWindow([]string) error          { return nil }
-func (s *stubStore) RememberBoundary(string, []string) error         { return nil }
-func (s *stubStore) RecordCalls(map[string]string) error             { return nil }
-func (s *stubStore) UpdateStats(update func(*session.Stats)) error   { update(&s.stats); return nil }
+func (s *stubStore) HasDecision(string) (bool, error)                            { return false, nil }
+func (s *stubStore) CheckHistory([]string, string, string) error                 { return nil }
+func (s *stubStore) AdvanceHistory([]string, string, string) error               { return nil }
+func (s *stubStore) RememberCompactedWindow([]string) error                      { return nil }
+func (s *stubStore) RememberBoundary(string, []string) error                     { return nil }
+func (s *stubStore) RecordCalls(map[string]string) error                         { return nil }
+func (s *stubStore) UpdateStats(update func(*session.Stats)) error               { update(&s.stats); return nil }
 
 func i64(v int64) *int64 { return &v }
 
@@ -83,11 +85,11 @@ type stubCodec struct {
 	info RequestInfo
 }
 
-func (c *stubCodec) ValidateJSON([]byte) error                     { return nil }
-func (c *stubCodec) Inspect([]byte) (RequestInfo, error)           { return c.info, nil }
+func (c *stubCodec) ValidateJSON([]byte) error                             { return nil }
+func (c *stubCodec) Inspect([]byte) (RequestInfo, error)                   { return c.info, nil }
 func (c *stubCodec) Prepare(b []byte, _ map[string]string) ([]byte, error) { return b, nil }
-func (c *stubCodec) Prefix([]byte) ([]string, error)               { return []string{"h1"}, nil }
-func (c *stubCodec) PolicyDigest([]byte) (string, error)           { return "pol", nil }
+func (c *stubCodec) Prefix([]byte) ([]string, error)                       { return []string{"h1"}, nil }
+func (c *stubCodec) PolicyDigest([]byte) (string, error)                   { return "pol", nil }
 
 func TestRecordResponsePrefixBelowFloorWarnings(t *testing.T) {
 	store := &stubStore{}
@@ -190,5 +192,37 @@ func TestUnmeasuredNeverNegative(t *testing.T) {
 	coord.RecordResponse(false, usageResp(2000, 0, ""))
 	if store.stats.Unmeasured < 0 {
 		t.Fatalf("Unmeasured went negative: %d", store.stats.Unmeasured)
+	}
+}
+
+type manyCodec struct {
+	Codec
+	ids []string
+}
+
+func (c *manyCodec) Inspect([]byte) (RequestInfo, error) {
+	r := make([]Result, len(c.ids))
+	for i, id := range c.ids {
+		r[i] = Result{CallID: id, EligibleShell: true, Body: "x"}
+	}
+	return RequestInfo{Results: r}, nil
+}
+
+func TestObserveSeenResetsAtCap(t *testing.T) {
+	store := &stubStore{}
+	c := NewWithRouter(store, nil, "observe", "m", false, compact.CostPolicy{})
+	ids := make([]string, maxObserveSeen)
+	for i := range ids {
+		ids[i] = fmt.Sprint("c", i)
+	}
+	c.codec = &manyCodec{ids: ids}
+	c.PrepareOutbound(false, nil)
+	if len(c.observeSeen) != maxObserveSeen || store.stats.EligibleOutputs != maxObserveSeen {
+		t.Fatalf("seen %d eligible %d", len(c.observeSeen), store.stats.EligibleOutputs)
+	}
+	c.codec = &manyCodec{ids: []string{"new"}}
+	c.PrepareOutbound(false, nil)
+	if len(c.observeSeen) != 1 || !c.observeSeen["new"] {
+		t.Fatalf("map not reset: %d entries", len(c.observeSeen))
 	}
 }
