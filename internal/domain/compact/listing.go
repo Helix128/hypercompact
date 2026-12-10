@@ -281,44 +281,49 @@ func parsePS(lines []string) (hdr, anom []string, groups []listingGroup, normal 
 	if len(rows) == 0 {
 		return
 	}
-	// Class = user + full command with digit runs normalised (no truncation, no
-	// argument cut), so a differing path or argument never hides in a bulk group.
-	// Classes of <= 3 rows print each row's full command verbatim.
+	// Class = user + full command, digits intact (no truncation, no argument cut,
+	// no normalisation), so a differing user, path or argument never hides in a
+	// bulk group. Classes of <= 3 rows print each row's command verbatim; larger
+	// classes print their command once (capped) with the PID list. Every distinct
+	// command therefore appears in the view; if that is not compact enough,
+	// foldListing returns ok=false and the generic fold runs unchanged.
 	cls := make([]string, len(rows))
 	size := map[string]int{}
 	for i, r := range rows {
 		if !r.anom {
 			normal++
-			cls[i] = r.user + " " + strings.ToValidUTF8(digitRunRe.ReplaceAllString(r.cmd, "#"), "")
+			cls[i] = r.user + " " + r.cmd
 			size[cls[i]]++
 		}
 	}
-	fragmented := len(size)*5 > normal // class derivation too fragmented: bulk by user only
-	var keys []string
-	byKey := map[string][]string{}
-	add := func(k, v string) {
+	type gk struct {
+		small bool
+		key   string
+	}
+	var keys []gk
+	byKey := map[gk][]string{}
+	for i, r := range rows {
+		var k gk
+		var v string
+		switch {
+		case r.anom:
+			anom = append(anom, r.raw)
+			continue
+		case size[cls[i]] <= 3:
+			k, v = gk{true, r.user + " small"}, capRow(r.pid+" "+r.cmd)
+		default:
+			k, v = gk{false, capRow(cls[i])}, r.pid
+		}
 		if _, seen := byKey[k]; !seen {
 			keys = append(keys, k)
 		}
 		byKey[k] = append(byKey[k], v)
 	}
-	for i, r := range rows {
-		switch {
-		case r.anom:
-			anom = append(anom, r.raw)
-		case size[cls[i]] <= 3:
-			add(r.user+" small", capRow(r.pid+" "+r.cmd))
-		case fragmented:
-			add(r.user, r.pid)
-		default:
-			add(cls[i], r.pid)
-		}
-	}
 	for _, k := range keys {
-		if strings.HasSuffix(k, " small") {
-			groups = append(groups, listingGroup{k, len(byKey[k]), strings.Join(byKey[k], "; ")})
+		if k.small {
+			groups = append(groups, listingGroup{k.key, len(byKey[k]), strings.Join(byKey[k], "; ")})
 		} else {
-			groups = append(groups, listingGroup{k, len(byKey[k]), "PIDs " + strings.Join(byKey[k], " ")})
+			groups = append(groups, listingGroup{k.key, len(byKey[k]), "PIDs " + strings.Join(byKey[k], " ")})
 		}
 	}
 	ok = true

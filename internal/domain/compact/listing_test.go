@@ -146,7 +146,7 @@ func TestListingPS(t *testing.T) {
 		}
 		r := float64(len(view)) / float64(len(text))
 		t.Logf("RATIO ps %d: %d -> %d  %.3f (generic fold before: %.3f)", n, len(text), len(view), r, float64(len(foldAuto2(text)))/float64(len(text)))
-		if r > 0.2 {
+		if r > 0.3 {
 			t.Errorf("ps %d: ratio %.3f", n, r)
 		}
 		checkRecoverable(t, "ps", "auto", text, view)
@@ -373,5 +373,99 @@ func TestListingLsIsolatedPredicates(t *testing.T) {
 		if !ok || !strings.Contains(view, row+"\n") {
 			t.Errorf("%s: row not kept verbatim (ok=%v):\n%s", name, ok, view)
 		}
+	}
+}
+
+func psView(t *testing.T, text string) string {
+	t.Helper()
+	view, ok := foldListing(text, fuzzID, defaultRecoverCmd)
+	if !ok {
+		t.Fatalf("not folded")
+	}
+	return view
+}
+
+func TestListingPSArgsAfterDoubleDashVisible(t *testing.T) {
+	good := "/usr/bin/agent --serve --config /etc/agent.yml"
+	evil := good + " --evil http://evil.example/x"
+	text := psBulk(200, good) + psRowF("app", 999, 0.1, 0.4, "Ss", evil) + "\n"
+	if view := psView(t, text); !strings.Contains(view, "--evil http://evil.example/x") {
+		t.Errorf("args after -- hidden:\n%s", view)
+	}
+}
+
+func TestListingPSUserDifferenceVisible(t *testing.T) {
+	cmd := "/usr/sbin/cron -f"
+	var b strings.Builder
+	b.WriteString(psHdr)
+	for i := 0; i < 150; i++ {
+		b.WriteString(psRowF("root", 100+i, 0.1, 0.4, "Ss", cmd) + "\n")
+	}
+	for i := 0; i < 5; i++ { // >3 rows so the user shows in a bulk key, not a small row
+		b.WriteString(psRowF("mallory", 900+i, 0.1, 0.4, "Ss", cmd) + "\n")
+	}
+	view := psView(t, b.String())
+	if !strings.Contains(view, "# mallory "+cmd+" (5)") || !strings.Contains(view, "# root "+cmd+" (150)") {
+		t.Errorf("user not separated:\n%s", view)
+	}
+}
+
+func TestListingPSDigitOnlyDifferenceVisible(t *testing.T) {
+	var b strings.Builder
+	b.WriteString(psHdr)
+	pid := 100
+	for _, port := range []string{"8080", "9090"} {
+		for i := 0; i < 100; i++ {
+			b.WriteString(psRowF("app", pid, 0.1, 0.4, "Ss", "/usr/bin/srv --port "+port) + "\n")
+			pid++
+		}
+	}
+	b.WriteString(psRowF("app", 5000, 0.1, 0.4, "Ss", "/usr/bin/srv --port 4444") + "\n")
+	view := psView(t, b.String())
+	for _, p := range []string{"8080", "9090", "4444"} {
+		if !strings.Contains(view, "--port "+p) {
+			t.Errorf("--port %s not visible:\n%s", p, view)
+		}
+	}
+}
+
+func TestListingPSFragmentedKeepsCommands(t *testing.T) {
+	var b strings.Builder
+	b.WriteString(psHdr)
+	pid := 100
+	for f := 0; f < 60; f++ {
+		for i := 0; i < 4; i++ {
+			b.WriteString(psRowF("app", pid, 0.1, 0.4, "Ss", fmt.Sprintf("/opt/svc%d/run --id %d", f, f)) + "\n")
+			pid++
+		}
+	}
+	for i := 0; i < 4; i++ {
+		b.WriteString(psRowF("app", pid, 0.1, 0.4, "Ss", "/tmp/.x/miner --pool evil.example:3333") + "\n")
+		pid++
+	}
+	text := b.String()
+	view, ok := foldListing(text, fuzzID, defaultRecoverCmd)
+	if !ok {
+		if got := Compact("auto", text, fuzzID, defaultRecoverCmd); got != foldAuto2(text) {
+			t.Errorf("fallback differs from generic fold")
+		}
+		return
+	}
+	if !strings.Contains(view, "/tmp/.x/miner --pool evil.example:3333") {
+		t.Errorf("miner hidden:\n%s", view)
+	}
+	for f := 0; f < 60; f++ {
+		if !strings.Contains(view, fmt.Sprintf("/opt/svc%d/run --id %d", f, f)) {
+			t.Fatalf("family %d command hidden", f)
+		}
+	}
+}
+
+// Non-anomalous ps commands are <= listingCmdLong, so the 400 B cap on verbatim
+// small-class rows is a backstop; assert it directly on the row shape used there.
+func TestListingPSSmallRowCap(t *testing.T) {
+	row := capRow("1234 " + strings.Repeat("b", 600))
+	if len(row) > listingRowCap+len(" [...]") || !strings.HasSuffix(row, " [...]") || strings.Contains(row, strings.Repeat("b", listingRowCap)) {
+		t.Errorf("capRow: %d bytes", len(row))
 	}
 }
