@@ -185,6 +185,8 @@ Measured locally across 4 fixture scenarios (`needle-10k-cargo-test`, `compiler-
 
 ### Why `hc-current` scores 0.50 success in the local matrix
 
+Note: `success_rate` and `semantic_success_rate` are heuristic proxies (literal or part-wise substring presence in the text the model would see). They do not measure real task success; no model runs the tasks.
+
 Reproduced offline with the repository's `hypercomp` (then named `hc-hooks`; no model calls): the two failing scenarios match the archived `bytes_after` exactly (`4,672` and `2,593`). `success` in `tests/router_matrix_eval.py` requires every fact and every entity to appear as a literal substring of the text the model would see, and recovery runs only when a scenario defines a `query` that is missing from the view.
 
 - `compiler-diagnostics` (entity recall 0.5): the grep-hit codec hoists the path into a `# root: src/generated/diagnostics/` header and a `## compiler_fixture.rs` heading, so the literal `src/generated/diagnostics/compiler_fixture.rs` no longer appears.

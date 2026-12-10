@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from router_matrix_eval import (
     ARMS,
+    METRIC_NOTES,
     REQUIRED_METRICS,
     compute_arm_metrics,
     estimate_cost_usd,
@@ -94,6 +95,7 @@ class RouterMatrixEvalTest(unittest.TestCase):
         metrics = compute_arm_metrics(records, model="gpt-5.4")
         self.assertEqual(set(metrics.keys()), set(REQUIRED_METRICS))
         self.assertEqual(metrics["success_rate"], 0.5)
+        self.assertIn("proxy", METRIC_NOTES["success_rate"])
         self.assertEqual(metrics["input_tokens"], 1500)
         self.assertEqual(metrics["output_tokens"], 30)
         self.assertEqual(metrics["cached_input_tokens"], 300)

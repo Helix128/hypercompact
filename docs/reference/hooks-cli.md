@@ -67,6 +67,8 @@ The parser folds repeated progress and passing test logs, groups search hits by 
 
 ### Opt-in cost-aware router (`--router` / `HC_ROUTER=1`)
 
+The router and its `CostPolicy` apply only when hooks run with the router enabled (`--router` or `HC_ROUTER=1`); without it, `PreCompact`/`PostCompact` emit no `Checkpoint` manifest and folds come only from the legacy path. The `ast` fold kind (Go declaration skeleton) is not selected by the hooks by default: the Claude hook and `exec` paths only pass the kinds `failing-test`, `persistent`, `search`, `web` and `mcp` (or empty for auto-detection), and the auto-detection fold does not choose `ast`.
+
 By default, `hypercomp` uses only the legacy folds. Pass `--router` to `hypercomp handle` or `hypercomp exec`, or set `HC_ROUTER=1`, to enable the cost-aware router.
 
 When enabled, the router evaluates candidate views, including the versioned `codec/v1/*` codecs (`codec/v1/table-schema`, `codec/v1/search-grouped`, `codec/v1/mixed-tests`, `codec/v1/path-prefix` and `codec/v1/diagnostics-columnar`), using `CostPolicy` and `VerifyProtectedInvariants`. It falls back to `literal` if any invariant fails or the token savings are too small. On `PreCompact` and `PostCompact` lifecycle events, it also emits an anchored `Checkpoint` manifest (`User Intent`, `Hard Constraints`, `Verified Decisions`, `Artifact Manifest`, `Negative Evidence`, `Next Step`) coordinated with `PlanPressureAndCheckpoint`. See [context router status](../architecture/context-router.md) for readiness and gated live-provider benchmarks.
