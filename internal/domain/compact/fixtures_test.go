@@ -135,16 +135,17 @@ func TestRealGrepStillGrouped(t *testing.T) {
 	}
 }
 
-// Collapsing similar lines must keep file names, PIDs and pod names visible.
+// Listing views keep PIDs and dense file-name ranges visible and the restarted
+// pod verbatim; normal pod names are count-only (see listing_test.go).
 func TestSimilarCollapseKeepsUniqueIdentifiers(t *testing.T) {
 	cases := []struct {
 		name, text string
 		keys       func(i int) []string
 		n          int
 	}{
-		{"ls", fxLsLa(300), func(i int) []string { return []string{fmt.Sprintf("report_%03d_final.csv", i)} }, 300},
-		{"ps", fxPS(150), func(i int) []string { return []string{fmt.Sprintf("worker-%d", i), fmt.Sprint(1000 + i*7)} }, 150},
-		{"pods", fxPods(120), func(i int) []string { return []string{fmt.Sprintf("api-%08x-x%dk%d", 0xabc12345+i*977, i%7, i%9)} }, 120},
+		{"ls", fxLsLa(300), func(i int) []string { return nil }, 300},
+		{"ps", fxPS(150), func(i int) []string { return []string{fmt.Sprint(1000 + i*7)} }, 150},
+		{"pods", fxPods(120), func(i int) []string { return nil }, 120},
 	}
 	for _, c := range cases {
 		out := Compact("auto", c.text, fuzzID, "")
@@ -158,8 +159,8 @@ func TestSimilarCollapseKeepsUniqueIdentifiers(t *testing.T) {
 				}
 			}
 		}
-		if !strings.Contains(out, "omitted") || !recoverPtr.MatchString(out) {
-			t.Errorf("%s: missing omitted marker/pointer", c.name)
+		if !strings.Contains(out, "grouped") || !recoverPtr.MatchString(out) {
+			t.Errorf("%s: missing grouped marker/pointer", c.name)
 		}
 	}
 }
