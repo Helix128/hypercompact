@@ -281,38 +281,45 @@ func parsePS(lines []string) (hdr, anom []string, groups []listingGroup, normal 
 	if len(rows) == 0 {
 		return
 	}
+	// Class = user + full command with digit runs normalised (no truncation, no
+	// argument cut), so a differing path or argument never hides in a bulk group.
+	// Classes of <= 3 rows print each row's full command verbatim.
+	cls := make([]string, len(rows))
+	size := map[string]int{}
+	for i, r := range rows {
+		if !r.anom {
+			normal++
+			cls[i] = r.user + " " + strings.ToValidUTF8(digitRunRe.ReplaceAllString(r.cmd, "#"), "")
+			size[cls[i]]++
+		}
+	}
+	fragmented := len(size)*5 > normal // class derivation too fragmented: bulk by user only
 	var keys []string
 	byKey := map[string][]string{}
-	for _, r := range rows {
-		if r.anom {
-			anom = append(anom, r.raw)
-			continue
-		}
-		normal++
-		c, _, _ := strings.Cut(r.cmd, " --")
-		c = strings.ToValidUTF8(digitRunRe.ReplaceAllString(c, "#"), "")
-		if len(c) > 40 {
-			c = strings.ToValidUTF8(c[:40], "")
-		}
-		k := r.user + " " + c
+	add := func(k, v string) {
 		if _, seen := byKey[k]; !seen {
 			keys = append(keys, k)
 		}
-		byKey[k] = append(byKey[k], r.pid)
+		byKey[k] = append(byKey[k], v)
 	}
-	if len(keys)*5 > normal { // class derivation too fragmented: group by user only
-		keys, byKey = nil, map[string][]string{}
-		for _, r := range rows {
-			if !r.anom {
-				if _, seen := byKey[r.user]; !seen {
-					keys = append(keys, r.user)
-				}
-				byKey[r.user] = append(byKey[r.user], r.pid)
-			}
+	for i, r := range rows {
+		switch {
+		case r.anom:
+			anom = append(anom, r.raw)
+		case size[cls[i]] <= 3:
+			add(r.user+" small", capRow(r.pid+" "+r.cmd))
+		case fragmented:
+			add(r.user, r.pid)
+		default:
+			add(cls[i], r.pid)
 		}
 	}
 	for _, k := range keys {
-		groups = append(groups, listingGroup{k, len(byKey[k]), "PIDs " + strings.Join(byKey[k], " ")})
+		if strings.HasSuffix(k, " small") {
+			groups = append(groups, listingGroup{k, len(byKey[k]), strings.Join(byKey[k], "; ")})
+		} else {
+			groups = append(groups, listingGroup{k, len(byKey[k]), "PIDs " + strings.Join(byKey[k], " ")})
+		}
 	}
 	ok = true
 	return
