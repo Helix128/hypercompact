@@ -93,9 +93,9 @@ func PlanPressureAndCheckpoint(turns []Turn, policy PressurePolicy) PressurePlan
 	}
 
 	return PressurePlan{
-		BudgetResult:       res,
-		Checkpoint:         cp,
-		RenderedCheckpoint: cp.Render(),
+		BudgetResult:          res,
+		Checkpoint:            cp,
+		RenderedCheckpoint:    cp.Render(),
 		NeedsNativeCompaction: needsNative,
 		RecommendedAction:     action,
 		ProviderMetrics: ProviderPrefixMetrics{

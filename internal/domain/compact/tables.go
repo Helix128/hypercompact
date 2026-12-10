@@ -203,7 +203,7 @@ func markdownTableView(original, pointer string) (string, bool) {
 
 func splitPipeRow(line string) ([]string, bool) {
 	trimmed := strings.TrimSpace(line)
-	if !strings.HasPrefix(trimmed, "|") || !strings.HasSuffix(trimmed, "|") {
+	if !strings.HasPrefix(trimmed, "|") || !strings.HasSuffix(trimmed, "|") || len(trimmed) < 2 {
 		return nil, false
 	}
 	inner := trimmed[1 : len(trimmed)-1]
