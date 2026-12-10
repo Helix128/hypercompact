@@ -13,6 +13,8 @@ var fuzzKinds = []string{"", "auto", "mcp", "structured", "search", "web", "fail
 
 var recoverPtr = regexp.MustCompile(`recover: hypercomp show ([0-9a-f]+)`)
 
+var recoverAny = regexp.MustCompile(`recover: hypercomp show ([0-9a-f]+)(?: --lines ([0-9]+:[0-9]+))?`)
+
 func repeatLines(f string, n int) string {
 	var b strings.Builder
 	for i := 0; i < n; i++ {
@@ -39,28 +41,69 @@ func fuzzSeeds() []string {
 		strings.Repeat(cargoProgress, 100),
 		"npm warn deprecated inflight: no longer supported\nadded 300 packages\n",
 		"\xff\xfe invalid utf8 \x00\n",
+		fxTimestampLog(60), fxLsLa(40), fxPS(30), fxPods(30), fxGoErrorNames(20), fxGCC(15),
 	}
 }
 
-// checkRecoverable asserts the view is the original or carries a pointer to a
-// store entry that returns the original byte-exact.
+// splitKeep mirrors the line model of SliceLines: newline-terminated lines
+// plus a trailing partial line, no empty tail.
+func splitKeep(s string) []string {
+	lines := strings.SplitAfter(s, "\n")
+	if len(lines) > 0 && lines[len(lines)-1] == "" {
+		lines = lines[:len(lines)-1]
+	}
+	return lines
+}
+
+// recoverFromStore follows a pointer the way `hypercomp show <id> [--lines a:b]`
+// does: resolve the id in the store, then slice with SliceLines.
+func recoverFromStore(store map[string]string, id, lines string) (string, error) {
+	text, ok := store[id]
+	if !ok {
+		return "", fmt.Errorf("unknown id %q", id)
+	}
+	if lines == "" {
+		return text, nil
+	}
+	return SliceLines(text, lines)
+}
+
+// checkRecoverable asserts the view is the original or carries pointers that
+// the real recovery path resolves byte-exact: the bare pointer returns the
+// full original and every `--lines a:b` pointer returns exactly those lines.
 func checkRecoverable(t *testing.T, what, kind, original, view string) {
 	t.Helper()
 	if view == original {
 		return
 	}
 	store := map[string]string{fuzzID: original}
-	m := recoverPtr.FindStringSubmatch(view)
-	if m == nil {
+	ptrs := recoverAny.FindAllStringSubmatch(view, -1)
+	if len(ptrs) == 0 {
 		t.Fatalf("%s kind=%q: folded view has no recover pointer\noriginal=%q\nview=%q", what, kind, original, view)
 	}
-	if got := store[m[1]]; got != original {
-		t.Fatalf("%s kind=%q: pointer %q does not resolve to original", what, kind, m[1])
+	all := splitKeep(original)
+	for _, m := range ptrs {
+		if m[1] != fuzzID {
+			t.Fatalf("%s kind=%q: pointer id %q != stored id %q", what, kind, m[1], fuzzID)
+		}
+		got, err := recoverFromStore(store, m[1], m[2])
+		if err != nil {
+			t.Fatalf("%s kind=%q: recover %q failed: %v\nview=%q", what, kind, m[0], err, view)
+		}
+		want := original
+		if m[2] != "" {
+			var a, b int
+			fmt.Sscanf(m[2], "%d:%d", &a, &b)
+			want = strings.Join(all[a-1:b], "")
+		}
+		if got != want {
+			t.Fatalf("%s kind=%q: recover %q = %q, want %q", what, kind, m[0], got, want)
+		}
 	}
-	// Line-range recovery must agree with the stored original.
-	if n := strings.Count(original, "\n"); n > 0 {
-		if got, err := SliceLines(original, fmt.Sprintf("1:%d", n)); err != nil || !strings.HasPrefix(original, got) {
-			t.Fatalf("%s: SliceLines(1:%d) = %q, %v", what, n, got, err)
+	// Whole-range recovery, trailing partial line included, must equal the original.
+	if n := len(all); n > 0 {
+		if got, err := SliceLines(original, fmt.Sprintf("1:%d", n)); err != nil || got != original {
+			t.Fatalf("%s: SliceLines(1:%d) = %q, %v; want full original %q", what, n, got, err, original)
 		}
 	}
 }
@@ -117,5 +160,19 @@ func TestFoldSeedProperties(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestCheckRecoverableCatchesBadPointers(t *testing.T) {
+	orig := "a\nb\nc\npartial"
+	if _, err := recoverFromStore(map[string]string{fuzzID: orig}, "deadbeef", ""); err == nil {
+		t.Fatal("unknown id must fail")
+	}
+	got, err := recoverFromStore(map[string]string{fuzzID: orig}, fuzzID, "3:4")
+	if err != nil || got != "c\npartial" {
+		t.Fatalf("trailing partial line slice = %q, %v", got, err)
+	}
+	if _, err := recoverFromStore(map[string]string{fuzzID: orig}, fuzzID, "1:5"); err == nil {
+		t.Fatal("out-of-range slice must fail")
 	}
 }

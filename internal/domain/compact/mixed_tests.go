@@ -23,12 +23,10 @@ func isSkipOrDiagnostic(line string) bool {
 }
 
 func isMixedPassingLine(line string) bool {
-	if isSkipOrDiagnostic(line) {
-		return false
+	if pytestLine.MatchString(line) || cargoPassLine.MatchString(line) {
+		return true
 	}
-	return pytestLine.MatchString(line) ||
-		cargoPassLine.MatchString(line) ||
-		jsTestLine.MatchString(line)
+	return !isSkipOrDiagnostic(line) && jsTestLine.MatchString(line)
 }
 
 func goMixedPassEnd(lines []string, start int) int {
@@ -36,8 +34,7 @@ func goMixedPassEnd(lines []string, start int) int {
 	for i+1 < len(lines) {
 		mRun := goRunLine.FindStringSubmatch(lines[i])
 		mPass := goPassLine.FindStringSubmatch(lines[i+1])
-		if mRun == nil || mPass == nil || mRun[1] != mPass[1] ||
-			isSkipOrDiagnostic(lines[i]) || isSkipOrDiagnostic(lines[i+1]) {
+		if mRun == nil || mPass == nil || mRun[1] != mPass[1] {
 			break
 		}
 		i += 2

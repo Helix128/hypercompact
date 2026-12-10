@@ -192,6 +192,41 @@ Reproduced offline with the repository's `hc-hooks` (no model calls): the two fa
 
 Both views keep the information and a `hc-hooks show <id>` recovery reference. So the 0.50 reflects surface-form changes in a lossless re-encoding, and no data was lost. The `index` and `progressive` arms inherit it because they reuse the same view. The harness was too strict, so `tests/router_matrix_eval.py` now also records `semantic_entity_recall` and `semantic_success` per scenario record (entities may be split into parts that must all appear) and exposes `semantic_success_rate`. The archived [router-local-matrix.json](router-local-matrix.json) was regenerated offline on the current build (tiktoken 0.12.0, `o200k_base`, zero paid calls): strict `success_rate` stays at 0.50 for `hc-current`, `index`, and `progressive` (0.75 for both routers, 1.00 for `native` and `caveman`), while `semantic_success_rate` is 1.00 for every arm. `hc-current` input is now 2,911 tokens, down from 2,953, because of the shorter fold marker.
 
+## Fold ratio and fidelity after the T008 fold fixes (offline, synthetic)
+
+Byte ratio is after/before (lower is better), default non-router path, from `go test -run TestRatioReport -v ./internal/domain/compact` (fixtures in `internal/domain/compact/fixtures_test.go`). The `failing-test` kind is what the hooks use for any non-zero exit.
+
+| Fixture | Kind | Before | After |
+|---|---|---:|---:|
+| 400-line timestamped log + 1 ERROR (22.8 KB) | failing-test (exit != 0) | 1.000 | 0.018 |
+| same log | auto (exit 0) | 0.758 (mis-routed to grep fold) | 0.018 |
+| 150 `go test -v` pass pairs, names with `Error`/`Failover` | failing-test | 1.000 | 0.030 |
+| 150 `go test -v` pass pairs, same names | auto | 0.283 | 0.283 (names list kept by design) |
+| `ls -la`, 300 files | auto | 0.020 (file names dropped) | 0.380 (all file names kept) |
+| `ps aux`, 150 rows | auto | 0.041 (PIDs, worker names dropped) | 0.354 (all kept) |
+| `kubectl get pods`, 120 rows | auto | 0.061 (pod names dropped) | 0.424 (all kept) |
+| gcc/tsc error flood, Go panic dump (exit != 0) | failing-test | 1.000 | 1.000 (every diagnostic line kept; see below) |
+
+The ratio rise on `ls`/`ps`/`kubectl` is deliberate: unique identifiers (file names, PIDs, pod names, hashes) now stay visible instead of requiring a `hypercomp show --lines` round trip. Timestamps and short counters are not treated as identifiers, so logs still collapse to about 0.02. If the identifier list would cost more than half of the omitted bytes it is dropped and the lines stay recoverable through the pointer.
+
+### hooks_bench before/after (offline, `tests/hooks_bench.py`, local binaries, no model calls)
+
+Merge-base `071776c` vs HEAD. After the T008 identifier-listing change, `uniqueKeyLines` skips high-cardinality noise tokens (`0x...` addresses, hex-valued `key=<8+ hex>` tokens, uuids). Before this follow-up the generic-log case listed every `addr=0x...` token (422 -> 3,590 B).
+
+| Case (claude/codex rows) | Merge-base after_bytes | HEAD after_bytes |
+|---|---:|---:|
+| generic-log | 422 | 422 |
+| all other 29 rows (cargo, go-tests, pytest, vitest, rg, find, gh-json, generic-huge, git-diff, failing-test, mcp-json, ...) | unchanged | unchanged (identical per case) |
+| **aggregate** | **79,260 (64.29% reduction)** | **79,260 (64.29% reduction)** |
+
+All 31 rows recover byte-exact; controls untouched. `hooks_bench.py` has no `ls`/`ps`/`kubectl` case, so it does not show the trade-off below.
+
+**Trade-off, stated plainly (pending a user decision):** to keep identifiers visible, `ls -la`, `ps aux` and `kubectl get pods` outputs grew on purpose by about 19x, 8.6x and 7x respectively (ratios in the table above: 0.020 -> 0.380, 0.041 -> 0.354, 0.061 -> 0.424). This costs bytes in exchange for fewer `hypercomp show --lines` round trips; whether to keep it is a user decision.
+
+A pure single-file or multi-file `file:line:col: error:` flood now uses the lossless columnar diagnostics view on the default path (about 0.8 or better when the file path is long). Mixed compiler output (a trailing `make: ***` line, tsc `(l,c)` form, rustc two-line form) is not matched yet, so those stay at 1.000.
+
+`python3 tests/fidelity_eval.py <hypercomp>`: 4/4 before and after, identical sizes (literals 7197 -> 430 B, negations 6961 -> 376 B, exit_codes 6479 -> 291 B, recovery ok), so no recall regression.
+
 ## Where each approach wins
 
 In long multi-turn sessions, Hypercompact had the lowest cost in all three noisy scenarios (`debug-fix-retest` at `$0.0531`, `omitted-line-recovery` at `$0.0442`, and `multi-tool-triage` at `$0.0562`). The fold happens before the model reads the huge log, and `hc-hooks show` recovers line 210 of a 21.7 KB log without re-running `cargo`. Total estimated cost fell 40.7% (`$0.1980` hooks + skill vs. `$0.3339` native). That beats Caveman's `$0.2436` (hooks) and `$0.2803` (hooks + skill), and Hypercompact also wrote the fewest output tokens (`2,491` vs. `2,673`).

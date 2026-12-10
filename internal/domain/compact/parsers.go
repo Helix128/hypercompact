@@ -61,6 +61,9 @@ func foldAuto(original, id, recoverCmd string) string {
 			return cand
 		}
 	}
+	if cand := foldDiagnostics(original, id, recoverCmd); compactEnough(original, cand) {
+		return cand
+	}
 	if cand := foldSearch(original, id, recoverCmd); compactEnough(original, cand) {
 		return cand
 	}
@@ -70,16 +73,30 @@ func foldAuto(original, id, recoverCmd string) string {
 	return original
 }
 
+// foldDiagnostics applies the lossless columnar compiler-diagnostics view on
+// the default (non-router) path; it returns original when the output is not
+// purely file:line:col diagnostics.
+func foldDiagnostics(original, id, recoverCmd string) string {
+	if cand, ok := diagnosticsColumnarView(original, fmt.Sprintf("[recover: %s %s]\n", recoverCmd, id), true); ok {
+		return cand
+	}
+	return original
+}
+
 var (
-	goRunLine  = regexp.MustCompile(`^=== RUN   ([^\s]+)\n$`)
-	goPassLine = regexp.MustCompile(`^--- PASS: ([^\s]+) \([0-9.]+s\)\n$`)
-	goOkPkg    = regexp.MustCompile(`^ok\s+\S+`)
-	pytestLine = regexp.MustCompile(`^([^\s]+::[^\s]+) PASSED(?:\s+\[[0-9 %]+\])?\n$`)
-	pytestSum  = regexp.MustCompile(`^=+ .*[1-9][0-9]* passed.* in [0-9.]+s =+\n?$`)
+	goRunLine     = regexp.MustCompile(`^=== RUN   ([^\s]+)\n$`)
+	goPassLine    = regexp.MustCompile(`^--- PASS: ([^\s]+) \([0-9.]+s\)\n$`)
+	goOkPkg       = regexp.MustCompile(`^ok\s+\S+`)
+	pytestLine    = regexp.MustCompile(`^([^\s]+::[^\s]+) PASSED(?:\s+\[[0-9 %]+\])?\n$`)
+	pytestSum     = regexp.MustCompile(`^=+ .*[1-9][0-9]* passed.* in [0-9.]+s =+\n?$`)
 	jsTestLine    = regexp.MustCompile(`^\s*(?:✓|PASS)\s+(.+?)(?:\s+\([0-9]+(?:\.[0-9]+)?\s*(?:ms|s)\))?\n$`)
 	cargoPassLine = regexp.MustCompile(`^test [^\s]+ \.\.\. ok\n$`)
 	dockerStep    = regexp.MustCompile(`^#\d+ \[\d+/\d+\] `)
 )
+
+// compilerLoc marks file:line:col: messages (e.g. `undefined: foo`) that carry no
+// diagnostic keyword but are still compiler diagnostics.
+var compilerLoc = regexp.MustCompile(`^[^\s:]+:\d+:\d+: `)
 
 func hasDiagnostic(line string) bool {
 	low := strings.ToLower(line)
@@ -365,6 +382,22 @@ var (
 	grepPathHit = regexp.MustCompile(`^([^\s:][^:]*/[^\s:]*):(.*)$`)
 )
 
+// logStamp matches a leading ISO date or HH:MM clock, which grepHitLine would
+// otherwise read as "<path>:<line>:" in timestamped logs.
+var logStamp = regexp.MustCompile(`^(?:\d{4}-\d\d-\d\d|\d{1,2}$)`)
+
+// grepMatch splits a grep hit into path and rest, rejecting timestamp prefixes.
+func grepMatch(line string) []string {
+	m := grepHitLine.FindStringSubmatch(line)
+	if m == nil {
+		m = grepPathHit.FindStringSubmatch(line)
+	}
+	if m != nil && logStamp.MatchString(m[1]) {
+		return nil
+	}
+	return m
+}
+
 func commonDirPrefix(paths []string) string {
 	if len(paths) == 0 {
 		return ""
@@ -413,10 +446,7 @@ func foldSearch(original, id, recoverCmd string) string {
 		if line == "" {
 			continue
 		}
-		m := grepHitLine.FindStringSubmatch(line)
-		if m == nil {
-			m = grepPathHit.FindStringSubmatch(line)
-		}
+		m := grepMatch(line)
 		if m == nil {
 			allGrep = false
 			break
@@ -616,6 +646,60 @@ func lineTemplate(line string) string {
 	return b.String()
 }
 
+var (
+	stampTok = regexp.MustCompile(`^(?:\d{4}-\d\d-\d\d|\d{1,2}:\d\d)`)
+	hasAlpha = regexp.MustCompile(`[A-Za-z]`)
+	pidTok   = regexp.MustCompile(`^\d{4,7}$`)
+	// noiseTok matches high-cardinality tokens (hex addresses, long hex ids,
+	// hashes, uuids) that differ on nearly every line and are not worth listing.
+	noiseTok = regexp.MustCompile(`(?i)0x[0-9a-f]+|(?:^|[=:])[0-9a-f]{8,}$|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
+)
+
+// uniqueKeyLines lists, per omitted line, the identifier-like tokens (file
+// names, pod names, PIDs, hashes) that occur in no other line of the run, so a
+// similar-line collapse does not erase them. Timestamps, short counters and
+// hex/hash/uuid noise tokens are not listed. If the list would cost more than half of the omitted bytes
+// it is dropped and the lines stay recoverable only through the pointer.
+func uniqueKeyLines(omitted, head, tail []string) string {
+	count := map[string]int{}
+	fields := make([][]string, len(omitted))
+	omittedBytes := 0
+	for i, l := range omitted {
+		omittedBytes += len(l)
+		fields[i] = strings.Fields(l)
+		seen := map[string]bool{}
+		for _, f := range fields[i] {
+			if !seen[f] {
+				seen[f] = true
+				count[f]++
+			}
+		}
+	}
+	for _, ls := range [][]string{head, tail} {
+		for _, l := range ls {
+			for _, f := range strings.Fields(l) {
+				count[f] += 2 // visible already; never list as a unique key
+			}
+		}
+	}
+	var out strings.Builder
+	for _, fs := range fields {
+		var keys []string
+		for _, f := range fs {
+			if count[f] == 1 && !stampTok.MatchString(f) && !noiseTok.MatchString(f) && (hasAlpha.MatchString(f) || pidTok.MatchString(f)) {
+				keys = append(keys, f)
+			}
+		}
+		if len(keys) > 0 {
+			out.WriteString("~ " + strings.Join(keys, " ") + "\n")
+		}
+	}
+	if out.Len()*2 > omittedBytes {
+		return ""
+	}
+	return out.String()
+}
+
 func foldGeneric(original, id, recoverCmd string) string {
 	lines := strings.SplitAfter(original, "\n")
 	if len(lines) > 0 && lines[len(lines)-1] == "" {
@@ -638,7 +722,7 @@ func foldGeneric(original, id, recoverCmd string) string {
 			p1Changed = true
 		}
 		cleaned[i] = cl
-		diag[i] = hasDiagnostic(cl)
+		diag[i] = hasDiagnostic(cl) || compilerLoc.MatchString(cl)
 		tmpl[i] = lineTemplate(cl)
 	}
 
@@ -680,6 +764,7 @@ func foldGeneric(original, id, recoverCmd string) string {
 				p1.WriteString(cleaned[i+1])
 				fmt.Fprintf(&p1, "[hypercompact: omitted %d similar lines, original lines %d-%d; recover: %s %s --lines %d:%d]\n",
 					k-i-4, i+3, k-2, recoverCmd, id, i+3, k-2)
+				p1.WriteString(uniqueKeyLines(cleaned[i+2:k-2], cleaned[i:i+2], cleaned[k-2:k]))
 				p1.WriteString(cleaned[k-2])
 				p1.WriteString(cleaned[k-1])
 				i = k
@@ -751,12 +836,13 @@ func foldGeneric(original, id, recoverCmd string) string {
 }
 
 func isPassingTestLine(line string) bool {
+	if pytestLine.MatchString(line) || cargoPassLine.MatchString(line) {
+		return true
+	}
 	if hasDiagnostic(line) {
 		return false
 	}
-	return pytestLine.MatchString(line) ||
-		cargoPassLine.MatchString(line) ||
-		jsTestLine.MatchString(line) ||
+	return jsTestLine.MatchString(line) ||
 		isBenignProgressLine(line)
 }
 
@@ -765,7 +851,9 @@ func goTestPairEnd(lines []string, start int) int {
 	for i+1 < len(lines) {
 		mRun := goRunLine.FindStringSubmatch(lines[i])
 		mPass := goPassLine.FindStringSubmatch(lines[i+1])
-		if mRun == nil || mPass == nil || mRun[1] != mPass[1] || hasDiagnostic(lines[i]) || hasDiagnostic(lines[i+1]) {
+		if mRun == nil || mPass == nil || mRun[1] != mPass[1] {
+			// The exact RUN/PASS forms prove the status; words in the test
+			// name (TestErrorPath, TestFailover) are not diagnostics.
 			break
 		}
 		i += 2
@@ -808,8 +896,16 @@ func foldFailingTests(original, id, recoverCmd string) string {
 		i++
 	}
 	view := b.String()
-	if !compactEnough(original, view) {
-		return original
+	if compactEnough(original, view) {
+		return view
 	}
-	return view
+	// A non-zero exit is routed here for every command, not only test runs, so
+	// fall back to the general fold. It keeps every diagnostic line verbatim.
+	if cand := foldDiagnostics(original, id, recoverCmd); compactEnough(original, cand) {
+		return cand
+	}
+	if cand := foldGeneric(original, id, recoverCmd); compactEnough(original, cand) {
+		return cand
+	}
+	return original
 }
