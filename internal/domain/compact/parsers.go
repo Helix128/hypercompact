@@ -52,6 +52,9 @@ func Compact(kind, original, id, recoverCmd string) string {
 }
 
 func foldAuto(original, id, recoverCmd string) string {
+	if view, ok := foldListing(original, id, recoverCmd); ok {
+		return view
+	}
 	if cand := foldWithRecover(original, id, recoverCmd); compactEnough(original, cand) {
 		return cand
 	}

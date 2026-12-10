@@ -202,12 +202,12 @@ Byte ratio is after/before (lower is better), default non-router path, from `go 
 | same log | auto (exit 0) | 0.758 (mis-routed to grep fold) | 0.018 |
 | 150 `go test -v` pass pairs, names with `Error`/`Failover` | failing-test | 1.000 | 0.030 |
 | 150 `go test -v` pass pairs, same names | auto | 0.283 | 0.283 (names list kept by design) |
-| `ls -la`, 300 files | auto | 0.020 (file names dropped) | 0.380 (all file names kept) |
-| `ps aux`, 150 rows | auto | 0.041 (PIDs, worker names dropped) | 0.354 (all kept) |
-| `kubectl get pods`, 120 rows | auto | 0.061 (pod names dropped) | 0.424 (all kept) |
+| `ls -la`, 300 files | auto | 0.020 (file names dropped) | 0.380 (all file names kept); 0.008 with the T019 listing fold |
+| `ps aux`, 150 rows | auto | 0.041 (PIDs, worker names dropped) | 0.354 (all kept); 0.073 with the T019 listing fold |
+| `kubectl get pods`, 120 rows | auto | 0.061 (pod names dropped) | 0.424 (all kept); 0.041 with the T019 listing fold |
 | gcc/tsc error flood, Go panic dump (exit != 0) | failing-test | 1.000 | 1.000 (every diagnostic line kept; see below) |
 
-The ratio rise on `ls`/`ps`/`kubectl` is deliberate: unique identifiers (file names, PIDs, pod names, hashes) now stay visible instead of requiring a `hypercomp show --lines` round trip. Timestamps and short counters are not treated as identifiers, so logs still collapse to about 0.02. If the identifier list would cost more than half of the omitted bytes it is dropped and the lines stay recoverable through the pointer.
+The ratio rise on `ls`/`ps`/`kubectl` in the T008 column was deliberate (superseded for these three formats by the T019 listing fold below): unique identifiers (file names, PIDs, pod names, hashes) now stay visible instead of requiring a `hypercomp show --lines` round trip. Timestamps and short counters are not treated as identifiers, so logs still collapse to about 0.02. If the identifier list would cost more than half of the omitted bytes it is dropped and the lines stay recoverable through the pointer.
 
 ### hooks_bench before/after (offline, `tests/hooks_bench.py`, local binaries, no model calls)
 
@@ -219,9 +219,20 @@ Merge-base `071776c` vs HEAD. After the T008 identifier-listing change, `uniqueK
 | all other 29 rows (cargo, go-tests, pytest, vitest, rg, find, gh-json, generic-huge, git-diff, failing-test, mcp-json, ...) | unchanged | unchanged (identical per case) |
 | **aggregate** | **79,260 (64.29% reduction)** | **79,260 (64.29% reduction)** |
 
-All 31 rows recover byte-exact; controls untouched. `hooks_bench.py` has no `ls`/`ps`/`kubectl` case, so it does not show the trade-off below.
+All 31 rows recover byte-exact; controls untouched. `hooks_bench.py` has no `ls`/`ps`/`kubectl` case; see the T019 paragraph below.
 
-**Trade-off, stated plainly (pending a user decision):** to keep identifiers visible, `ls -la`, `ps aux` and `kubectl get pods` outputs grew on purpose by about 19x, 8.6x and 7x respectively (ratios in the table above: 0.020 -> 0.380, 0.041 -> 0.354, 0.061 -> 0.424). This costs bytes in exchange for fewer `hypercomp show --lines` round trips; whether to keep it is a user decision.
+**`ls -l` / `ps aux` / `kubectl get pods` (T019, resolves the earlier identifier-listing trade-off).** Listing the identifiers of every row grew these outputs 7-19x and, on realistic mixed output, the generic similar-line fold still dropped the rows that matter (T018: `ps` kept 0 of 5 anomalies, `kubectl` 2 of 9). A detector-gated pre-fold now handles exactly these three formats (strict header/row shape; `ls -lh`, `ps -ef`, `-o wide`, CRLF, long-iso dates or any malformed row fall back to the generic fold unchanged). It keeps every anomaly row verbatim (cap 400 B per row), groups normal rows per class, always lists every `ps` PID (normal rows keep user, PID and the full command; a class is the user plus the full command with digits intact, never normalised, truncated or arg-cut, so a different user, path, argument or port number is always a separate class; classes of 3 or fewer rows print each `PID command` verbatim and larger classes print their command once, capped at 400 B, with the PID list; the guarantee is that every distinct user+command appears in the `ps` view, and if that many distinct commands make the view not compact enough the listing fold returns and the generic fold runs unchanged, never a view that hides commands to look small), pattern-compresses `ls` names (`report_{000..296/4}_final.csv`), counts hash-named files instead of listing them (date-like names with 8+ digit runs such as `backup_20240101.tar` count as hash-like, so they are counted, not listed), and reports pod names of healthy pods as per-class counts only. `Completed` pods form their own class and are never counted as `Running`. The original stays byte-exact recoverable through the standard `hypercomp show <id>` pointer. Offline, deterministic fixtures (`internal/domain/compact/listing_test.go`: interleaved name families, setuid/world-writable/huge/symlink files, zombie/D-state/stopped/98% CPU/400+ B command line processes, CrashLoopBackOff/Pending/ImagePullBackOff/Error/OOMKilled/Terminating pods, restarted and 1/2-ready Running pods, Completed jobs), view bytes / original bytes:
+
+| Fixture (rows) | Generic fold (before) | Listing fold (after) | Anomaly rows kept |
+|---|---:|---:|---|
+| `ls -la` mixed, 100 / 300 / 500 | 1.000 / 0.262 / 0.158 | 0.098 / 0.035 / 0.021 | 6/6 |
+| `ps aux` mixed, 100 / 250 / 500 | 1.000 / 0.328 / 0.167 | 0.272 / 0.193 / 0.171 | 5/5, all PIDs and every distinct command visible |
+| `kubectl get pods -A` mixed, 100 / 300 / 500 | 1.000 / 0.266 / 0.162 | 0.187 / 0.068 / 0.041 | 8/8 |
+| homogeneous T008 `ls -la` 300 | 0.380 | 0.008 | n/a |
+| homogeneous T008 `ps aux` 150 | 0.354 | 0.073 (measured before the digit-intact class change, not re-measured) | n/a |
+| homogeneous T008 `kubectl get pods` 120 | 0.424 | 0.041 | restarted pod kept |
+
+Keeping digits in the `ps` class makes the mixed fixture (one `python worker.py --id N` command per row group) fold less than a digit-normalised class would (0.151 / 0.094 / 0.075 before); at 500 rows the listing view (0.171) is now marginally larger than the generic fold (0.167), which hides those commands. Ratios depend on the fixture mix (these are more regular than the T018 prototype fixtures, where the same strategy measured 0.09-0.16 / 0.075-0.15 / 0.03-0.14). Normal-row columns that the view drops (`ls` dates/sizes, `ps` VSZ/RSS/START/TIME, `kubectl` AGE and the names of healthy pods) are only available through the recovery pointer. `hooks_bench.py` has no `ls`/`ps`/`kubectl` case and none of its 17 formats trigger the detectors (guarded by `TestListingDoesNotTriggerOnOtherFormats`), so no case was added there and its baseline semantics are untouched: 31 rows, aggregate `221,953` -> `79,260` bytes (64.29%), all `recovered_exact`.
 
 A pure single-file or multi-file `file:line:col: error:` flood now uses the lossless columnar diagnostics view on the default path (about 0.8 or better when the file path is long). Mixed compiler output (a trailing `make: ***` line, tsc `(l,c)` form, rustc two-line form) is not matched yet, so those stay at 1.000.
 
