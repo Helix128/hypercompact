@@ -95,3 +95,19 @@ Use kubectl rollout undo.
 		t.Fatalf("expected IsError=true for unknown tool")
 	}
 }
+
+func TestServeStdioOversizedLineKeepsServing(t *testing.T) {
+	big := strings.Repeat("x", maxLineBytes+10)
+	input := big + "\n" + `{"jsonrpc":"2.0","id":7,"method":"tools/list"}` + "\n"
+	var out bytes.Buffer
+	if err := ServeStdio(context.Background(), strings.NewReader(input), &out, stubService{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("want 2 responses, got %d: %.200s", len(lines), out.String())
+	}
+	if !strings.Contains(lines[0], `"code":-32600`) || !strings.Contains(lines[1], `"id":7`) {
+		t.Fatalf("unexpected responses: %.300s", out.String())
+	}
+}

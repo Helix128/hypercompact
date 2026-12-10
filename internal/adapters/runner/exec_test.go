@@ -120,8 +120,8 @@ func TestExecForwardsStdin(t *testing.T) {
 	os.Stdin = r
 	defer func() { os.Stdin = old }()
 	go func() { w.WriteString("piped-in"); w.Close() }()
-	var out bytes.Buffer
-	if err := Exec([]string{"--agent", "claude", "--session", "s", "--call-id", "c", "--mode", "observe", "--", "cat"}, &out, &out); err != nil || !strings.Contains(out.String(), "piped-in") {
+	var out, errOut bytes.Buffer
+	if err := Exec([]string{"--agent", "claude", "--session", "s", "--call-id", "c", "--mode", "observe", "--", "cat"}, &out, &errOut); err != nil || !strings.Contains(out.String(), "piped-in") {
 		t.Fatalf("got (%q, %v)", out.String(), err)
 	}
 }
@@ -152,4 +152,70 @@ func TestExecForwardsSIGTERM(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("wrapper did not exit after SIGTERM")
 	}
+}
+
+func TestShellPrefersSHELL(t *testing.T) {
+	t.Setenv("HC_HOOKS_STATE_DIR", t.TempDir())
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "marker")
+	fake := filepath.Join(dir, "bash")
+	script := "#!/bin/sh\necho \"$0 $*\" > " + marker + "\nexec /bin/sh \"$@\"\n"
+	if err := os.WriteFile(fake, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"--agent", "claude", "--session", "0123456789abcdef0123456789abcdef", "--call-id", "c1", "--mode", "observe", "--shell", "--", "echo hi"}
+	run := func() string {
+		var out, errOut bytes.Buffer
+		if _, err := ExecReport(args, &out, &errOut); err != nil {
+			t.Fatal(err)
+		}
+		return out.String()
+	}
+	t.Setenv("SHELL", fake)
+	if got := run(); strings.TrimSpace(got) != "hi" {
+		t.Fatalf("out = %q", got)
+	}
+	if b, err := os.ReadFile(marker); err != nil || !strings.Contains(string(b), fake+" -c") {
+		t.Fatalf("SHELL not used: marker %q err %v", b, err)
+	}
+	for _, bad := range []string{"relative/bash", "/nonexistent/bash", "/usr/bin/fish"} {
+		t.Setenv("SHELL", bad)
+		if got := shellPath(); got != "/bin/sh" {
+			t.Fatalf("SHELL=%q -> %q, want /bin/sh", bad, got)
+		}
+		if got := run(); strings.TrimSpace(got) != "hi" {
+			t.Fatalf("fallback failed: %q", got)
+		}
+	}
+}
+
+func TestExecObserveStreamsLive(t *testing.T) {
+	t.Setenv("HC_HOOKS_STATE_DIR", t.TempDir())
+	flag := filepath.Join(t.TempDir(), "seen")
+	w := &flagWriter{path: flag}
+	script := "echo first; i=0; while [ ! -f " + flag + " ] && [ $i -lt 100 ]; do sleep 0.05; i=$((i+1)); done; echo second"
+	args := []string{"--agent", "claude", "--session", "0123456789abcdef0123456789abcdef", "--call-id", "c1", "--mode", "observe", "--shell", "--", script}
+	var errOut bytes.Buffer
+	start := time.Now()
+	if _, err := ExecReport(args, w, &errOut); err != nil {
+		t.Fatal(err)
+	}
+	// Buffered output would leave the child waiting its full 5s timeout.
+	if d := time.Since(start); d > 2*time.Second || w.buf.String() != "first\nsecond\n" {
+		t.Fatalf("output not streamed live: %q after %v", w.buf.String(), d)
+	}
+}
+
+// flagWriter creates path on first write, so the child only proceeds
+// quickly if output reaches the writer while it is still running.
+type flagWriter struct {
+	path string
+	buf  bytes.Buffer
+}
+
+func (w *flagWriter) Write(p []byte) (int, error) {
+	if w.buf.Len() == 0 {
+		_ = os.WriteFile(w.path, nil, 0o600)
+	}
+	return w.buf.Write(p)
 }

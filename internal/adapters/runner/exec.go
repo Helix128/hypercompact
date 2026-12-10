@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 
@@ -34,14 +35,26 @@ func (e *ExitError) Error() string {
 	return fmt.Sprintf("exit status %d", e.Code)
 }
 
+// boundedCapture captures up to maxCaptureBytes for the fold decision.
+// When live is set, every write is also forwarded immediately.
 type boundedCapture struct {
 	buf      bytes.Buffer
 	overflow bool
+	live     bool
 	direct   io.Writer
 }
 
 func (b *boundedCapture) Write(p []byte) (int, error) {
 	if b.overflow {
+		return b.direct.Write(p)
+	}
+	if b.live {
+		if b.buf.Len()+len(p) <= maxCaptureBytes {
+			b.buf.Write(p)
+		} else {
+			b.overflow = true
+			b.buf.Reset()
+		}
 		return b.direct.Write(p)
 	}
 	if b.buf.Len()+len(p) <= maxCaptureBytes {
@@ -73,7 +86,7 @@ func ExecReport(args []string, stdout, stderr io.Writer) (folded bool, err error
 	callID := f.String("call-id", "", "tool call ID")
 	mode := f.String("mode", "compact", "observe or compact")
 	mergeStderr := f.Bool("merge-stderr", false, "merge stderr into stdout")
-	useShell := f.Bool("shell", false, "execute command via /bin/sh -c")
+	useShell := f.Bool("shell", false, "execute command via $SHELL -c (POSIX-style shells only), else /bin/sh -c")
 	router := f.Bool("router", os.Getenv("HC_ROUTER") == "1", "opt into cost-aware context router (experimental)")
 	if err := f.Parse(args); err != nil {
 		return false, err
@@ -85,12 +98,16 @@ func ExecReport(args []string, stdout, stderr io.Writer) (folded bool, err error
 
 	var cmd *exec.Cmd
 	if *useShell {
-		cmd = exec.Command("/bin/sh", "-c", argv[0])
+		cmd = exec.Command(shellPath(), "-c", argv[0])
 	} else {
 		cmd = exec.Command(argv[0], argv[1:]...)
 	}
 	cmd.Stdin = os.Stdin
-	capOut := &boundedCapture{direct: stdout}
+	// Streaming tradeoff: a fold replaces the whole output after the command
+	// exits, so compact mode must withhold output (up to maxCaptureBytes) until
+	// then. Observe mode never rewrites output, so it streams live while still
+	// capturing for session bookkeeping.
+	capOut := &boundedCapture{direct: stdout, live: *mode == "observe"}
 	cmd.Stdout = capOut
 	if *mergeStderr {
 		cmd.Stderr = capOut
@@ -155,7 +172,10 @@ func ExecReport(args []string, stdout, stderr io.Writer) (folded bool, err error
 		}
 	}
 
-	if _, err := io.WriteString(stdout, presented); err != nil {
+	if capOut.live {
+		// Already streamed verbatim.
+		presented = original
+	} else if _, err := io.WriteString(stdout, presented); err != nil {
 		return false, err
 	}
 	folded = presented != original
@@ -163,6 +183,24 @@ func ExecReport(args []string, stdout, stderr io.Writer) (folded bool, err error
 		return folded, &ExitError{Code: exitCode, Err: runErr}
 	}
 	return folded, nil
+}
+
+// shellPath returns $SHELL when it is an absolute, executable POSIX-style
+// shell (so -c semantics match sh), else /bin/sh.
+func shellPath() string {
+	sh := os.Getenv("SHELL")
+	if !filepath.IsAbs(sh) {
+		return "/bin/sh"
+	}
+	switch filepath.Base(sh) {
+	case "sh", "bash", "dash", "zsh", "ksh", "mksh", "ash":
+	default:
+		return "/bin/sh"
+	}
+	if st, err := os.Stat(sh); err != nil || st.IsDir() || st.Mode().Perm()&0o111 == 0 {
+		return "/bin/sh"
+	}
+	return sh
 }
 
 // startError maps a failed start to shell-style codes: 127 not found, 126 not executable.
