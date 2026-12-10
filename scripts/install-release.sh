@@ -26,7 +26,10 @@ done
 detect_os() {
     case "$(uname -s)" in
         Linux) printf '%s\n' 'linux' ;;
-        Darwin) printf '%s\n' 'darwin' ;;
+        Darwin)
+            printf 'macOS is not supported yet: releases are Linux-only until 1.0\n' >&2
+            return 1
+            ;;
         *)
             printf 'Unsupported OS: %s\n' "$(uname -s)" >&2
             return 1

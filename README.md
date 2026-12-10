@@ -8,7 +8,7 @@ Test runs, build logs, search hits, and web pages are mostly noise. Hypercompact
 
 <h2 id="install-and-launch"><img alt="Install and launch" src="docs/assets/headings/h2-install-and-launch.svg" height="44"></h2>
 
-Install the latest stable build from [GitHub Releases](https://github.com/Helix128/hypercompact/releases):
+Releases are Linux-only (amd64 and arm64) until 1.0. Install the latest stable build from [GitHub Releases](https://github.com/Helix128/hypercompact/releases):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/Helix128/hypercompact/main/scripts/install-release.sh | sh

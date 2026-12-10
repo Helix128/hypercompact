@@ -69,8 +69,6 @@ jobs:
         include:
           - {runner: ubuntu-24.04, goos: linux, goarch: amd64}
           - {runner: ubuntu-24.04-arm, goos: linux, goarch: arm64}
-          - {runner: macos-15-intel, goos: darwin, goarch: amd64}
-          - {runner: macos-15, goos: darwin, goarch: arm64}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     steps:
@@ -157,7 +155,7 @@ jobs:
         working-directory: dist
         run: |
           set -euo pipefail
-          archives=(hypercompact_{darwin,linux}_{amd64,arm64}.tar.gz)
+          archives=(hypercompact_linux_{amd64,arm64}.tar.gz)
           sha256sum "${archives[@]}" > checksums.txt
 
       - name: Sign checksums
@@ -180,7 +178,7 @@ jobs:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           set -euo pipefail
-          assets=(dist/hypercompact_{darwin,linux}_{amd64,arm64}.tar.gz dist/checksums.txt dist/checksums.txt.sig)
+          assets=(dist/hypercompact_linux_{amd64,arm64}.tar.gz dist/checksums.txt dist/checksums.txt.sig)
           if [[ "$CHANNEL" == nightly ]]; then
             if [[ "$(gh release view "$VERSION" --json isDraft --jq .isDraft 2>/dev/null)" == false ]]; then
               exit 0
