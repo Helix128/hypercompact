@@ -261,7 +261,7 @@ class HypercompUpdateTests(unittest.TestCase):
             tmp_path = Path(tmp)
             serve_dir = tmp_path / "www"
             nightly = f"nightly-{'a' * 40}"
-            dl_dir = serve_dir / (f"download/{nightly}" if channel == "nightly" else "latest/download")
+            dl_dir = serve_dir / (f"download/{nightly}" if channel == "nightly" else "download/v1.0.0")
             dl_dir.mkdir(parents=True)
             (serve_dir / "releases.json").write_text(json.dumps([
                 {"tag_name": "v1.0.0", "prerelease": False, "draft": False},

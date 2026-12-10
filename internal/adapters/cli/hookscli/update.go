@@ -55,12 +55,12 @@ func updateCmd(ctx context.Context, args []string, out, errOut io.Writer) error 
 	if conflict {
 		return invalid()
 	}
+	name := "hypercomp"
 	if *dir == "" {
-		executable, err := os.Executable()
-		if err != nil {
+		var err error
+		if *dir, name, err = selfTarget(os.Executable); err != nil {
 			return err
 		}
-		*dir = filepath.Dir(executable)
 	}
 	apiURL := updateEnv("HYPERCOMPACT_RELEASES_API_URL", "https://api.github.com/repos/Helix128/hypercompact/releases")
 	baseURL := updateEnv("HYPERCOMPACT_BASE_URL", "https://github.com/Helix128/hypercompact/releases")
@@ -79,7 +79,7 @@ func updateCmd(ctx context.Context, args []string, out, errOut io.Writer) error 
 		return err
 	}
 	if err := update.Apply(ctx, source, plan, func(bundle update.Bundle) error {
-		return release.Install(*dir, bundle)
+		return release.InstallAs(*dir, name, bundle)
 	}); err != nil {
 		return err
 	}
@@ -109,4 +109,17 @@ func checkSecureURL(name, raw string) error {
 		}
 	}
 	return fmt.Errorf("%s must use https (http only allowed for loopback): %q", name, raw)
+}
+
+// selfTarget returns the directory and file name of the real running binary,
+// following symlinks so a renamed or linked binary updates itself.
+func selfTarget(executable func() (string, error)) (dir, name string, err error) {
+	path, err := executable()
+	if err != nil {
+		return "", "", err
+	}
+	if path, err = filepath.EvalSymlinks(path); err != nil {
+		return "", "", err
+	}
+	return filepath.Dir(path), filepath.Base(path), nil
 }
