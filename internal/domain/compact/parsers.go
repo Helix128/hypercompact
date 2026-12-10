@@ -84,11 +84,11 @@ func foldDiagnostics(original, id, recoverCmd string) string {
 }
 
 var (
-	goRunLine  = regexp.MustCompile(`^=== RUN   ([^\s]+)\n$`)
-	goPassLine = regexp.MustCompile(`^--- PASS: ([^\s]+) \([0-9.]+s\)\n$`)
-	goOkPkg    = regexp.MustCompile(`^ok\s+\S+`)
-	pytestLine = regexp.MustCompile(`^([^\s]+::[^\s]+) PASSED(?:\s+\[[0-9 %]+\])?\n$`)
-	pytestSum  = regexp.MustCompile(`^=+ .*[1-9][0-9]* passed.* in [0-9.]+s =+\n?$`)
+	goRunLine     = regexp.MustCompile(`^=== RUN   ([^\s]+)\n$`)
+	goPassLine    = regexp.MustCompile(`^--- PASS: ([^\s]+) \([0-9.]+s\)\n$`)
+	goOkPkg       = regexp.MustCompile(`^ok\s+\S+`)
+	pytestLine    = regexp.MustCompile(`^([^\s]+::[^\s]+) PASSED(?:\s+\[[0-9 %]+\])?\n$`)
+	pytestSum     = regexp.MustCompile(`^=+ .*[1-9][0-9]* passed.* in [0-9.]+s =+\n?$`)
 	jsTestLine    = regexp.MustCompile(`^\s*(?:✓|PASS)\s+(.+?)(?:\s+\([0-9]+(?:\.[0-9]+)?\s*(?:ms|s)\))?\n$`)
 	cargoPassLine = regexp.MustCompile(`^test [^\s]+ \.\.\. ok\n$`)
 	dockerStep    = regexp.MustCompile(`^#\d+ \[\d+/\d+\] `)
@@ -650,12 +650,15 @@ var (
 	stampTok = regexp.MustCompile(`^(?:\d{4}-\d\d-\d\d|\d{1,2}:\d\d)`)
 	hasAlpha = regexp.MustCompile(`[A-Za-z]`)
 	pidTok   = regexp.MustCompile(`^\d{4,7}$`)
+	// noiseTok matches high-cardinality tokens (hex addresses, long hex ids,
+	// hashes, uuids) that differ on nearly every line and are not worth listing.
+	noiseTok = regexp.MustCompile(`(?i)0x[0-9a-f]+|(?:^|[=:])[0-9a-f]{8,}$|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
 )
 
 // uniqueKeyLines lists, per omitted line, the identifier-like tokens (file
 // names, pod names, PIDs, hashes) that occur in no other line of the run, so a
-// similar-line collapse does not erase them. Timestamps and short counters are
-// not identifiers. If the list would cost more than half of the omitted bytes
+// similar-line collapse does not erase them. Timestamps, short counters and
+// hex/hash/uuid noise tokens are not listed. If the list would cost more than half of the omitted bytes
 // it is dropped and the lines stay recoverable only through the pointer.
 func uniqueKeyLines(omitted, head, tail []string) string {
 	count := map[string]int{}
@@ -683,7 +686,7 @@ func uniqueKeyLines(omitted, head, tail []string) string {
 	for _, fs := range fields {
 		var keys []string
 		for _, f := range fs {
-			if count[f] == 1 && !stampTok.MatchString(f) && (hasAlpha.MatchString(f) || pidTok.MatchString(f)) {
+			if count[f] == 1 && !stampTok.MatchString(f) && !noiseTok.MatchString(f) && (hasAlpha.MatchString(f) || pidTok.MatchString(f)) {
 				keys = append(keys, f)
 			}
 		}

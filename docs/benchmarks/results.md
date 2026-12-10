@@ -209,6 +209,20 @@ Byte ratio is after/before (lower is better), default non-router path, from `go 
 
 The ratio rise on `ls`/`ps`/`kubectl` is deliberate: unique identifiers (file names, PIDs, pod names, hashes) now stay visible instead of requiring a `hypercomp show --lines` round trip. Timestamps and short counters are not treated as identifiers, so logs still collapse to about 0.02. If the identifier list would cost more than half of the omitted bytes it is dropped and the lines stay recoverable through the pointer.
 
+### hooks_bench before/after (offline, `tests/hooks_bench.py`, local binaries, no model calls)
+
+Merge-base `071776c` vs HEAD. After the T008 identifier-listing change, `uniqueKeyLines` skips high-cardinality noise tokens (`0x...` addresses, hex-valued `key=<8+ hex>` tokens, uuids). Before this follow-up the generic-log case listed every `addr=0x...` token (422 -> 3,590 B).
+
+| Case (claude/codex rows) | Merge-base after_bytes | HEAD after_bytes |
+|---|---:|---:|
+| generic-log | 422 | 422 |
+| all other 29 rows (cargo, go-tests, pytest, vitest, rg, find, gh-json, generic-huge, git-diff, failing-test, mcp-json, ...) | unchanged | unchanged (identical per case) |
+| **aggregate** | **79,260 (64.29% reduction)** | **79,260 (64.29% reduction)** |
+
+All 31 rows recover byte-exact; controls untouched. `hooks_bench.py` has no `ls`/`ps`/`kubectl` case, so it does not show the trade-off below.
+
+**Trade-off, stated plainly (pending a user decision):** to keep identifiers visible, `ls -la`, `ps aux` and `kubectl get pods` outputs grew on purpose by about 19x, 8.6x and 7x respectively (ratios in the table above: 0.020 -> 0.380, 0.041 -> 0.354, 0.061 -> 0.424). This costs bytes in exchange for fewer `hypercomp show --lines` round trips; whether to keep it is a user decision.
+
 A pure single-file or multi-file `file:line:col: error:` flood now uses the lossless columnar diagnostics view on the default path (about 0.8 or better when the file path is long). Mixed compiler output (a trailing `make: ***` line, tsc `(l,c)` form, rustc two-line form) is not matched yet, so those stay at 1.000.
 
 `python3 tests/fidelity_eval.py <hypercomp>`: 4/4 before and after, identical sizes (literals 7197 -> 430 B, negations 6961 -> 376 B, exit_codes 6479 -> 291 B, recovery ok), so no recall regression.

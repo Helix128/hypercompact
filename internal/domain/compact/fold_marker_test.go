@@ -84,3 +84,15 @@ func TestPersistentAppliesOnlyWhenStatusViewIsUsed(t *testing.T) {
 		t.Fatal("versions and paths must keep the output's own kind and fold")
 	}
 }
+
+func TestFoldGenericDoesNotListHexAddresses(t *testing.T) {
+	var b strings.Builder
+	for i := range 180 {
+		fmt.Fprintf(&b, "[2026-12-01 10:00:%02d] worker=%d addr=0x%08x processed item %03d ok\n", i%60, i%4, i*4096, i)
+	}
+	b.WriteString("warning: generic_log_sentinel\n")
+	view := foldGeneric(b.String(), "1a2b3c4d5e6f", "hypercomp show")
+	if strings.Contains(view, "~ ") || len(view) > 1500 {
+		t.Fatalf("hex addresses must not be listed as unique keys, len=%d\n%s", len(view), view)
+	}
+}
