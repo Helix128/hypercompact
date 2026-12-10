@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"io"
 	"net/url"
-	"path"
 	"strings"
 )
 
@@ -22,6 +21,7 @@ const (
 
 type Source interface {
 	LatestNightly(context.Context) (string, error)
+	LatestStable(context.Context) (string, error)
 	Read(context.Context, string, int64) ([]byte, error)
 }
 
@@ -37,24 +37,25 @@ func Resolve(ctx context.Context, source Source, channel, version, baseURL, goos
 	if (goos != "linux" && goos != "darwin") || (goarch != "amd64" && goarch != "arm64") {
 		return Plan{}, fmt.Errorf("unsupported platform %s/%s", goos, goarch)
 	}
-	switch channel {
-	case "stable":
+	if channel == "stable" {
 		version = "latest"
-	case "nightly":
-		var err error
+	}
+	// Resolve the tag once so checksums.txt and the archive come from the same release.
+	var err error
+	switch {
+	case channel == "nightly":
 		version, err = source.LatestNightly(ctx)
-		if err != nil {
-			return Plan{}, err
-		}
+	case version == "latest":
+		version, err = source.LatestStable(ctx)
+	}
+	if err != nil {
+		return Plan{}, err
 	}
 	if version == "." || version == ".." || version == "" {
 		return Plan{}, fmt.Errorf("invalid release tag %q", version)
 	}
 	baseURL = strings.TrimRight(baseURL, "/")
 	prefix := baseURL + "/download/" + url.PathEscape(version)
-	if version == "latest" {
-		prefix = baseURL + "/latest/download"
-	}
 	archive := fmt.Sprintf("hypercompact_%s_%s.tar.gz", goos, goarch)
 	return Plan{Version: version, Archive: archive, ArchiveURL: prefix + "/" + archive, ChecksumsURL: prefix + "/checksums.txt"}, nil
 }
@@ -114,7 +115,6 @@ func unpack(archive []byte) (Bundle, error) {
 	input := &io.LimitedReader{R: stream, N: maxBundleBytes + 1}
 	reader := tar.NewReader(input)
 	var bundle Bundle
-	files := map[string]*[]byte{"hypercomp": &bundle.Binary}
 	for {
 		header, err := reader.Next()
 		if err == io.EOF {
@@ -123,17 +123,16 @@ func unpack(archive []byte) (Bundle, error) {
 		if err != nil {
 			return Bundle{}, err
 		}
-		name := path.Clean(header.Name)
-		contents, wanted := files[path.Base(name)]
-		if !wanted {
+		// Only the exact hypercomp entry is accepted (the release tars "."), so
+		// traversal, nested, absolute and symlink entries are all rejected.
+		if header.Typeflag == tar.TypeDir && (header.Name == "./" || header.Name == ".") {
 			continue
 		}
-		// Only the hypercomp binary is written to disk by the installer.
-		if path.IsAbs(name) || name == ".." || strings.HasPrefix(name, "../") ||
-			strings.Count(name, "/") > 1 || header.Typeflag != tar.TypeReg || *contents != nil || header.Size <= 0 {
+		if (header.Name != "hypercomp" && header.Name != "./hypercomp") ||
+			header.Typeflag != tar.TypeReg || bundle.Binary != nil || header.Size <= 0 {
 			return Bundle{}, fmt.Errorf("invalid archive entry %q", header.Name)
 		}
-		*contents, err = io.ReadAll(reader)
+		bundle.Binary, err = io.ReadAll(reader)
 		if err != nil {
 			return Bundle{}, err
 		}

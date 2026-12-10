@@ -15,12 +15,20 @@ import (
 )
 
 type fakeSource struct {
-	nightly    string
-	nightlyErr error
-	files      map[string][]byte
+	nightly     string
+	nightlyErr  error
+	stable      string
+	stableCalls *int
+	files       map[string][]byte
 }
 
 func (f fakeSource) LatestNightly(context.Context) (string, error) { return f.nightly, f.nightlyErr }
+func (f fakeSource) LatestStable(context.Context) (string, error) {
+	if f.stableCalls != nil {
+		*f.stableCalls++
+	}
+	return f.stable, nil
+}
 func (f fakeSource) Read(_ context.Context, u string, _ int64) ([]byte, error) {
 	b, ok := f.files[u]
 	if !ok {
@@ -74,8 +82,10 @@ func TestResolve(t *testing.T) {
 		wantVersion                    string
 		wantErr                        string
 	}{
-		{name: "stable", channel: "stable", version: "ignored", goos: "linux", goarch: "amd64",
-			wantVersion: "latest", wantArchiveURL: "https://x/rel/latest/download/hypercompact_linux_amd64.tar.gz"},
+		{name: "stable", channel: "stable", version: "ignored", goos: "linux", goarch: "amd64", src: fakeSource{stable: "v9.9.9"},
+			wantVersion: "v9.9.9", wantArchiveURL: "https://x/rel/download/v9.9.9/hypercompact_linux_amd64.tar.gz"},
+		{name: "latest version resolved to tag", version: "latest", goos: "linux", goarch: "amd64", src: fakeSource{stable: "v1.0.0"},
+			wantVersion: "v1.0.0", wantArchiveURL: "https://x/rel/download/v1.0.0/hypercompact_linux_amd64.tar.gz"},
 		{name: "nightly", channel: "nightly", goos: "darwin", goarch: "arm64", src: fakeSource{nightly: "nightly-1"},
 			wantVersion: "nightly-1", wantArchiveURL: "https://x/rel/download/nightly-1/hypercompact_darwin_arm64.tar.gz"},
 		{name: "pinned version", channel: "", version: "v1.2.3", goos: "linux", goarch: "arm64",
@@ -130,7 +140,10 @@ func TestApply(t *testing.T) {
 		}(), wantErr: "EOF"},
 	}
 	badBundles := map[string][]entry{
-		"binary missing":   {{name: "README", body: "x"}},
+		"binary missing":   {{name: "./", typ: tar.TypeDir}},
+		"extra entry":      {{name: "README", body: "x"}},
+		"nested":           {{name: "x/hypercomp", body: "x"}},
+		"nested dotdot":    {{name: "x/../hypercomp", body: "x"}},
 		"path traversal":   {{name: "../hypercomp", body: "x"}},
 		"absolute path":    {{name: "/hypercomp", body: "x"}},
 		"too deep":         {{name: "a/b/hypercomp", body: "x"}},
@@ -140,6 +153,9 @@ func TestApply(t *testing.T) {
 	}
 	bundleErr := map[string]string{"binary missing": "missing from release archive"}
 	for n, entry := range map[string]string{
+		"extra entry":      "README",
+		"nested":           "x/hypercomp",
+		"nested dotdot":    "x/../hypercomp",
 		"path traversal":   "../hypercomp",
 		"absolute path":    "/hypercomp",
 		"too deep":         "a/b/hypercomp",
@@ -203,6 +219,7 @@ func TestApplyInstallErrorAndCancel(t *testing.T) {
 type httpSource struct{ c *http.Client }
 
 func (httpSource) LatestNightly(context.Context) (string, error) { return "", nil }
+func (httpSource) LatestStable(context.Context) (string, error)  { return "", nil }
 func (h httpSource) Read(ctx context.Context, u string, max int64) ([]byte, error) {
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	resp, err := h.c.Do(req)
@@ -242,5 +259,25 @@ func TestApplyHTTP(t *testing.T) {
 	plan.ArchiveURL = srv.URL + "/missing"
 	if err := Apply(context.Background(), src, plan, func(Bundle) error { return nil }); err == nil || !strings.Contains(err.Error(), "404") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestApplyAcceptsDotSlashEntry(t *testing.T) {
+	good := makeTarGz(t, entry{name: "./", typ: tar.TypeDir}, entry{name: "./hypercomp", body: "BIN"})
+	plan := Plan{Archive: "a.tar.gz", ArchiveURL: "a", ChecksumsURL: "c"}
+	src := fakeSource{files: map[string][]byte{"c": []byte(sum(good) + "  a.tar.gz\n"), "a": good}}
+	var got Bundle
+	if err := Apply(context.Background(), src, plan, func(b Bundle) error { got = b; return nil }); err != nil || string(got.Binary) != "BIN" {
+		t.Fatalf("got (%q, %v)", got.Binary, err)
+	}
+}
+
+// Both asset URLs must carry the one tag resolved up front (no "latest" race).
+func TestResolveLatestPinsTagOnce(t *testing.T) {
+	n := 0
+	p, err := Resolve(context.Background(), fakeSource{stable: "v2", stableCalls: &n}, "stable", "", "https://x/rel", "linux", "amd64")
+	if err != nil || n != 1 || strings.Contains(p.ArchiveURL, "latest") || strings.Contains(p.ChecksumsURL, "latest") ||
+		!strings.Contains(p.ChecksumsURL, "/download/v2/") || !strings.Contains(p.ArchiveURL, "/download/v2/") {
+		t.Fatalf("got (%+v, %v, calls=%d)", p, err, n)
 	}
 }

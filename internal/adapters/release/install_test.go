@@ -54,3 +54,19 @@ func TestInstallReplacesBinaryAndCleansLegacyFiles(t *testing.T) {
 		}
 	}
 }
+
+func TestInstallAsReplacesRenamedBinaryOnly(t *testing.T) {
+	dir := t.TempDir()
+	for _, n := range []string{"hc", "hypercomp"} {
+		os.WriteFile(filepath.Join(dir, n), []byte("old-"+n), 0755)
+	}
+	if err := InstallAs(dir, "hc", update.Bundle{Binary: []byte(elfPayload)}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(dir, "hc")); string(got) != elfPayload {
+		t.Fatalf("hc = %q", got)
+	}
+	if got, _ := os.ReadFile(filepath.Join(dir, "hypercomp")); string(got) != "old-hypercomp" {
+		t.Fatalf("stray hypercomp modified: %q", got)
+	}
+}

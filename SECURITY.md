@@ -56,6 +56,14 @@ The local relay binds to `127.0.0.1` on a port the operating system picks, and u
 
 ---
 
+## Self-update trust model
+
+`hypercomp update` resolves the release tag once (including `latest` and the nightly channel) and downloads `checksums.txt` and the archive from that same tag. Both URLs must use https (plain http only for loopback). Redirects are limited to five hops, must stay on https, and drop credentials when the host changes. The archive may contain only the exact `hypercomp` entry (as `hypercomp` or `./hypercomp`); traversal, nested, absolute and symlink entries are rejected. The update replaces the real executable (symlinks resolved), or `--dir`/`hypercomp`.
+
+Limit: the SHA-256 in `checksums.txt` gives integrity, not authenticity. It is fetched from the same origin as the archive, so an attacker who controls the release or the download host can replace both. Release signing (for example Sigstore or minisign) is not implemented. Treat the https connection to the release host as the trust anchor.
+
+---
+
 ## Reporting a vulnerability
 
 This repository doesn't document a private reporting channel or a security response policy yet. Please don't post exploit details or sensitive data in a public issue. Contact the maintainer privately first to agree on a channel.

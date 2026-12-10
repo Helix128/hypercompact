@@ -30,7 +30,11 @@ func validExecutable(b []byte) bool {
 	return true
 }
 
-func Install(dir string, bundle update.Bundle) error {
+// Install replaces dir/hypercomp.
+func Install(dir string, bundle update.Bundle) error { return InstallAs(dir, "hypercomp", bundle) }
+
+// InstallAs replaces dir/name, so a renamed binary updates itself.
+func InstallAs(dir, name string, bundle update.Bundle) error {
 	if !validExecutable(bundle.Binary) {
 		return errors.New("downloaded payload is not a valid executable for this platform")
 	}
@@ -62,7 +66,7 @@ func Install(dir string, bundle update.Bundle) error {
 		contents []byte
 		existed  bool
 	}{
-		{name: "hypercomp", contents: bundle.Binary},
+		{name: name, contents: bundle.Binary},
 	}
 	for i := range files {
 		file := &files[i]
@@ -121,6 +125,9 @@ func Install(dir string, bundle update.Bundle) error {
 	}
 	// Best-effort cleanup of legacy multi-binary leftovers after successful swap.
 	for _, legacy := range []string{"hc-hooks", "hc-proxy", "hc-claude"} {
+		if legacy == name {
+			continue
+		}
 		_ = os.Remove(filepath.Join(dir, legacy))
 	}
 	return nil
