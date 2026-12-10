@@ -25,7 +25,7 @@ Shell output is considered only for foreground calls whose command passes `CanCo
 
 - multiline commands, heredocs and background jobs;
 - interactive tools, file readers and diff commands;
-- commands that mention `hypercomp`, `hypercomp` or `hypercomp proxy`.
+- commands that mention `hypercomp`, or the legacy `hc-hooks` and `hc-proxy` names.
 
 Background calls and unfamiliar response shapes pass through unchanged. Failed commands get the failing-test view, which keeps every failure and folds only passing test lines. Interrupted calls are never folded.
 

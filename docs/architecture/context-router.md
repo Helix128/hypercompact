@@ -1,6 +1,6 @@
 # Context Router Adoption Status
 
-This page lists, for each representation and router component, whether it is on by default, where it is valid, which invariants are checked, and what the local benchmarks showed. The numbers come from the local fixture runs (`final-router-eval.json`, `final-matrix-eval.json`) and local Qwen3.5-0.8B and Qwen3.5-2B evaluations. Qwen2.5-0.5B/1.5B results are kept as a historical baseline.
+This page lists, for each representation and router component, whether it is on by default, where it is valid, which invariants are checked, and what the local benchmarks showed. The numbers come from the local fixture runs (`router-local-matrix.json`) and local Qwen3.5-0.8B and Qwen3.5-2B evaluations. Qwen2.5-0.5B/1.5B results are kept as a historical baseline.
 
 No paid API calls were run for these results. Live provider benchmarks, which measure real cache reads and writes, latency and task success on Claude Code or Codex API, need explicit user authorization. Until they run, no `OPT_IN_READY` component moves to `ADOPTED_DEFAULT`.
 

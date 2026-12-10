@@ -185,12 +185,12 @@ Measured locally across 4 fixture scenarios (`needle-10k-cargo-test`, `compiler-
 
 ### Why `hc-current` scores 0.50 success in the local matrix
 
-Reproduced offline with the repository's `hc-hooks` (no model calls): the two failing scenarios match the archived `bytes_after` exactly (`4,672` and `2,593`). `success` in `tests/router_matrix_eval.py` requires every fact and every entity to appear as a literal substring of the text the model would see, and recovery runs only when a scenario defines a `query` that is missing from the view.
+Reproduced offline with the repository's `hypercomp` (then named `hc-hooks`; no model calls): the two failing scenarios match the archived `bytes_after` exactly (`4,672` and `2,593`). `success` in `tests/router_matrix_eval.py` requires every fact and every entity to appear as a literal substring of the text the model would see, and recovery runs only when a scenario defines a `query` that is missing from the view.
 
 - `compiler-diagnostics` (entity recall 0.5): the grep-hit codec hoists the path into a `# root: src/generated/diagnostics/` header and a `## compiler_fixture.rs` heading, so the literal `src/generated/diagnostics/compiler_fixture.rs` no longer appears.
 - `gh-json` (entity recall 0.0): the uniform-record codec turns the JSON into a tab-separated table, so the literal `"number":` and `"title":` no longer appear. This scenario has no `query`, so no recovery was attempted.
 
-Both views keep the information and a `hc-hooks show <id>` recovery reference. So the 0.50 reflects surface-form changes in a lossless re-encoding, and no data was lost. The `index` and `progressive` arms inherit it because they reuse the same view. The harness was too strict, so `tests/router_matrix_eval.py` now also records `semantic_entity_recall` and `semantic_success` per scenario record (entities may be split into parts that must all appear) and exposes `semantic_success_rate`. The archived [router-local-matrix.json](router-local-matrix.json) was regenerated offline on the current build (tiktoken 0.12.0, `o200k_base`, zero paid calls): strict `success_rate` stays at 0.50 for `hc-current`, `index`, and `progressive` (0.75 for both routers, 1.00 for `native` and `caveman`), while `semantic_success_rate` is 1.00 for every arm. `hc-current` input is now 2,911 tokens, down from 2,953, because of the shorter fold marker.
+Both views keep the information and a `hypercomp show <id>` (then `hc-hooks show <id>`) recovery reference. So the 0.50 reflects surface-form changes in a lossless re-encoding, and no data was lost. The `index` and `progressive` arms inherit it because they reuse the same view. The harness was too strict, so `tests/router_matrix_eval.py` now also records `semantic_entity_recall` and `semantic_success` per scenario record (entities may be split into parts that must all appear) and exposes `semantic_success_rate`. The archived [router-local-matrix.json](router-local-matrix.json) was regenerated offline on the current build (tiktoken 0.12.0, `o200k_base`, zero paid calls): strict `success_rate` stays at 0.50 for `hc-current`, `index`, and `progressive` (0.75 for both routers, 1.00 for `native` and `caveman`), while `semantic_success_rate` is 1.00 for every arm. `hc-current` input is now 2,911 tokens, down from 2,953, because of the shorter fold marker.
 
 ## Fold ratio and fidelity after the T008 fold fixes (offline, synthetic)
 
@@ -241,13 +241,13 @@ For standalone response skills, Hypercompact passed 8/8 on both Opus 5.5 and Son
 Run the local hooks benchmark (zero model calls):
 
 ```sh
-python3 tests/hooks_bench.py /path/to/hc-hooks
+python3 tests/hooks_bench.py /path/to/hypercomp
 ```
 
 Run the 7-arm local matrix (zero model calls, requires `tiktoken==0.12.0`):
 
 ```sh
-python3 tests/router_matrix_eval.py /path/to/hc-hooks
+python3 tests/router_matrix_eval.py /path/to/hypercomp
 ```
 
 Run the single-command Claude vs. Caveman live comparison (uses subscription quota; pass `claude-sonnet-5-5` for Sonnet):

@@ -32,12 +32,12 @@ Pass `--scope project` to install in the current checkout, `--dir PATH` to targe
 - `hypercomp hooks uninstall <claude|codex|agy|all> [--scope user|project] [--dir PATH]` removes only Hypercompact's hook entries or AGY plugin directory.
 - `hypercomp hooks status [--scope user|project] [--dir PATH] [--json]` shows installed CLIs, hook surfaces, config paths, and the active mode.
 - `hypercomp hooks doctor [--json]` checks that `claude`, `codex`, and `agy` are available and reports the state directory.
-- `hypercomp hooks show <REF_ID> [--lines FIRST:LAST] [--session ID] [--agent claude|codex|agy]` recovers the exact original output, or an inclusive 1-based line range, from workspace-scoped session state. Hook sessions mint 12-hex IDs. `REF_ID` may be any unique prefix of at least 8 hex digits, and older 32-hex IDs still work. A prefix that matches more than one stored original fails with an explicit ambiguity error; pass more digits or `--session`.
-- `hypercomp facts <REF_ID>` reports byte and line counts and heuristic evidence counts without returning source text.
-- `hypercomp search <REF_ID> [--regex] [--kind diagnostics|paths|symbols] [--] [QUERY]` finds exact original lines by literal or RE2 query. Use a kind alone to browse candidate evidence.
-- `hypercomp around <REF_ID> [--context N] [search options] [--] [QUERY]` returns matching lines with their original neighborhoods (defaults to two lines on either side).
-- `hypercomp hooks stats [--session ID] [--agent claude|codex|agy]` prints local counters: eligible events, changed events, bytes before and after, and native compactions.
-- `hypercomp hooks sessions [--agent claude|codex|agy] [--json]` lists active workspace sessions.
+- `hypercomp hooks show <REF_ID> [--lines FIRST:LAST] [--session ID] [--agent claude|codex|agy] [--dir PATH]` recovers the exact original output, or an inclusive 1-based line range, from workspace-scoped session state. Hook sessions mint 12-hex IDs. `REF_ID` may be any unique prefix of at least 8 hex digits, and older 32-hex IDs still work. A prefix that matches more than one stored original fails with an explicit ambiguity error; pass more digits or `--session`.
+- `hypercomp facts <REF_ID> [--dir PATH]` reports byte and line counts and heuristic evidence counts without returning source text.
+- `hypercomp search <REF_ID> [--dir PATH] [--regex|--related] [--kind diagnostics|paths|symbols] [--limit N] [--after LINE] [--] [QUERY]` finds exact original lines by literal or RE2 query. Use a kind alone to browse candidate evidence.
+- `hypercomp around <REF_ID> [--dir PATH] [--context N] [search options] [--] [QUERY]` returns matching lines with their original neighborhoods (defaults to two lines on either side).
+- `hypercomp hooks stats [--session ID] [--agent claude|codex|agy] [--dir PATH]` prints local counters: eligible events, changed events, bytes before and after, and native compactions.
+- `hypercomp hooks sessions [--agent claude|codex|agy] [--dir PATH] [--json]` lists active workspace sessions.
 
 When `hypercomp exec` prints a folded view of a non-zero exit, it ends with `[hypercompact: exit=N]`; codes of 128 and above add `terminated by signal; output may be partial`.
 
