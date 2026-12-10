@@ -4,6 +4,10 @@
   "encoding": "o200k_base",
   "cost_model": "gpt-5.4",
   "paid_api_calls": false,
+  "metric_notes": {
+    "success_rate": "Heuristic proxy, not task success: fraction of scenarios whose view contains every fact and entity as a literal substring (or recovered via query). No model runs the task.",
+    "semantic_success_rate": "Heuristic proxy, not task success: like success_rate but tolerates lossless re-encoding of entities."
+  },
   "scenarios": [
     "needle-10k-cargo-test",
     "compiler-diagnostics",

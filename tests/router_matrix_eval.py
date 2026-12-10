@@ -255,6 +255,12 @@ def compute_arm_metrics(records: list[dict], model: str = "gpt-5.4") -> dict:
     }
 
 
+METRIC_NOTES = {
+    "success_rate": "Heuristic proxy, not task success: fraction of scenarios whose view contains every fact and entity as a literal substring (or recovered via query). No model runs the task.",
+    "semantic_success_rate": "Heuristic proxy, not task success: like success_rate but tolerates lossless re-encoding of entities.",
+}
+
+
 def semantic_success_rate(records: list[dict]) -> float:
     """Success rate that tolerates lossless re-encoding of entities (see semantic_entities)."""
     return round(sum(1 for r in records if r["semantic_success"]) / len(records), 4)
@@ -545,6 +551,7 @@ def evaluate_matrix(hooks_binary: Path, model_name: str = "gpt-5", cost_model: s
         "encoding": tokenizer.name,
         "cost_model": cost_model,
         "paid_api_calls": False,
+        "metric_notes": METRIC_NOTES,
         "scenarios": [sc["name"] for sc in scenarios],
         "arms": matrix,
         "semantic_success_rate": {arm: semantic_success_rate(arm_records[arm]) for arm in ARMS},
