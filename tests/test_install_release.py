@@ -7,6 +7,7 @@ import os
 import platform
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import threading
@@ -36,6 +37,15 @@ def expected_os_arch() -> tuple[str, str]:
 
     return os_name, arch
 
+
+
+def executable_magic():
+    """Header bytes the updater accepts as a native executable on this platform."""
+    if sys.platform == "darwin":
+        return b"\xcf\xfa\xed\xfe"
+    if sys.platform.startswith("win"):
+        return b"MZ"
+    return b"\x7fELF"
 
 class QuietHandler(http.server.SimpleHTTPRequestHandler):
     def log_message(self, format, *args):
@@ -267,7 +277,7 @@ class HypercompUpdateTests(unittest.TestCase):
             (install_dir / "hc-proxy").write_bytes(b"old-proxy")
 
             new_binaries = {
-                "hypercomp": b"#!/bin/sh\necho hypercomp-v2\n",
+                "hypercomp": executable_magic() + b"\necho hypercomp-v2\n",
             }
             if failure == "hypercomp missing":
                 del new_binaries["hypercomp"]
