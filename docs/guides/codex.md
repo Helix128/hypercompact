@@ -29,7 +29,7 @@ Because Codex CLI hooks cannot directly rewrite a shell tool's output after it r
 Compacted results include an `hypercomp show` command. Run it from the same workspace:
 
 ```sh
-hypercomp show 0123456789abcdef0123456789abcdef
+hypercomp show 0123456789ab
 ```
 
 To see hook counters for Codex:

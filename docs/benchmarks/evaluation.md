@@ -49,18 +49,18 @@ Dry-run the MCP evidence arm on `unknown-query-recovery`:
 python3 tests/long_session_eval.py --dry-run --scenarios unknown-query-recovery --arms hypercompact-hooks hypercompact-evidence-mcp
 ```
 
-To check the MCP server end to end against a loopback Responses API fixture, first build `hc-hooks`:
+To check the MCP server end to end against a loopback Responses API fixture, first build `hypercomp`:
 
 ```sh
-go build -o /tmp/hc-hooks ./cmd/hc-hooks
+go build -o /tmp/hypercomp ./cmd/hypercomp
 ```
 
 Then run the Codex evidence smoke test:
 
 ```sh
-python3 tests/codex_evidence_smoke.py /tmp/hc-hooks
+python3 tests/codex_evidence_smoke.py /tmp/hypercomp
 ```
 
 ### Local representation and retrieval evaluation
 
-`tests/router_eval.py` and `tests/router_matrix_eval.py` run offline with no API calls. They use `hc-hooks` for recovery and `tests/routerprobe` for candidate scoring. See [context representation routing](../research/context-routing.md) and the [adoption decision matrix](../architecture/context-router.md) for current readiness and open live-provider gates.
+`tests/router_eval.py` and `tests/router_matrix_eval.py` run offline with no API calls. They use `hypercomp` for recovery and `tests/routerprobe` for candidate scoring. See [context representation routing](../research/context-routing.md) and the [adoption decision matrix](../architecture/context-router.md) for current readiness and open live-provider gates.

@@ -40,17 +40,17 @@ The policy excludes:
 - heredocs, background commands and multiline commands;
 - sensitive inspection commands such as `git diff` and `git show`;
 - direct file display commands such as `cat`, `head`, `tail` and `sed`;
-- commands that mention `hc-hooks`, `hypercomp` or `hc-proxy`.
+- commands that mention `hypercomp` (or the legacy `hc-hooks` and `hc-proxy` names).
 
 A command that exits nonzero is not excluded outright. It gets the failing-test view, which folds only passing test lines and keeps every failure and stack trace.
 
-If `hc-hooks exec` can't persist state, it fails open and returns the literal output. In API relay mode the opposite applies: if the transformed session state is lost or doesn't match, the relay fails closed with HTTP 409 before anything is forwarded.
+If `hypercomp exec` can't persist state, it fails open and returns the literal output. In API relay mode the opposite applies: if the transformed session state is lost or doesn't match, the relay fails closed with HTTP 409 before anything is forwarded.
 
 ---
 
 ## API relay boundary
 
-`hc-proxy` defaults to `https://api.openai.com/v1`. Upstream URL validation allows HTTPS only for `api.openai.com` and HTTP only for loopback hosts.
+`hypercomp proxy` (and `hypercomp codex`) defaults to `https://api.openai.com/v1`. Upstream URL validation allows HTTPS only for `api.openai.com` and HTTP only for loopback hosts.
 
 The local relay binds to `127.0.0.1` on a port the operating system picks, and uses a random bearer token for local requests. Don't expose the relay or its token to untrusted processes.
 

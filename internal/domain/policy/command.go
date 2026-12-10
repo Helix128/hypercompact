@@ -19,7 +19,7 @@ var eligibleCommand = regexp.MustCompile(`^(?:/[A-Za-z0-9_./-]+/)?(?:` +
 	`rg|grep|find|fd|gh` +
 	`)(?: [A-Za-z0-9_.,=@/:-]+)*(?: 2>&1)?$`)
 
-// ParseEligibleCommand parses a strict, single-command invocation eligible for hc-hooks exec.
+// ParseEligibleCommand parses a strict, single-command invocation eligible for hypercomp exec.
 func ParseEligibleCommand(cmd string) (argv []string, mergeStderr bool, ok bool) {
 	if !eligibleCommand.MatchString(cmd) {
 		return nil, false, false
@@ -164,6 +164,7 @@ func CanCompactBashCommand(cmd string) bool {
 	if strings.HasSuffix(trimmed, "&") && !strings.HasSuffix(trimmed, "&&") && !strings.HasSuffix(trimmed, ">&") {
 		return false
 	}
+	// The legacy hc-hooks and hc-proxy names stay in the guard so older installs are still skipped.
 	if strings.Contains(trimmed, "hc-hooks") || strings.Contains(trimmed, "hypercomp") || strings.Contains(trimmed, "hc-proxy") {
 		return false
 	}
@@ -215,7 +216,7 @@ func ShouldWrapCommand(cmd string) (argv []string, mergeStderr bool, useShell bo
 	return []string{cmd}, false, true, true
 }
 
-// BuildWrappedCommand builds a POSIX shell-safe command line invoking hc-hooks exec.
+// BuildWrappedCommand builds a POSIX shell-safe command line invoking hypercomp exec.
 func BuildWrappedCommand(selfBin, agent, sessionID, callID, mode string, mergeStderr, useShell bool, argv []string) string {
 	parts := []string{
 		ShellQuote(selfBin),
@@ -312,7 +313,7 @@ func PersistentEffect(cmd string) bool {
 }
 
 // UnwrapCommand returns the user's command from a BuildWrappedCommand line, or
-// cmd unchanged when it is not an hc-hooks exec wrapper.
+// cmd unchanged when it is not an hypercomp exec wrapper.
 func UnwrapCommand(cmd string) string {
 	_, tail, ok := strings.Cut(cmd, " -- ")
 	if !ok || !strings.Contains(cmd, " exec --agent ") {
