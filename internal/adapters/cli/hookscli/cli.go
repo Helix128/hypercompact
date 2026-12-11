@@ -93,7 +93,7 @@ func dispatch(ctx context.Context, verb string, rest []string, in io.Reader, out
 	case "doctor":
 		return doctorCmd(rest, out)
 	case "handle":
-		return handleCmd(rest, in, out)
+		return handleCmd(ctx, rest, in, out)
 	case "exec":
 		return execWithExitNote(rest, out, errOut)
 	case "show":
@@ -288,7 +288,7 @@ func doctorCmd(args []string, out io.Writer) error {
 	return nil
 }
 
-func handleCmd(args []string, in io.Reader, out io.Writer) error {
+func handleCmd(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
 	target, flagArgs := parseTargetAndFlags(args)
 	if target == "" || !policy.ValidAgent(target) {
 		return errors.New("usage: hypercomp handle <claude|codex|agy> [--mode observe|compact] [--router]")
@@ -308,7 +308,7 @@ func handleCmd(args []string, in io.Reader, out io.Writer) error {
 	}
 	switch target {
 	case "claude":
-		return claude.HandleWithRouter(selfBin, *mode, *router, in, out)
+		return claude.HandleWithSemantic(selfBin, *mode, *router, runner.SemanticProjection(ctx, *mode, *router), in, out)
 	case "codex":
 		return codex.HandleWithRouter(selfBin, *mode, *router, in, out)
 	case "agy":
@@ -495,10 +495,21 @@ func statsCmd(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if *sessID != "" {
-		return json.NewEncoder(out).Encode(st)
+	var stats any = st
+	if st.AIAttempted > 0 {
+		stats = struct {
+			session.Stats
+			Attempted          int64 `json:"ai_attempted"`
+			Accepted           int64 `json:"ai_accepted"`
+			RejectedInvariants int64 `json:"ai_rejected_invariants"`
+			RejectedSavings    int64 `json:"ai_rejected_savings"`
+			FailedOrTimeout    int64 `json:"ai_failed_or_timeout"`
+		}{st, st.AIAttempted, st.AIAccepted, st.AIRejectedInvariants, st.AIRejectedSavings, st.AIFailedOrTimeout}
 	}
-	return json.NewEncoder(out).Encode(map[string]any{"sessions": matched, "stats": st})
+	if *sessID != "" {
+		return json.NewEncoder(out).Encode(stats)
+	}
+	return json.NewEncoder(out).Encode(map[string]any{"sessions": matched, "stats": stats})
 }
 
 func sessionsCmd(args []string, out io.Writer) error {

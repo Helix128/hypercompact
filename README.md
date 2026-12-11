@@ -163,6 +163,8 @@ hypercomp codex --profile api --mode compact -- exec "Run the tests"
 
 Both commands also accept an opt-in cost-aware router (`--router` or `HC_ROUTER=1`, off by default) that scores versioned `codec/v1/*` representations against protected-invariant checks and anchored compaction checkpoints. See [context router status](docs/architecture/context-router.md).
 
+Claude hooks and `hypercomp exec` also offer an optional Haiku fallback. In compact mode with the router enabled, set `HC_AI_FALLBACK=1` and `ANTHROPIC_API_KEY` to let eligible tool output that stays literal go to Anthropic. The default path stays local.
+
 <h2 id="documentation"><img alt="Documentation" src="docs/assets/headings/h2-documentation.svg" height="44"></h2>
 
 The full documentation map is in [docs/README.md](docs/README.md). Start with the [Claude](docs/guides/claude.md) or [Codex](docs/guides/codex.md) guides for setup, the [Hooks CLI](docs/reference/hooks-cli.md) and [relay](docs/reference/proxy.md) references for flags and commands, [Architecture](ARCHITECTURE.md), the [compaction pipeline](docs/architecture/compaction-pipeline.md), and [context router status](docs/architecture/context-router.md) for system design, [benchmarks](docs/benchmarks/results.md) and [evaluation](docs/benchmarks/evaluation.md) for measurements, or [context routing](docs/research/context-routing.md) for experimental notes.

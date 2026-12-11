@@ -2,6 +2,7 @@ package runner
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -14,7 +15,9 @@ import (
 	"strings"
 	"syscall"
 
+	"hypercompact/internal/adapters/anthropic"
 	"hypercompact/internal/adapters/hookenv"
+	store "hypercompact/internal/adapters/storage/fs"
 	app "hypercompact/internal/application/hooks"
 	"hypercompact/internal/domain/compact"
 	"hypercompact/internal/domain/policy"
@@ -68,6 +71,32 @@ func (b *boundedCapture) Write(p []byte) (int, error) {
 		b.buf.Reset()
 	}
 	return b.direct.Write(p)
+}
+
+// SemanticProjection configures the shared hook and exec opt-in at the adapter boundary.
+func SemanticProjection(ctx context.Context, mode string, router bool) app.SemanticProjection {
+	if !router || mode != "compact" || os.Getenv("HC_AI_FALLBACK") != "1" {
+		return nil
+	}
+	key := strings.TrimSpace(os.Getenv("ANTHROPIC_API_KEY"))
+	if key == "" {
+		return nil
+	}
+	client := anthropic.New(key)
+	return func(open app.Open, id, kind, original string, policy compact.CostPolicy) (string, error) {
+		return store.ProjectSemantic(ctx, func() (*store.Store, error) {
+			handle, err := open()
+			if err != nil {
+				return nil, err
+			}
+			s, ok := handle.(*store.Store)
+			if !ok {
+				_ = handle.Close()
+				return nil, errors.New("semantic projection requires a filesystem session")
+			}
+			return s, nil
+		}, id, kind, original, policy, client)
+	}
 }
 
 // Exec runs an attributed command directly (without a shell) and applies
@@ -167,7 +196,7 @@ func ExecReport(args []string, stdout, stderr io.Writer) (folded bool, err error
 	// Best-effort persistence: fail-open to literal output in read-only sandboxes.
 	presented := original
 	if root, err := hookenv.StateRootForAgent(*agent); err == nil {
-		if view, err := app.ProjectWithOptions(hookenv.OpenSession(root, ".", *sessionID, strings.Join([]string{*agent, *mode}, "|"), true), *mode, *callID, kind, original, true, *router); err == nil {
+		if view, err := app.ProjectWithSemantic(hookenv.OpenSession(root, ".", *sessionID, strings.Join([]string{*agent, *mode}, "|"), true), *mode, *callID, kind, original, true, *router, SemanticProjection(context.Background(), *mode, *router)); err == nil {
 			presented = view
 		}
 	}

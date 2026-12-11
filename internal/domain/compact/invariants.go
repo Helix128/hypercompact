@@ -39,7 +39,16 @@ var (
 // VerifyProtectedInvariants verifies that view preserves all protected classes
 // present in original.
 func VerifyProtectedInvariants(original, view string) InvariantReport {
-	if view == original {
+	return verifyProtectedInvariants(original, view, false)
+}
+
+// VerifyLiteralInvariants checks protected evidence without codec syntax exceptions.
+func VerifyLiteralInvariants(original, view string) InvariantReport {
+	return verifyProtectedInvariants(original, view, true)
+}
+
+func verifyProtectedInvariants(original, view string, literal bool) InvariantReport {
+	if !literal && view == original {
 		return InvariantReport{Passed: true}
 	}
 	if !utf8.ValidString(view) || (strings.TrimSpace(original) != "" && strings.TrimSpace(view) == "") {
@@ -49,8 +58,11 @@ func VerifyProtectedInvariants(original, view string) InvariantReport {
 		}
 	}
 
-	normOriginal := filterCollapsedSourceLines(original, view)
-	normView := expandFactoredView(view)
+	normOriginal, normView := original, view
+	if !literal {
+		normOriginal = filterCollapsedSourceLines(original, view)
+		normView = expandFactoredView(view)
+	}
 
 	var violations []InvariantViolation
 	checkAll := func(class string, matches []string) {

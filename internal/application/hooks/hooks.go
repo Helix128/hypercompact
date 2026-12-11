@@ -25,6 +25,30 @@ type Handle interface {
 
 type Open func() (Handle, error)
 
+// SemanticProjection owns the writer lifetimes across candidate preparation.
+type SemanticProjection func(open Open, id, kind, original string, policy compact.CostPolicy) (string, error)
+
+func ProjectWithSemantic(open Open, mode, id, kind, original string, failOpen, router bool, semantic SemanticProjection) (string, error) {
+	if semantic == nil || mode != "compact" || !router {
+		return ProjectWithOptions(open, mode, id, kind, original, failOpen, router)
+	}
+	if kind == "" {
+		kind = "auto"
+	}
+	result, err := semantic(open, id, kind, original, compact.DefaultCostPolicy())
+	if err != nil {
+		if !failOpen {
+			return original, err
+		}
+		result = original
+	}
+	if s, err := open(); err == nil {
+		defer s.Close()
+		recordProjection(s, original, result)
+	}
+	return result, nil
+}
+
 // Project preserves the original output when state cannot be persisted.
 func Project(open Open, mode, id, kind, original string, failOpen bool) (string, error) {
 	return ProjectWithOptions(open, mode, id, kind, original, failOpen, false)
@@ -64,6 +88,11 @@ func ProjectWithOptions(open Open, mode, id, kind, original string, failOpen, ro
 			result = original
 		}
 	}
+	recordProjection(s, original, result)
+	return result, nil
+}
+
+func recordProjection(s Handle, original, result string) {
 	_ = s.UpdateStats(func(v *session.Stats) {
 		v.HookEligible++
 		v.BeforeBytes += int64(len(original))
@@ -72,7 +101,6 @@ func ProjectWithOptions(open Open, mode, id, kind, original string, failOpen, ro
 			v.HookChanged++
 		}
 	})
-	return result, nil
 }
 
 func Event(open Open, event string) []string {
@@ -222,6 +250,11 @@ func Statistics(agents []string, sessionID string, one func(string, string) (ses
 			total.AfterBytes += st.AfterBytes
 			total.PreCompact += st.PreCompact
 			total.PostCompact += st.PostCompact
+			total.AIAttempted += st.AIAttempted
+			total.AIAccepted += st.AIAccepted
+			total.AIRejectedInvariants += st.AIRejectedInvariants
+			total.AIRejectedSavings += st.AIRejectedSavings
+			total.AIFailedOrTimeout += st.AIFailedOrTimeout
 		}
 	}
 	return total, count, nil

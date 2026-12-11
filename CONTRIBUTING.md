@@ -42,7 +42,7 @@ Every compactor must keep the original output recoverable. Recovery recomputes t
 
 ## Releases
 
-The "CI and releases" workflow runs on pull requests and pushes to `main`. It runs Go tests with the race detector, Python unit tests, and a smoke test of the packaged binaries on Linux and macOS, on both amd64 and arm64. Releases publish the four tested archives with `checksums.txt`.
+The "CI and releases" workflow runs on pull requests and pushes to `main`. It runs Go tests with the race detector, Python unit tests, and a smoke test of the packaged Linux binaries on amd64 and arm64. CI signs `checksums.txt` with the `HYPERCOMPACT_SIGNING_SEED` Actions secret and publishes both archives with the checksum file and its signature.
 
 - Stable publishes from a pushed `vX.Y.Z` tag and marks the release as Latest. Tag the tested commit on `main` when publishing a new stable version.
 - Nightly checks the default branch daily at 06:23 UTC and can be triggered manually from the Actions tab. It skips commits already published as a nightly or as the latest stable. Each remaining tested commit gets its own `nightly-<commit-sha>` prerelease. The stable installer continues to follow Latest.

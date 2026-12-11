@@ -23,6 +23,10 @@ func Handle(selfBin, mode string, in io.Reader, out io.Writer) error {
 }
 
 func HandleWithRouter(selfBin, mode string, router bool, in io.Reader, out io.Writer) error {
+	return HandleWithSemantic(selfBin, mode, router, nil, in, out)
+}
+
+func HandleWithSemantic(selfBin, mode string, router bool, semantic app.SemanticProjection, in io.Reader, out io.Writer) error {
 	neutral := func() error { _, e := io.WriteString(out, "{}\n"); return e }
 	body, err := hookenv.ReadBounded(in)
 	if err != nil || strictjson.ValidateJSON(body) != nil {
@@ -108,9 +112,9 @@ func HandleWithRouter(selfBin, mode string, router bool, in io.Reader, out io.Wr
 			return neutral()
 		}
 		if event.Name == "Bash" {
-			return handleClaudeBash(root, sid, mode, router, event.ID, event.Input.Background, event.Input.Command, event.Response, out)
+			return handleClaudeBash(root, sid, mode, router, semantic, event.ID, event.Input.Background, event.Input.Command, event.Response, out)
 		}
-		return handleClaudeOtherTool(root, sid, mode, router, event.Name, event.ID, event.Response, out)
+		return handleClaudeOtherTool(root, sid, mode, router, semantic, event.Name, event.ID, event.Response, out)
 	default:
 		return neutral()
 	}
@@ -135,7 +139,7 @@ func failureSummary(failures []session.Failure) string {
 	return "Non-zero exits this session (results not confirmed): " + strings.Join(parts, "; ")
 }
 
-func handleClaudeBash(root, sid, mode string, router bool, callID string, background bool, command string, rawResp json.RawMessage, out io.Writer) error {
+func handleClaudeBash(root, sid, mode string, router bool, semantic app.SemanticProjection, callID string, background bool, command string, rawResp json.RawMessage, out io.Writer) error {
 	neutral := func() error { _, e := io.WriteString(out, "{}\n"); return e }
 	if background || !policy.CanCompactBashCommand(command) {
 		return neutral()
@@ -178,7 +182,7 @@ func handleClaudeBash(root, sid, mode string, router bool, callID string, backgr
 	if exitKnown && exit == 0 && !router && policy.PersistentEffect(command) && compact.PersistentApplies(stdout) {
 		kind = compact.PersistentKind
 	}
-	result, err := app.ProjectWithOptions(open, mode, callID, kind, stdout, false, router)
+	result, err := app.ProjectWithSemantic(open, mode, callID, kind, stdout, false, router, semantic)
 	if err != nil {
 		return neutral()
 	}
@@ -238,7 +242,7 @@ func extractTextField(raw json.RawMessage) (string, string, bool) {
 	return "", "", false
 }
 
-func handleClaudeOtherTool(root, sid, mode string, router bool, toolName, callID string, rawResp json.RawMessage, out io.Writer) error {
+func handleClaudeOtherTool(root, sid, mode string, router bool, semantic app.SemanticProjection, toolName, callID string, rawResp json.RawMessage, out io.Writer) error {
 	neutral := func() error { _, e := io.WriteString(out, "{}\n"); return e }
 	var kind string
 	switch {
@@ -256,7 +260,7 @@ func handleClaudeOtherTool(root, sid, mode string, router bool, toolName, callID
 	if !ok || text == "" {
 		return neutral()
 	}
-	result, err := app.ProjectWithOptions(hookenv.OpenSession(root, ".", sid, "claude|"+mode, true), mode, callID, kind, text, false, router)
+	result, err := app.ProjectWithSemantic(hookenv.OpenSession(root, ".", sid, "claude|"+mode, true), mode, callID, kind, text, false, router, semantic)
 	if err != nil {
 		return neutral()
 	}

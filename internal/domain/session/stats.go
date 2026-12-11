@@ -3,6 +3,11 @@ package session
 // Stats contains session totals for observations with available measurements.
 // A missing attempt or usage breakdown is counted separately from measured zero.
 type Stats struct {
+	AIAttempted               int64   `json:"ai_attempted,omitempty"`
+	AIAccepted                int64   `json:"ai_accepted,omitempty"`
+	AIRejectedInvariants      int64   `json:"ai_rejected_invariants,omitempty"`
+	AIRejectedSavings         int64   `json:"ai_rejected_savings,omitempty"`
+	AIFailedOrTimeout         int64   `json:"ai_failed_or_timeout,omitempty"`
 	HookEligible              int64   `json:"eligible_bash_events"`
 	HookChanged               int64   `json:"changed_bash_events"`
 	BeforeBytes               int64   `json:"eligible_stdout_bytes"`

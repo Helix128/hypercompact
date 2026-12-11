@@ -11,12 +11,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"sort"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"hypercompact/internal/domain/compact"
 	domain "hypercompact/internal/domain/session"
@@ -908,13 +910,133 @@ func (s *Store) ProjectRoutedWithPolicy(id, kind, original string, policy compac
 
 // ProjectBatchRoutedWithPolicy projects a batch of tool outputs using compact.CostPolicy.
 func (s *Store) ProjectBatchRoutedWithPolicy(inputs map[string]string, kind string, policy compact.CostPolicy) (map[string]string, error) {
+	return s.projectBatchWithKind(inputs, kind, s.policyRoute(kind, policy))
+}
+
+func (s *Store) policyRoute(kind string, policy compact.CostPolicy) func(string, string) (string, string) {
 	approved := policy.Approved
 	if len(approved) == 0 {
 		approved = compact.AllCodecKindsV1()
 	}
-	return s.projectBatchWithKind(inputs, kind, func(original, ref string) (string, string) {
+	return func(original, ref string) (string, string) {
 		return compact.SelectReplayWithApproved(kind, original, ref, s.recoverCmd(), policy.MinimumSavings, approved, policy.Evaluate)
-	})
+	}
+}
+
+// ProjectSemantic opens a writer for inspection and again for commit. The
+// summarizer runs between those lifetimes, with no session writer lock held.
+func ProjectSemantic(ctx context.Context, open func() (*Store, error), id, kind, original string, policy compact.CostPolicy, summarizer compact.SemanticSummarizer) (string, error) {
+	s, err := open()
+	if err != nil {
+		return original, err
+	}
+	if summarizer == nil || len(original) < 6144 || len(original) > 80000 || !utf8.ValidString(original) {
+		defer s.Close()
+		return s.ProjectRoutedWithPolicy(id, kind, original, policy)
+	}
+
+	s.mu.Lock()
+	if err := s.checkWritable(); err != nil {
+		s.mu.Unlock()
+		_ = s.Close()
+		return original, err
+	}
+	before := s.data
+	draft := before
+	out, fresh, err := s.projectSemanticBase(&draft, id, kind, original, policy)
+	s.mu.Unlock()
+	if err != nil {
+		_ = s.Close()
+		return original, err
+	}
+	if !fresh || out != original {
+		defer s.Close()
+		return s.ProjectRoutedWithPolicy(id, kind, original, policy)
+	}
+	if s.Close() != nil {
+		return original, nil
+	}
+
+	deadline, cancel := context.WithTimeout(ctx, 3*time.Second)
+	summary, summaryErr := summarizer.Summarize(deadline, original, 600)
+	expired := deadline.Err() != nil
+	cancel()
+	outcome := func(stats *Stats) { stats.AIFailedOrTimeout++ }
+	switch {
+	case summaryErr != nil || expired || strings.TrimSpace(summary) == "" || !utf8.ValidString(summary):
+		summary = ""
+	case strings.Contains(summary, "[recover:") || !compact.VerifyLiteralInvariants(original, summary).Passed:
+		summary = ""
+		outcome = func(stats *Stats) { stats.AIRejectedInvariants++ }
+	}
+
+	s, err = open()
+	if err != nil {
+		return original, nil
+	}
+	defer s.Close()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if err := s.checkWritable(); err != nil {
+		return original, nil
+	}
+	if before.Generation != s.data.Generation || before.Workspace != s.data.Workspace ||
+		before.Writer != s.data.Writer || before.RecoverCmd != s.data.RecoverCmd {
+		return original, nil
+	}
+	draft = s.data
+	out, fresh, err = s.projectSemanticBase(&draft, id, kind, original, policy)
+	if err != nil {
+		s.recordSemanticOutcome(func(stats *Stats) { stats.AIFailedOrTimeout++ })
+		return original, err
+	}
+	if fresh {
+		if summary != "" && out == original && before.Calls[id] == s.data.Calls[id] &&
+			reflect.DeepEqual(before.History, s.data.History) {
+			ref, err := domain.NewProjectionRef(draft.Decisions, s.newProjectionID)
+			if err == nil {
+				rec, saves := domain.SemanticDecision(original, summary, ref, s.recoverCmd())
+				if saves {
+					fallback := draft.Decisions[id]
+					draft.Decisions[id] = rec
+					if s.save(draft) == nil {
+						s.data = draft
+						s.recordSemanticOutcome(func(stats *Stats) { stats.AIAccepted++ })
+						return rec.View, nil
+					}
+					draft.Decisions[id] = fallback
+				} else {
+					outcome = func(stats *Stats) { stats.AIRejectedSavings++ }
+				}
+			}
+		}
+		if err := s.save(draft); err == nil {
+			s.data = draft
+		} else {
+			out = original
+		}
+	}
+	s.recordSemanticOutcome(outcome)
+	return out, nil
+}
+
+func (s *Store) recordSemanticOutcome(outcome func(*Stats)) {
+	s.data.Stats.AIAttempted++
+	outcome(&s.data.Stats)
+	_ = s.saveMetadata(s.data)
+}
+
+func (s *Store) newProjectionID() (string, error) {
+	if s.shortRefs {
+		return shortID()
+	}
+	return randomID()
+}
+
+func (s *Store) projectSemanticBase(d *state, id, kind, original string, policy compact.CostPolicy) (string, bool, error) {
+	out, fresh, err := domain.Project(d, map[string]string{id: original}, kind, s.recoverCmd(), s.newProjectionID, s.policyRoute(kind, policy))
+	return out[id], fresh, err
 }
 
 func (s *Store) ProjectBatch(inputs map[string]string) (map[string]string, error) {
@@ -928,11 +1050,7 @@ func (s *Store) projectBatchWithKind(inputs map[string]string, kind string, rout
 		return nil, err
 	}
 	d := s.data
-	newID := randomID
-	if s.shortRefs {
-		newID = shortID
-	}
-	out, changed, err := domain.Project(&d, inputs, kind, s.recoverCmd(), newID, route)
+	out, changed, err := domain.Project(&d, inputs, kind, s.recoverCmd(), s.newProjectionID, route)
 	if err != nil {
 		return nil, err
 	}

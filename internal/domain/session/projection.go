@@ -4,15 +4,50 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"strings"
 	"unicode/utf8"
 
 	"hypercompact/internal/domain/compact"
 )
 
 func Hash(text string) string { h := sha256.Sum256([]byte(text)); return hex.EncodeToString(h[:]) }
+
+// Keep the view digest in Kind so older readers retain it when rewriting state.
+const semanticKind = "codec/v1/semantic/"
+
+func semanticKindFor(d Decision) string {
+	return semanticKind + Hash(d.ID+":"+d.Hash+":"+d.View)
+}
+
+func semanticFooter(recoverCmd, ref string) string {
+	if recoverCmd == "" {
+		recoverCmd = "hypercomp show"
+	}
+	return "\n[recover: " + recoverCmd + " " + ref + "]"
+}
+
+// SemanticDecision binds a verified summary to the original and its local ref.
+func SemanticDecision(original, summary, ref, recoverCmd string) (Decision, bool) {
+	view := summary + semanticFooter(recoverCmd, ref)
+	if !projectionSaves(original, view) {
+		return Decision{}, false
+	}
+	d := Decision{Hash: Hash(original), ID: ref, Original: original, View: view}
+	d.Kind = semanticKindFor(d)
+	return d, true
+}
+
+func projectionSaves(original, view string) bool {
+	return len(view)+512 <= len(original) && len(view)*5 <= len(original)*4
+}
+
 func VerifyDecision(d Decision, recoverCmd string) bool {
 	if Hash(d.Original) != d.Hash {
 		return false
+	}
+	if strings.HasPrefix(d.Kind, semanticKind) {
+		return d.ID != "" && strings.HasSuffix(d.View, semanticFooter(recoverCmd, d.ID)) &&
+			d.Kind == semanticKindFor(d)
 	}
 	view, ok := replay(d.Kind, d.Original, d.ID, recoverCmd)
 	return ok && view == d.View
@@ -22,7 +57,7 @@ func VerifyDecision(d Decision, recoverCmd string) bool {
 // replayed here but its original still matches the hash. Its stored view is
 // unverifiable, so callers present or recover the original instead.
 func FutureKind(d Decision, recoverCmd string) bool {
-	if Hash(d.Original) != d.Hash {
+	if strings.HasPrefix(d.Kind, semanticKind) || Hash(d.Original) != d.Hash {
 		return false
 	}
 	_, ok := replay(d.Kind, d.Original, d.ID, recoverCmd)
@@ -52,6 +87,19 @@ func prefixTaken(decisions map[string]Decision, rid string) bool {
 	}
 	return false
 }
+
+// NewProjectionRef reserves a ref against the current decisions under the writer lock.
+func NewProjectionRef(decisions map[string]Decision, newID func() (string, error)) (string, error) {
+	rid, err := newID()
+	for tries := 0; err == nil && prefixTaken(decisions, rid); tries++ {
+		if tries == 8 {
+			return "", errors.New("could not mint a unique reference")
+		}
+		rid, err = newID()
+	}
+	return rid, err
+}
+
 func Project(state *State, inputs map[string]string, kind, recCmd string, newID func() (string, error), route func(string, string) (string, string)) (map[string]string, bool, error) {
 	d := *state
 	d.Decisions = map[string]Decision{}
@@ -91,13 +139,7 @@ func Project(state *State, inputs map[string]string, kind, recCmd string, newID 
 		}
 		rec := Decision{Hash: Hash(original), Kind: kind}
 		if len(original) >= 4096 && len(original) <= (1<<20) && utf8.ValidString(original) {
-			rid, err := newID()
-			for tries := 0; err == nil && prefixTaken(d.Decisions, rid); tries++ {
-				if tries == 8 {
-					return nil, false, errors.New("could not mint a unique reference")
-				}
-				rid, err = newID()
-			}
+			rid, err := NewProjectionRef(d.Decisions, newID)
 			if err != nil {
 				return nil, false, err
 			}
@@ -108,7 +150,7 @@ func Project(state *State, inputs map[string]string, kind, recCmd string, newID 
 			} else {
 				view, supported = replay(kind, original, rid, recCmd)
 			}
-			if supported && len(view)+512 <= len(original) && len(view)*5 <= len(original)*4 {
+			if supported && projectionSaves(original, view) {
 				rec.ID = rid
 				rec.View = view
 				rec.Original = original

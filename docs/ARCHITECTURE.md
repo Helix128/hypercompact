@@ -31,3 +31,9 @@ Session store (`storage/fs`) holds verified originals keyed by short ID plus per
 - `hypercomp show <id> [--lines A:B]` returns exact original bytes.
 - MCP server `hypercompact-skills`: `skill_search`, `skill_open`.
 - Hook responses are valid JSON for the target client on every code path, including errors.
+
+### Semantic fallback
+
+`internal/domain/compact/semantic.go` declares the summarizer port. `internal/adapters/anthropic/` implements it using the Messages API and `net/http`. Raw eligible tool output goes to Anthropic only after explicit opt-in in the future hooks and exec integration. The client uses a fixed model and endpoint and validates bounded input and responses.
+
+Application projection will call the port after deterministic selection and before publication. Session storage releases its writer lock during summarization and revalidates the session, call identity, and history at commit. It commits the original, its hash, the local recovery ref, and the verified view together. The versioned kind carries the view digest so older readers can preserve it as an unknown codec while recovering the original. Replay uses the saved bytes. Session metadata records attempt outcomes. Claude PostToolUse and exec enable this path only in compact mode with the router enabled, `HC_AI_FALLBACK=1`, and a nonempty `ANTHROPIC_API_KEY`. Hook stats display all five outcome fields once a session has recorded an attempt.
