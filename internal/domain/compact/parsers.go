@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"path/filepath"
+	"path"
 	"regexp"
 	"sort"
 	"strings"
@@ -405,7 +405,7 @@ func commonDirPrefix(paths []string) string {
 	if len(paths) == 0 {
 		return ""
 	}
-	prefix := filepath.Dir(paths[0])
+	prefix := path.Dir(paths[0])
 	if prefix == "." || prefix == "/" {
 		return ""
 	}
@@ -494,8 +494,8 @@ func foldSearch(original, id, recoverCmd string) string {
 		if strings.ContainsAny(line, " \t") || !strings.Contains(line, "/") {
 			return original
 		}
-		dir := filepath.Dir(line)
-		base := filepath.Base(line)
+		dir := path.Dir(line)
+		base := path.Base(line)
 		if _, exists := byDir[dir]; !exists {
 			dirs = append(dirs, dir)
 		}

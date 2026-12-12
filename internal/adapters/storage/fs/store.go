@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -189,7 +190,7 @@ func checkRoot(root string) (string, error) {
 		return "", err
 	}
 	if !samePath(resolved, p) {
-		return "", errors.New("symlink in session root")
+		return "", fmt.Errorf("symlink in session root: %q resolved to %q", p, resolved)
 	}
 	if err = privateDir(p); err != nil {
 		return "", err

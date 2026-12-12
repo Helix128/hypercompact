@@ -2,6 +2,7 @@ package fs
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,7 +24,7 @@ func makePrivateRoot(path string) error {
 		return err
 	}
 	if !samePath(resolved, parent) {
-		return errors.New("symlink in session root")
+		return fmt.Errorf("symlink in session root: %q resolved to %q", parent, resolved)
 	}
 	if err := makePrivateDir(path); !errors.Is(err, os.ErrExist) {
 		return err
@@ -54,7 +55,7 @@ func makePrivateDir(path string) error {
 	return nil
 }
 
-func samePath(a, b string) bool { return strings.EqualFold(a, b) }
+func samePath(a, b string) bool { return strings.EqualFold(filepath.Clean(a), filepath.Clean(b)) }
 
 func privateDir(path string) error {
 	f, err := openStateFile(path)
