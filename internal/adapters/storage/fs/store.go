@@ -1200,6 +1200,10 @@ func cleanup(root string) {
 		if !identifier.MatchString(entry.Name()) || privateDir(dir) != nil {
 			continue
 		}
+		if _, err := os.Lstat(filepath.Join(dir, ".retired")); err == nil {
+			_ = os.RemoveAll(dir)
+			continue
+		}
 		lock, err := acquire(dir, 0)
 		if err != nil {
 			continue
