@@ -12,6 +12,8 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+const lockWait = 10 * time.Second
+
 func makePrivateRoot(path string) error {
 	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
 		return err

@@ -6,7 +6,10 @@ import (
 	"errors"
 	"os"
 	"syscall"
+	"time"
 )
+
+const lockWait = 2 * time.Second
 
 func makePrivateRoot(path string) error { return os.MkdirAll(path, 0700) }
 func makePrivateDir(path string) error  { return os.Mkdir(path, 0700) }
