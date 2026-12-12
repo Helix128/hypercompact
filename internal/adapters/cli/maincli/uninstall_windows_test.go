@@ -37,7 +37,7 @@ func TestRemoveRunningWindowsExecutable(t *testing.T) {
 	if _, err := os.Stat(target); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("original executable remains: %v", err)
 	}
-	deadline := time.Now().Add(15 * time.Second)
+	deadline := time.Now().Add(60 * time.Second)
 	for {
 		entries, err := os.ReadDir(dir)
 		if err != nil {

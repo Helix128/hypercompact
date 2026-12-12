@@ -40,7 +40,7 @@ func removeWindowsExecutable(self string) error {
 
 	powerShell := filepath.Join(os.Getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
 	cmd := exec.Command(powerShell, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
-		"Wait-Process -Id ([int]$env:HC_UNINSTALL_PID) -Timeout 30 -ErrorAction SilentlyContinue; Remove-Item -LiteralPath $env:HC_UNINSTALL_IMAGE -Force; Remove-Item -LiteralPath $env:HC_UNINSTALL_STAGE -Force")
+		"Wait-Process -Id ([int]$env:HC_UNINSTALL_PID) -Timeout 30 -ErrorAction SilentlyContinue; for ($i = 0; $i -lt 50; $i++) { Remove-Item -LiteralPath $env:HC_UNINSTALL_IMAGE -Force -ErrorAction SilentlyContinue; if (!(Test-Path -LiteralPath $env:HC_UNINSTALL_IMAGE)) { break }; Start-Sleep -Milliseconds 200 }; Remove-Item -LiteralPath $env:HC_UNINSTALL_STAGE -Force -ErrorAction SilentlyContinue")
 	cmd.Env = append(os.Environ(), "HC_UNINSTALL_PID="+strconv.Itoa(os.Getpid()), "HC_UNINSTALL_STAGE="+stage, "HC_UNINSTALL_IMAGE="+staged)
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW}
 	if err := cmd.Start(); err != nil {
