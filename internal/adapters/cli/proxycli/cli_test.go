@@ -3,6 +3,7 @@ package proxycli
 import (
 	"bytes"
 	"context"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -43,13 +44,14 @@ func TestRunDispatch(t *testing.T) {
 }
 
 func TestStateRoot(t *testing.T) {
+	abs := t.TempDir()
 	tests := []struct {
 		name, hc, xdg, want string
 		wantErr             bool
 	}{
-		{"explicit", "/abs/state", "", "/abs/state", false},
+		{"explicit", abs, "", abs, false},
 		{"relative rejected", "rel", "", "", true},
-		{"xdg", "", "/xdg", "/xdg/hypercompact/codex", false},
+		{"xdg", "", abs, filepath.Join(abs, "hypercompact", "codex"), false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

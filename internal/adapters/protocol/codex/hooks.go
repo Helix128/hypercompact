@@ -3,10 +3,14 @@ package codex
 import (
 	"encoding/json"
 	"io"
+	"path/filepath"
+	"runtime"
+	"strings"
 
 	"hypercompact/internal/adapters/hookenv"
 	"hypercompact/internal/adapters/protocol/strictjson"
 	app "hypercompact/internal/application/hooks"
+	"hypercompact/internal/domain/policy"
 	"hypercompact/internal/domain/session"
 )
 
@@ -68,7 +72,20 @@ func HandleWithRouter(selfBin, mode string, router bool, in io.Reader, out io.Wr
 		if event.Name != "Bash" || event.ID == "" {
 			return neutral()
 		}
-		wrapped, ok := app.PlanCommand(event.Input.Command, selfBin, "codex", sid, event.ID, mode)
+		var wrapped string
+		var ok bool
+		if runtime.GOOS == "windows" && filepath.IsAbs(selfBin) {
+			// Do not apply the Bash parser to PowerShell evaluation syntax.
+			// Wrap simple external invocations and let PowerShell handle their
+			// shell shims and Windows path syntax.
+			command := strings.TrimSpace(event.Input.Command)
+			if policy.CanCompactBashCommand(command) && !strings.ContainsAny(command, "`$;|&<>\r\n\"'") {
+				wrapped = policy.BuildPowerShellWrappedCommand(selfBin, "codex", sid, event.ID, mode, false, true, []string{command})
+				ok = true
+			}
+		} else {
+			wrapped, ok = app.PlanCommand(event.Input.Command, selfBin, "codex", sid, event.ID, mode)
+		}
 		if !ok {
 			return neutral()
 		}

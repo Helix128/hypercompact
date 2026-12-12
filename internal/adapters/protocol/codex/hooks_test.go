@@ -12,6 +12,7 @@ func TestHandle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	cwd = strings.ReplaceAll(cwd, `\`, `\\`)
 	ev := func(rest string) string { return `{"session_id":"s1","cwd":"` + cwd + `",` + rest + `}` }
 	cases := []struct {
 		name, in string

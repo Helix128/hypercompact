@@ -10,6 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -205,17 +207,9 @@ func TestHandlersAndExecRoundTrip(t *testing.T) {
 	}
 
 	// 4. Exec preserves non-zero exit code and fails open when state dir is unwritable.
-	binDir := t.TempDir()
-	fakeCargo := filepath.Join(binDir, "cargo")
-	script := "#!/bin/sh\n" +
-		"i=0; while [ $i -lt 120 ]; do printf '    Blocking waiting for file lock on build directory\\n'; i=$((i+1)); done\n" +
-		"printf 'warning: exec_ok\\n'\n"
-	if err := os.WriteFile(fakeCargo, []byte(script), 0700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", binDir+":"+os.Getenv("PATH"))
+	child := hookExecFixture(t, "cargo")
 	var execOut, execErr bytes.Buffer
-	if err := runner.Exec([]string{"--agent", "agy", "--session", "0123456789abcdef0123456789abcdef", "--call-id", "c1", "--mode", "compact", "--", fakeCargo, "test"}, &execOut, &execErr); err != nil {
+	if err := runner.Exec(append([]string{"--agent", "agy", "--session", "0123456789abcdef0123456789abcdef", "--call-id", "c1", "--mode", "compact", "--"}, child...), &execOut, &execErr); err != nil {
 		t.Fatal(err)
 	}
 	ref2 := regexp.MustCompile(`hypercomp show ([0-9a-f]{12})\]`).FindSubmatch(execOut.Bytes())
@@ -330,6 +324,7 @@ func TestInstallPreservesUserHooksAndUninstallsCleanly(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	t.Setenv("CODEX_HOME", "")
 
@@ -453,6 +448,10 @@ func TestGenericCommandEligibilityAndShellExec(t *testing.T) {
 		t.Fatalf("expected --shell wrapper for generic command, got %s", out.String())
 	}
 
+	if runtime.GOOS == "windows" {
+		t.Log("POSIX shell-script fixture skipped on Windows")
+		return
+	}
 	var execOut, execErr bytes.Buffer
 	shellCmd := "i=0; while [ $i -lt 180 ]; do printf '[12:00:00] step %03d ok\\n' $i; i=$((i+1)); done; printf 'warning: shell_exec_sentinel\\n'"
 	if err := runner.Exec([]string{"--agent", "codex", "--session", "0123456789abcdef0123456789abcdef", "--call-id", "c_sh_1", "--mode", "compact", "--shell", "--", shellCmd}, &execOut, &execErr); err != nil {
@@ -549,20 +548,14 @@ func TestExecAppendsExitNoteToFoldedOutput(t *testing.T) {
 	}
 	defer func() { _ = os.Chdir(origDir) }()
 	t.Setenv("HC_HOOKS_STATE_DIR", t.TempDir())
-	script := filepath.Join(t.TempDir(), "killed")
-	body := "#!/bin/sh\n" +
-		"i=0; while [ $i -lt 200 ]; do printf 'test suite::case_%03d ... ok\\n' $i; i=$((i+1)); done\n" +
-		"printf 'wrote 3 of 11 results\\n'\nexit $1\n"
-	if err := os.WriteFile(script, []byte(body), 0700); err != nil {
-		t.Fatal(err)
-	}
 	for code, note := range map[int]string{
 		0:   "",
 		143: "[hypercompact: exit=143; terminated by signal; output may be partial]\n",
 	} {
 		var out bytes.Buffer
-		err := Run(context.Background(), []string{"exec", "--agent", "codex", "--session", "0123456789abcdef0123456789abcdef",
-			"--call-id", fmt.Sprintf("killed-%d", code), "--mode", "compact", "--", script, fmt.Sprint(code)}, nil, &out, io.Discard)
+		args := []string{"exec", "--agent", "codex", "--session", "0123456789abcdef0123456789abcdef",
+			"--call-id", fmt.Sprintf("killed-%d", code), "--mode", "compact", "--"}
+		err := Run(context.Background(), append(args, hookExecFixture(t, "exit-tests", fmt.Sprint(code))...), nil, &out, io.Discard)
 		var exitErr *runner.ExitError
 		if (code == 0 && err != nil) || (code != 0 && (!errors.As(err, &exitErr) || exitErr.Code != code)) {
 			t.Fatalf("exit %d: unexpected error %v", code, err)
@@ -574,6 +567,9 @@ func TestExecAppendsExitNoteToFoldedOutput(t *testing.T) {
 }
 
 func TestExecFoldsPersistentSuccessAndStillFoldsFailure(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a POSIX npm and make shim fixture")
+	}
 	bin := t.TempDir()
 	t.Setenv("HC_HOOKS_STATE_DIR", t.TempDir())
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -619,8 +615,9 @@ func TestExecExitNoteIgnoresLiteralRecoveryText(t *testing.T) {
 	defer func() { _ = os.Chdir(origDir) }()
 	t.Setenv("HC_HOOKS_STATE_DIR", t.TempDir())
 	var out bytes.Buffer
-	err = Run(context.Background(), []string{"exec", "--agent", "codex", "--session", "0123456789abcdef0123456789abcdef",
-		"--call-id", "literal-1", "--mode", "compact", "--shell", "--", "echo 'run hc-hooks show abc'; exit 3"}, nil, &out, io.Discard)
+	args := []string{"exec", "--agent", "codex", "--session", "0123456789abcdef0123456789abcdef",
+		"--call-id", "literal-1", "--mode", "compact", "--"}
+	err = Run(context.Background(), append(args, hookExecFixture(t, "literal")...), nil, &out, io.Discard)
 	var exitErr *runner.ExitError
 	if !errors.As(err, &exitErr) || exitErr.Code != 3 {
 		t.Fatalf("unexpected error %v", err)
@@ -656,4 +653,39 @@ func TestUpdateRejectsInsecureURLs(t *testing.T) {
 			}
 		})
 	}
+}
+
+// hookExecFixture runs the test binary as a child that prints exact fixture bytes.
+func hookExecFixture(t *testing.T, mode string, args ...string) []string {
+	t.Helper()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return append([]string{self, "-test.run=^TestHookExecFixtureChild$", "--", mode}, args...)
+}
+
+func TestHookExecFixtureChild(t *testing.T) {
+	if len(os.Args) < 4 || os.Args[2] != "--" {
+		return
+	}
+	switch os.Args[3] {
+	case "cargo":
+		fmt.Print(strings.Repeat("    Blocking waiting for file lock on build directory\n", 120) + "warning: exec_ok\n")
+	case "exit-tests":
+		for i := 0; i < 200; i++ {
+			fmt.Printf("test suite::case_%03d ... ok\n", i)
+		}
+		fmt.Println("wrote 3 of 11 results")
+		code, _ := strconv.Atoi(os.Args[4])
+		os.Exit(code)
+	case "literal":
+		fmt.Println("run hc-hooks show abc")
+		os.Exit(3)
+	case "data":
+		fmt.Print(os.Args[4])
+	default:
+		os.Exit(9)
+	}
+	os.Exit(0)
 }

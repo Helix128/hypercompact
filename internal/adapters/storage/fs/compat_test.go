@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -219,12 +220,18 @@ func TestCompat_QuotasAndSecurity(t *testing.T) {
 
 	// Symlink and permission rejection.
 	symRoot := filepath.Join(t.TempDir(), "symroot")
-	if err := os.Symlink(root, symRoot); err != nil {
-		t.Fatalf("symlink root: %v", err)
-	}
-	if _, _, err := Create(symRoot, ws, "hc-proxy"); err == nil {
-		t.Fatalf("expected symlinked session root to be rejected")
-	}
+	t.Run("rejects symlinked root", func(t *testing.T) {
+		if err := os.Symlink(root, symRoot); err != nil {
+			if runtime.GOOS == "windows" {
+				t.Skipf("symlink privilege unavailable: %v", err)
+			}
+			t.Fatal(err)
+		}
+		defer os.Remove(symRoot)
+		if _, _, err := Create(symRoot, ws, "hc-proxy"); err == nil {
+			t.Fatal("expected symlinked session root to be rejected")
+		}
+	})
 
 	root2 := filepath.Join(t.TempDir(), "sessions2")
 	s2, sid2, err := Create(root2, ws, "hc-proxy")
@@ -233,11 +240,9 @@ func TestCompat_QuotasAndSecurity(t *testing.T) {
 	}
 	s2.Close()
 	statePath2 := filepath.Join(root2, sid2, "state.json")
-	if err := os.Chmod(statePath2, 0644); err != nil {
-		t.Fatalf("chmod state.json: %v", err)
-	}
+	makeStatePublic(t, statePath2)
 	if _, err := OpenReadOnly(root2, ws, sid2); err == nil {
-		t.Fatalf("expected group/world-readable state.json (0644) to be rejected")
+		t.Fatalf("expected publicly readable state.json to be rejected")
 	}
 }
 

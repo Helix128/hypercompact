@@ -123,7 +123,9 @@ func TestResolve(t *testing.T) {
 			wantVersion: "nightly-1", wantArchiveURL: "https://x/rel/download/nightly-1/hypercompact_darwin_arm64.tar.gz"},
 		{name: "pinned version", channel: "", version: "v1.2.3", goos: "linux", goarch: "arm64",
 			wantVersion: "v1.2.3", wantArchiveURL: "https://x/rel/download/v1.2.3/hypercompact_linux_arm64.tar.gz"},
-		{name: "unsupported os", channel: "stable", goos: "windows", goarch: "amd64", wantErr: "unsupported platform"},
+		{name: "windows", version: "v1.2.3", goos: "windows", goarch: "amd64",
+			wantVersion: "v1.2.3", wantArchiveURL: "https://x/rel/download/v1.2.3/hypercompact_windows_amd64.tar.gz"},
+		{name: "unsupported os", channel: "stable", goos: "plan9", goarch: "amd64", wantErr: "unsupported platform"},
 		{name: "unsupported arch", channel: "stable", goos: "linux", goarch: "386", wantErr: "unsupported platform"},
 		{name: "nightly lookup fails", channel: "nightly", goos: "linux", goarch: "amd64", src: fakeSource{nightlyErr: errors.New("down")}, wantErr: "down"},
 		{name: "empty tag", channel: "", version: "", goos: "linux", goarch: "amd64", wantErr: "invalid release tag"},
@@ -382,5 +384,28 @@ func TestSignatureCheckedBeforeParsing(t *testing.T) {
 	err := Apply(context.Background(), fakeSource{files: files}, testPlan("x.tar.gz"), func(Bundle) error { return nil })
 	if err == nil || !strings.Contains(err.Error(), "any trusted key") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestApplyWindowsReleaseLayout(t *testing.T) {
+	plan := testPlan("hypercompact_windows_arm64.tar.gz")
+	for _, name := range []string{"./hypercomp.exe", "./hypercomp"} {
+		archive := makeTarGz(t, entry{name: name, body: "MZbinary"},
+			entry{name: "./LICENSE", body: "license"}, entry{name: "./README.md", body: "readme"})
+		files := map[string][]byte{"c": []byte(sum(archive) + "  " + plan.Archive + "\n"), "a": archive}
+		called := false
+		err := Apply(context.Background(), fakeSource{files: withSig(files)}, plan, func(bundle Bundle) error {
+			called = true
+			if string(bundle.Binary) != "MZbinary" {
+				t.Fatalf("unexpected bundle %q", bundle.Binary)
+			}
+			return nil
+		})
+		if name == "./hypercomp.exe" && (err != nil || !called) {
+			t.Fatalf("Windows release was rejected: %v", err)
+		}
+		if name == "./hypercomp" && (err == nil || called) {
+			t.Fatal("Linux executable accepted in Windows release")
+		}
 	}
 }

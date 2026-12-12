@@ -82,7 +82,7 @@ type Bundle struct {
 }
 
 func Resolve(ctx context.Context, source Source, channel, version, baseURL, goos, goarch string) (Plan, error) {
-	if (goos != "linux" && goos != "darwin") || (goarch != "amd64" && goarch != "arm64") {
+	if (goos != "linux" && goos != "darwin" && goos != "windows") || (goarch != "amd64" && goarch != "arm64") {
 		return Plan{}, fmt.Errorf("unsupported platform %s/%s", goos, goarch)
 	}
 	if channel == "stable" {
@@ -132,7 +132,11 @@ func Apply(ctx context.Context, source Source, plan Plan, install func(Bundle) e
 	if !bytes.Equal(digest[:], expected) {
 		return fmt.Errorf("checksum mismatch for %s (expected %x, got %x)", plan.Archive, expected, digest)
 	}
-	bundle, err := unpack(archive)
+	executable := "hypercomp"
+	if strings.HasPrefix(plan.Archive, "hypercompact_windows_") {
+		executable += ".exe"
+	}
+	bundle, err := unpack(archive, executable)
 	if err != nil {
 		return err
 	}
@@ -161,7 +165,7 @@ func checksumFor(checksums []byte, archive string) ([]byte, error) {
 	return nil, fmt.Errorf("%s not found in checksums.txt", archive)
 }
 
-func unpack(archive []byte) (Bundle, error) {
+func unpack(archive []byte, executable string) (Bundle, error) {
 	stream, err := gzip.NewReader(bytes.NewReader(archive))
 	if err != nil {
 		return Bundle{}, err
@@ -178,12 +182,16 @@ func unpack(archive []byte) (Bundle, error) {
 		if err != nil {
 			return Bundle{}, err
 		}
-		// Only the exact hypercomp entry is accepted (the release tars "."), so
-		// traversal, nested, absolute and symlink entries are all rejected.
+		// Only top-level regular files from the release layout are accepted.
+		// Documentation is never extracted.
 		if header.Typeflag == tar.TypeDir && (header.Name == "./" || header.Name == ".") {
 			continue
 		}
-		if (header.Name != "hypercomp" && header.Name != "./hypercomp") ||
+		name := strings.TrimPrefix(header.Name, "./")
+		if (name == "LICENSE" || name == "README.md") && header.Typeflag == tar.TypeReg {
+			continue
+		}
+		if name != executable ||
 			header.Typeflag != tar.TypeReg || bundle.Binary != nil || header.Size <= 0 {
 			return Bundle{}, fmt.Errorf("invalid archive entry %q", header.Name)
 		}

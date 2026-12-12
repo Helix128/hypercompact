@@ -189,7 +189,7 @@ func TestSemanticOptInHooksAndExec(t *testing.T) {
 	}
 
 	status.Store(0)
-	execArgs := []string{"exec", "--agent", "codex", "--session", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "--call-id", "semantic-exec", "--router", "--", "printf", "%s", original}
+	execArgs := append([]string{"exec", "--agent", "codex", "--session", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "--call-id", "semantic-exec", "--router", "--"}, hookExecFixture(t, "data", original)...)
 	runExec := func() string {
 		t.Helper()
 		var output, stderr bytes.Buffer

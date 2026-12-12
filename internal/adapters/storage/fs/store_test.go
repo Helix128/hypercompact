@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -131,9 +132,11 @@ func TestIntegrityAndExpiry(t *testing.T) {
 	if _, err = Open(root, workspace, id, "writer"); err == nil {
 		t.Fatal("expired session opened")
 	}
-	if info, err := os.Stat(filepath.Join(root, id, "state.json")); err != nil || info.Mode().Perm() != 0600 {
+	f, _, err := openPrivateFile(filepath.Join(root, id), "state.json")
+	if err != nil {
 		t.Fatal("state permissions", err)
 	}
+	f.Close()
 }
 
 func TestCleanupSkipsLockedAndRemovesExpired(t *testing.T) {
@@ -693,7 +696,10 @@ func TestVersionedProjectionReopensAndKeepsOriginal(t *testing.T) {
 func writeSession(t *testing.T, root, id, state string, meta *metadata) string {
 	t.Helper()
 	dir := filepath.Join(root, id)
-	if err := os.MkdirAll(dir, 0700); err != nil {
+	if err := makePrivateRoot(root); err != nil {
+		t.Fatal(err)
+	}
+	if err := makePrivateDir(dir); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "state.json"), []byte(state), 0600); err != nil {
@@ -710,7 +716,7 @@ func writeSession(t *testing.T, root, id, state string, meta *metadata) string {
 
 func TestCleanupDecidesFromMetadataOnly(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "store")
-	if err := os.MkdirAll(root, 0700); err != nil {
+	if err := makePrivateRoot(root); err != nil {
 		t.Fatal(err)
 	}
 	// state.json is undecodable: cleanup must not need it when meta.json is valid.
@@ -840,6 +846,9 @@ func TestConcurrentWritersAndReader(t *testing.T) {
 }
 
 func TestUnreadableMetadataDoesNotResetSession(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires POSIX read permission bits")
+	}
 	if os.Geteuid() == 0 {
 		t.Skip("chmod 000 does not block root")
 	}
@@ -990,6 +999,9 @@ func TestUpdateStatsNoChangeSkipsWrite(t *testing.T) {
 }
 
 func TestWorkspaceKeyGitTimeout(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a POSIX executable fixture")
+	}
 	bin := t.TempDir()
 	if err := os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\nexec sleep 30\n"), 0755); err != nil {
 		t.Fatal(err)

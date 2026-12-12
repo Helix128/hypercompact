@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 
 	"hypercompact/internal/adapters/protocol/strictjson"
 	session "hypercompact/internal/adapters/storage/fs"
@@ -83,15 +84,31 @@ func StateRoot() (string, error) {
 		}
 		return root, nil
 	}
-	root := os.Getenv("XDG_STATE_HOME")
-	if root == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return "", err
-		}
-		root = filepath.Join(home, ".local", "state")
+	root, err := StateBase()
+	if err != nil {
+		return "", err
 	}
 	return filepath.Join(root, "hypercompact", "hooks"), nil
+}
+
+// StateBase selects the platform's per-user state directory.
+func StateBase() (string, error) {
+	if root := os.Getenv("XDG_STATE_HOME"); root != "" {
+		return root, nil
+	}
+	if runtime.GOOS == "windows" {
+		if root := os.Getenv("LOCALAPPDATA"); filepath.IsAbs(root) {
+			return root, nil
+		}
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	if runtime.GOOS == "windows" {
+		return filepath.Join(home, "AppData", "Local"), nil
+	}
+	return filepath.Join(home, ".local", "state"), nil
 }
 
 func StateRootForAgent(agent string) (string, error) {

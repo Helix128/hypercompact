@@ -12,10 +12,10 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
 	"hypercompact/internal/adapters/cli/evidencecli"
+	"hypercompact/internal/adapters/hookenv"
 	"hypercompact/internal/adapters/httpproxy"
 	"hypercompact/internal/adapters/protocol/responses"
 	session "hypercompact/internal/adapters/storage/fs"
@@ -53,13 +53,9 @@ func stateRoot() (string, error) {
 		}
 		return root, nil
 	}
-	root := os.Getenv("XDG_STATE_HOME")
-	if root == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return "", err
-		}
-		root = filepath.Join(home, ".local", "state")
+	root, err := hookenv.StateBase()
+	if err != nil {
+		return "", err
 	}
 	return filepath.Join(root, "hypercompact", "codex"), nil
 }
@@ -124,7 +120,7 @@ func runCmd(ctx context.Context, args []string) error {
 		if *sessID != "" {
 			return errors.New("--session requires --profile api")
 		}
-		return syscall.Exec(codexBin, append([]string{codexBin}, codexArgs...), os.Environ())
+		return runNative(codexBin, codexArgs)
 	case "api":
 		if *mode == "" {
 			*mode = "observe"
@@ -206,7 +202,7 @@ func runCmd(ctx context.Context, args []string) error {
 	}
 
 	sigCh := make(chan os.Signal, 4)
-	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGWINCH)
+	signal.Notify(sigCh, proxySignals...)
 	defer signal.Stop(sigCh)
 
 	done := make(chan error, 1)
@@ -218,11 +214,11 @@ func runCmd(ctx context.Context, args []string) error {
 	for {
 		select {
 		case <-ctx.Done():
-			_ = cmd.Process.Signal(syscall.SIGTERM)
+			terminateChild(cmd.Process)
 			waitErr = <-done
 			goto finished
 		case sig := <-sigCh:
-			_ = cmd.Process.Signal(sig)
+			forwardProxySignal(cmd.Process, sig)
 		case waitErr = <-done:
 			goto finished
 		}

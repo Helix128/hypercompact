@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 
@@ -206,7 +207,7 @@ func modifyJSON(path string, mutate func(m map[string]any) error) error {
 // isHypercompactCmd matches only commands whose executable is hypercomp (or the
 // legacy hc-hooks) followed by `<marker>` and an optional `--mode <mode>`.
 func isHypercompactCmd(cmd, marker string) bool {
-	re := regexp.MustCompile(`(^|[/'"])(hypercomp|hc-hooks)['"]? ` + regexp.QuoteMeta(marker) + `( --mode (observe|compact))?$`)
+	re := regexp.MustCompile(`(^|[\\/'"])(hypercomp|hc-hooks)(?i:\.exe)?['"]? ` + regexp.QuoteMeta(marker) + `( --mode (observe|compact))?$`)
 	return re.MatchString(strings.TrimSpace(cmd))
 }
 
@@ -332,12 +333,25 @@ func installAgy(path, scope, projectDir, mode, selfBin string) error {
 	return nil
 }
 
+// HookEntry builds the executable command for installed and temporary hooks.
+func HookEntry(selfBin, agent, mode string) map[string]any {
+	entry := map[string]any{"type": "command"}
+	bin := policy.ShellQuote(selfBin)
+	if runtime.GOOS == "windows" && filepath.IsAbs(selfBin) {
+		bin = "& " + policy.ShellQuotePowerShell(selfBin)
+		if agent == "claude" {
+			entry["shell"] = "powershell"
+		}
+	}
+	entry["command"] = fmt.Sprintf("%s handle %s --mode %s", bin, agent, mode)
+	return entry
+}
+
 func installClaudeCodex(agent, scope, projectDir, mode, selfBin, path string) (string, error) {
 
 	prev, prevErr := os.ReadFile(path)
 	marker := "handle " + agent
-	cmd := fmt.Sprintf("%s handle %s --mode %s", policy.ShellQuote(selfBin), agent, mode)
-	entry := map[string]any{"type": "command", "command": cmd}
+	entry := HookEntry(selfBin, agent, mode)
 	err := modifyJSON(path, func(rootDoc map[string]any) error {
 		hooksMap, ok := rootDoc["hooks"].(map[string]any)
 		if !ok || hooksMap == nil {

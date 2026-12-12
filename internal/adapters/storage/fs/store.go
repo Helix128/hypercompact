@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -16,10 +17,10 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 	"unicode/utf8"
 
+	"hypercompact/internal/adapters/filelock"
 	"hypercompact/internal/domain/compact"
 	domain "hypercompact/internal/domain/session"
 )
@@ -176,34 +177,20 @@ func cleanGitEnv() []string {
 	}
 	return clean
 }
-func privateDir(path string) error {
-	fi, err := os.Lstat(path)
-	if err != nil {
-		return err
-	}
-	if !fi.IsDir() || fi.Mode()&os.ModeSymlink != 0 || fi.Mode().Perm()&0077 != 0 {
-		return errors.New("session directory is not private")
-	}
-	st, ok := fi.Sys().(*syscall.Stat_t)
-	if !ok || int(st.Uid) != os.Geteuid() {
-		return errors.New("session directory has wrong owner")
-	}
-	return nil
-}
 func checkRoot(root string) (string, error) {
 	p, err := filepath.Abs(root)
 	if err != nil {
 		return "", err
 	}
-	if err = os.MkdirAll(p, 0700); err != nil {
+	if err = makePrivateRoot(p); err != nil {
 		return "", err
 	}
 	resolved, err := filepath.EvalSymlinks(p)
 	if err != nil {
 		return "", err
 	}
-	if resolved != p {
-		return "", errors.New("symlink in session root")
+	if !samePath(resolved, p) {
+		return "", fmt.Errorf("symlink in session root: %q resolved to %q", p, resolved)
 	}
 	if err = privateDir(p); err != nil {
 		return "", err
@@ -216,19 +203,18 @@ func checkRoot(root string) (string, error) {
 const lockWait = 2 * time.Second
 
 func acquire(dir string, wait time.Duration) (*os.File, error) {
-	fd, err := syscall.Open(filepath.Join(dir, "lock"), syscall.O_CREAT|syscall.O_RDWR|syscall.O_NOFOLLOW, 0600)
+	path := filepath.Join(dir, "lock")
+	f, err := filelock.Open(path)
 	if err != nil {
 		return nil, err
 	}
-	f := os.NewFile(uintptr(fd), "lock")
-	fi, err := f.Stat()
-	if err != nil || !fi.Mode().IsRegular() || fi.Mode().Perm()&0077 != 0 {
+	if err = checkPrivateFile(f); err != nil {
 		f.Close()
-		return nil, errors.New("invalid session lock")
+		return nil, err
 	}
 	deadline := time.Now().Add(wait)
 	for {
-		if err = syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB); err == nil || !time.Now().Before(deadline) {
+		if err = filelock.Try(f); !filelock.Busy(err) || !time.Now().Before(deadline) {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -237,21 +223,36 @@ func acquire(dir string, wait time.Duration) (*os.File, error) {
 		f.Close()
 		return nil, errors.New("session already in use")
 	}
+	if _, err := os.Lstat(filepath.Join(dir, ".retired")); err == nil || !errors.Is(err, os.ErrNotExist) {
+		f.Close()
+		return nil, errors.New("session retired")
+	}
+	// A waiter may still hold the old lock handle after expiry cleanup has
+	// retired that session directory. It must not modify a new session.
+	locked, lockErr := f.Stat()
+	current, pathErr := os.Lstat(path)
+	if lockErr != nil || pathErr != nil || !os.SameFile(locked, current) {
+		f.Close()
+		return nil, errors.New("session retired while waiting for its lock")
+	}
 	return f, nil
 }
 
 func openPrivateFile(dir, name string) (*os.File, os.FileInfo, error) {
-	fd, err := syscall.Open(filepath.Join(dir, name), syscall.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	f, err := openStateFile(filepath.Join(dir, name))
 	if err != nil {
 		return nil, nil, err
 	}
-	f := os.NewFile(uintptr(fd), name)
+	if err = checkPrivateFile(f); err != nil {
+		f.Close()
+		return nil, nil, err
+	}
 	fi, err := f.Stat()
 	maxSize := int64(maxStore)
 	if name == "meta.json" {
 		maxSize = maxMetadata
 	}
-	if err != nil || !fi.Mode().IsRegular() || fi.Mode().Perm()&0077 != 0 || fi.Size() > maxSize {
+	if err != nil || fi.Size() > maxSize {
 		f.Close()
 		return nil, nil, errInvalidFile
 	}
@@ -266,7 +267,7 @@ func readMetadata(dir string) (metadata, error) {
 	if errors.Is(err, os.ErrNotExist) {
 		return metadata{}, err
 	}
-	if errors.Is(err, errInvalidFile) || errors.Is(err, syscall.ELOOP) {
+	if errors.Is(err, errInvalidFile) {
 		return metadata{}, errCorruptMeta
 	}
 	if err != nil {
@@ -282,7 +283,7 @@ func readMetadata(dir string) (metadata, error) {
 
 func loadStored(dir string) (storedState, error) {
 	f, _, err := openPrivateFile(dir, "state.json")
-	if errors.Is(err, errInvalidFile) || errors.Is(err, syscall.ELOOP) {
+	if errors.Is(err, errInvalidFile) {
 		return storedState{}, errCorruptState
 	}
 	if err != nil {
@@ -345,25 +346,16 @@ func removeState(dir string) error {
 }
 
 func quarantineState(dir string) error {
-	err := os.Rename(filepath.Join(dir, "state.json"), filepath.Join(dir, "state.json.corrupt"))
+	err := replaceState(filepath.Join(dir, "state.json"), filepath.Join(dir, "state.json.corrupt"))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	return syncDir(dir)
 }
 
-func syncDir(path string) error {
-	dir, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer dir.Close()
-	return dir.Sync()
-}
-
 func validWriter(w string) bool { return len(w) > 0 && len(w) <= 128 }
 func validRecoverCmd(cmd string) bool {
-	return cmd == "" || (len(cmd) <= 64 && recoverPattern.MatchString(cmd))
+	return cmd == "" || cmd == "hypercomp codex show" || (len(cmd) <= 64 && recoverPattern.MatchString(cmd))
 }
 func Create(root, workspace, writer string) (*Store, string, error) {
 	return CreateWithRecover(root, workspace, writer, "")
@@ -393,7 +385,7 @@ func CreateWithRecover(root, workspace, writer, recoverCmd string) (*Store, stri
 		return nil, "", err
 	}
 	dir := filepath.Join(root, id)
-	if err = os.Mkdir(dir, 0700); err != nil {
+	if err = makePrivateDir(dir); err != nil {
 		return nil, "", err
 	}
 	lock, err := acquire(dir, lockWait)
@@ -425,7 +417,7 @@ func openReadOnly(root, workspace, id string, normalizeWorkspace bool) (*Store, 
 		return nil, err
 	}
 	resolved, err := filepath.EvalSymlinks(p)
-	if err != nil || resolved != p {
+	if err != nil || !samePath(resolved, p) {
 		return nil, errors.New("session unavailable")
 	}
 	if err = privateDir(p); err != nil {
@@ -473,7 +465,7 @@ func OpenOrCreate(root, workspace, id, writer, recoverCmd string) (*Store, error
 	}
 	cleanup(root)
 	dir := filepath.Join(root, id)
-	if err = os.Mkdir(dir, 0700); err != nil && !os.IsExist(err) {
+	if err = makePrivateDir(dir); err != nil && !os.IsExist(err) {
 		return nil, err
 	}
 	if err = privateDir(dir); err != nil {
@@ -560,7 +552,7 @@ func visitSessions(root, workspace string, visit func(string, *Store) bool) erro
 		}
 		return err
 	}
-	if resolved != p || privateDir(p) != nil {
+	if !samePath(resolved, p) || privateDir(p) != nil {
 		return errors.New("session root unavailable")
 	}
 	if workspace != "" {
@@ -735,15 +727,10 @@ func (s *Store) saveFile(name string, b []byte) error {
 	if err != nil {
 		return err
 	}
-	if err = os.Rename(tempName, filepath.Join(s.dir, name)); err != nil {
+	if err = replaceState(tempName, filepath.Join(s.dir, name)); err != nil {
 		return err
 	}
-	dir, err := os.Open(s.dir)
-	if err != nil {
-		return err
-	}
-	defer dir.Close()
-	return dir.Sync()
+	return syncDir(s.dir)
 }
 func (s *Store) Close() error {
 	s.mu.Lock()
@@ -760,7 +747,6 @@ func (s *Store) Close() error {
 	if err == nil {
 		s.data = d
 	}
-	syscall.Flock(int(s.lock.Fd()), syscall.LOCK_UN)
 	e := s.lock.Close()
 	s.lock = nil
 	cleanup(filepath.Dir(s.dir))
@@ -1206,11 +1192,16 @@ func cleanup(root string) {
 		return
 	}
 	for _, entry := range entries {
-		if !identifier.MatchString(entry.Name()) {
+		dir := filepath.Join(root, entry.Name())
+		if retired, ok := strings.CutPrefix(entry.Name(), ".expired-"); ok && identifier.MatchString(retired) {
+			_ = os.RemoveAll(dir)
 			continue
 		}
-		dir := filepath.Join(root, entry.Name())
-		if privateDir(dir) != nil {
+		if !identifier.MatchString(entry.Name()) || privateDir(dir) != nil {
+			continue
+		}
+		if _, err := os.Lstat(filepath.Join(dir, ".retired")); err == nil {
+			_ = os.RemoveAll(dir)
 			continue
 		}
 		lock, err := acquire(dir, 0)
@@ -1218,11 +1209,10 @@ func cleanup(root string) {
 			continue
 		}
 		if expired(dir) {
-			os.RemoveAll(dir)
-		} else {
-			removeStaleTemps(dir)
+			removeExpiredSession(dir, lock)
+			continue
 		}
-		syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
+		removeStaleTemps(dir)
 		lock.Close()
 	}
 }

@@ -3,6 +3,7 @@ package installer
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -12,6 +13,7 @@ func TestInstallAndUninstallRegistersMCPPreservingExisting(t *testing.T) {
 	claudeDir := filepath.Join(home, ".claude-cfg")
 	codexDir := filepath.Join(home, ".codex-cfg")
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("CLAUDE_CONFIG_DIR", claudeDir)
 	t.Setenv("CODEX_HOME", codexDir)
 
@@ -100,6 +102,7 @@ func TestInstallSkillUserAndProjectScopes(t *testing.T) {
 	claudeDir := filepath.Join(home, ".claude-cfg")
 	projectDir := filepath.Join(home, "repo")
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("CLAUDE_CONFIG_DIR", claudeDir)
 
 	for _, agent := range []string{"claude", "codex", "agy"} {
@@ -142,6 +145,7 @@ func TestInstallSkillUserAndProjectScopes(t *testing.T) {
 func TestLegacyHcHooksDetectionAndReplacement(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	t.Setenv("CODEX_HOME", "")
 
@@ -198,6 +202,9 @@ func TestConfigRewritePreservesBigIntsAndSymlink(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(real, link); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("symlink unavailable: %v", err)
+		}
 		t.Fatal(err)
 	}
 	if err := upsertJSONMCP(link, "/bin/hc"); err != nil {
@@ -210,7 +217,7 @@ func TestConfigRewritePreservesBigIntsAndSymlink(t *testing.T) {
 	if !strings.Contains(string(b), "12345678901234567890") || !strings.Contains(string(b), "a<b&c") {
 		t.Fatalf("lossy rewrite: %s", b)
 	}
-	if fi, _ := os.Stat(real); fi.Mode().Perm() != 0o640 {
+	if fi, _ := os.Stat(real); runtime.GOOS != "windows" && fi.Mode().Perm() != 0o640 {
 		t.Fatalf("mode changed: %v", fi.Mode())
 	}
 	dangling := filepath.Join(dir, "dangling.json")
@@ -272,6 +279,7 @@ func TestIsHypercompactCmdIsNotOverBroad(t *testing.T) {
 func TestUninstallKeepsUserFilesAndHooks(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, "c"))
 	if _, err := InstallSkill("claude", "user", "."); err != nil {
 		t.Fatal(err)
@@ -312,6 +320,7 @@ func TestInstallRollsBackHooksWhenMCPFails(t *testing.T) {
 	home := t.TempDir()
 	cfg := filepath.Join(home, "c")
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("CLAUDE_CONFIG_DIR", cfg)
 	os.MkdirAll(cfg, 0o755)
 	orig := `{"theme":"dark"}`
@@ -329,5 +338,23 @@ func TestInstallRollsBackHooksWhenMCPFails(t *testing.T) {
 func TestTOMLEscapeRejectsControlChars(t *testing.T) {
 	if err := upsertCodexTOMLMCP(filepath.Join(t.TempDir(), "c.toml"), "/bin/a\nb"); err == nil {
 		t.Fatal("expected error")
+	}
+}
+
+func TestWindowsHookPathWithSpaces(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows hook command")
+	}
+	const bin = `C:\Program Files\Dev's Tools\hypercomp.exe`
+	for _, client := range []string{"claude", "codex"} {
+		hook := HookEntry(bin, client, "compact")
+		command := hook["command"].(string)
+		want := `& 'C:\Program Files\Dev''s Tools\hypercomp.exe' handle ` + client + " --mode compact"
+		if command != want || !isHypercompactCmd(command, "handle "+client) {
+			t.Fatalf("Windows %s hook command: %s", client, command)
+		}
+		if client == "claude" && hook["shell"] != "powershell" {
+			t.Fatal("Claude hook did not select PowerShell")
+		}
 	}
 }

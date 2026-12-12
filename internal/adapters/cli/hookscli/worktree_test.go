@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -34,6 +35,9 @@ func cleanGitTestEnv() []string {
 
 func runGitCLI(t *testing.T, dir string, args ...string) {
 	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skipf("Git unavailable: %v", err)
+	}
 	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
 	cmd.Env = cleanGitTestEnv()
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -200,6 +204,10 @@ func TestWorktreeHookRecordingAndRecoveryAcrossWorktreesAndRemoval(t *testing.T)
 
 	binDir := t.TempDir()
 	fakeCargo := filepath.Join(binDir, "cargo")
+	if runtime.GOOS == "windows" {
+		t.Log("POSIX external-command fixture skipped on Windows")
+		return
+	}
 	script := "#!/bin/sh\ni=0; while [ $i -lt 120 ]; do printf '    Blocking waiting for file lock on build directory\\n'; i=$((i+1)); done\nprintf 'warning: t002_diagnostic\\n'\n"
 	if err := os.WriteFile(fakeCargo, []byte(script), 0700); err != nil {
 		t.Fatal(err)

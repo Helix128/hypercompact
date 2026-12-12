@@ -2,7 +2,7 @@ package compact
 
 import (
 	"fmt"
-	"path/filepath"
+	"path"
 	"strings"
 	"unicode/utf8"
 )
@@ -65,7 +65,7 @@ func longestCommonDirPrefix(paths []string) string {
 	if len(paths) == 0 {
 		return ""
 	}
-	prefix := filepath.Dir(paths[0])
+	prefix := path.Dir(paths[0])
 	if prefix == "." || prefix == "/" {
 		return ""
 	}

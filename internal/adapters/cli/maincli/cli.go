@@ -14,6 +14,7 @@ import (
 
 	"hypercompact/internal/adapters/cli/hookscli"
 	"hypercompact/internal/adapters/cli/proxycli"
+	"hypercompact/internal/adapters/installer"
 	"hypercompact/internal/adapters/runner"
 	"hypercompact/internal/domain/policy"
 )
@@ -236,9 +237,8 @@ func uninstallCmd(ctx context.Context, args []string, in io.Reader, out, errOut 
 		return err
 	}
 
-	// Remove hypercomp and any legacy multi-binary leftovers in binDir.
-	for _, name := range []string{"hypercomp", "hc-hooks", "hc-proxy", "hc-claude"} {
-		_ = os.Remove(filepath.Join(binDir, name))
+	if err := removeBinaries(selfBin); err != nil {
+		return err
 	}
 	fmt.Fprintf(out, "Removed hypercomp from %s\n", binDir)
 	return nil
@@ -303,20 +303,20 @@ func claudeCmd(ctx context.Context, args []string, in io.Reader, out, errOut io.
 			return err
 		}
 		extraDir = filepath.Dir(selfBin)
-		hookCmd := fmt.Sprintf("%s handle claude --mode %s", policy.ShellQuote(selfBin), mode)
+		hookEntry := installer.HookEntry(selfBin, "claude", mode)
 		settingsDoc := map[string]any{
 			"hooks": map[string]any{
 				"PreToolUse": []any{
-					map[string]any{"matcher": "Bash", "hooks": []any{map[string]any{"type": "command", "command": hookCmd}}},
+					map[string]any{"matcher": "Bash", "hooks": []any{hookEntry}},
 				},
 				"PostToolUse": []any{
-					map[string]any{"matcher": "Bash|Grep|Glob|WebFetch|WebSearch|mcp__.*", "hooks": []any{map[string]any{"type": "command", "command": hookCmd}}},
+					map[string]any{"matcher": "Bash|Grep|Glob|WebFetch|WebSearch|mcp__.*", "hooks": []any{hookEntry}},
 				},
 				"PreCompact": []any{
-					map[string]any{"hooks": []any{map[string]any{"type": "command", "command": hookCmd}}},
+					map[string]any{"hooks": []any{hookEntry}},
 				},
 				"PostCompact": []any{
-					map[string]any{"hooks": []any{map[string]any{"type": "command", "command": hookCmd}}},
+					map[string]any{"hooks": []any{hookEntry}},
 				},
 			},
 		}

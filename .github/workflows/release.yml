@@ -69,6 +69,8 @@ jobs:
         include:
           - {runner: ubuntu-24.04, goos: linux, goarch: amd64}
           - {runner: ubuntu-24.04-arm, goos: linux, goarch: arm64}
+          - {runner: windows-2025, goos: windows, goarch: amd64}
+          - {runner: windows-11-arm, goos: windows, goarch: arm64}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     steps:
@@ -79,17 +81,24 @@ jobs:
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
-          cache-dependency-path: go.mod
+          cache-dependency-path: go.sum
+          architecture: ${{ matrix.goarch }}
 
-      - name: Run tests
+      - name: Run Linux tests
+        if: runner.os == 'Linux'
         run: |
-          # macOS may set TMPDIR through /var, a symlink rejected by the session store.
+          # The session store requires a canonical temp directory.
           test_tmpdir="$(cd -P -- "${TMPDIR:-/tmp}" && pwd -P)"
           export TMPDIR="$test_tmpdir"
           go test -race ./...
           python3 -m unittest discover -s tests
 
+      - name: Run Windows tests
+        if: runner.os == 'Windows'
+        run: go test ./...
+
       - name: Build and smoke-test release archive
+        shell: bash
         env:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
@@ -103,17 +112,21 @@ jobs:
           stage="$scratch/stage"
           unpacked="$scratch/unpacked"
           mkdir -p "$stage" "$unpacked" dist
-          go build -trimpath -ldflags="-s -w -X hypercompact/internal/adapters/cli/maincli.Version=$VERSION" -o "$stage/hypercomp" ./cmd/hypercomp
+          executable=hypercomp
+          if [[ "$GOOS" == windows ]]; then
+            executable=hypercomp.exe
+          fi
+          go build -trimpath -ldflags="-s -w -X hypercompact/internal/adapters/cli/maincli.Version=$VERSION" -o "$stage/$executable" ./cmd/hypercomp
           cp LICENSE README.md "$stage/"
-          chmod +x "$stage/hypercomp"
+          chmod +x "$stage/$executable"
           tar -C "$stage" -czf "$archive" .
 
           tar -xzf "$archive" -C "$unpacked"
-          test "$("$unpacked/hypercomp" --version)" = "hypercomp $VERSION"
-          "$unpacked/hypercomp" --help
-          "$unpacked/hypercomp" hooks --help
-          "$unpacked/hypercomp" proxy --help
-          "$unpacked/hypercomp" update channel stable --dry-run
+          test "$("$unpacked/$executable" --version)" = "hypercomp $VERSION"
+          "$unpacked/$executable" --help
+          "$unpacked/$executable" hooks --help
+          "$unpacked/$executable" proxy --help
+          "$unpacked/$executable" update --version "$VERSION" --dry-run
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: needs.prepare.outputs.channel != 'ci'
@@ -143,7 +156,7 @@ jobs:
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
-          cache-dependency-path: go.mod
+          cache-dependency-path: go.sum
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
@@ -155,7 +168,7 @@ jobs:
         working-directory: dist
         run: |
           set -euo pipefail
-          archives=(hypercompact_linux_{amd64,arm64}.tar.gz)
+          archives=(hypercompact_{linux,windows}_{amd64,arm64}.tar.gz)
           sha256sum "${archives[@]}" > checksums.txt
 
       - name: Sign checksums
@@ -178,7 +191,7 @@ jobs:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           set -euo pipefail
-          assets=(dist/hypercompact_linux_{amd64,arm64}.tar.gz dist/checksums.txt dist/checksums.txt.sig)
+          assets=(dist/hypercompact_{linux,windows}_{amd64,arm64}.tar.gz dist/checksums.txt dist/checksums.txt.sig)
           if [[ "$CHANNEL" == nightly ]]; then
             if [[ "$(gh release view "$VERSION" --json isDraft --jq .isDraft 2>/dev/null)" == false ]]; then
               exit 0
