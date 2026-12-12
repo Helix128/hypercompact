@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"hypercompact/internal/adapters/release"
 	"hypercompact/internal/adapters/runner"
 )
 
@@ -50,6 +51,7 @@ func TestUnknownCommandReturnsExit2(t *testing.T) {
 func TestInstallAndUninstallRouting(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 
 	var out, errOut bytes.Buffer
 	// Non-interactive install defaults to all.
@@ -75,10 +77,11 @@ func TestInstallAndUninstallRouting(t *testing.T) {
 func TestUninstallAllPromptAndLegacyCleanup(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 
 	binDir := t.TempDir()
-	fakeExe := filepath.Join(binDir, "hypercomp")
-	for _, name := range []string{"hypercomp", "hc-hooks", "hc-proxy", "hc-claude"} {
+	fakeExe := filepath.Join(binDir, release.ExecutableName())
+	for _, name := range []string{release.ExecutableName(), "hc-hooks", "hc-proxy", "hc-claude"} {
 		if err := os.WriteFile(filepath.Join(binDir, name), []byte("stub"), 0755); err != nil {
 			t.Fatal(err)
 		}
@@ -103,7 +106,7 @@ func TestUninstallAllPromptAndLegacyCleanup(t *testing.T) {
 	if err := Run(context.Background(), []string{"uninstall", "-y"}, strings.NewReader(""), &out, &errOut); err != nil {
 		t.Fatalf("uninstall -y failed: %v", err)
 	}
-	for _, name := range []string{"hypercomp", "hc-hooks", "hc-proxy", "hc-claude"} {
+	for _, name := range []string{release.ExecutableName(), "hc-hooks", "hc-proxy", "hc-claude"} {
 		if _, statErr := os.Stat(filepath.Join(binDir, name)); !os.IsNotExist(statErr) {
 			t.Fatalf("expected %s removed, stat err=%v", name, statErr)
 		}
@@ -113,7 +116,12 @@ func TestUninstallAllPromptAndLegacyCleanup(t *testing.T) {
 func TestClientSubcommandsAndStubLaunch(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 
+	testBin, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
 	// Stub lookPath and execCommand so no real AI client is ever launched.
 	origLook := lookPath
 	origExec := execCommand
@@ -134,7 +142,7 @@ func TestClientSubcommandsAndStubLaunch(t *testing.T) {
 	execCommand = func(ctx context.Context, name string, arg ...string) *exec.Cmd {
 		seenBin = name
 		seenArgs = append([]string(nil), arg...)
-		return exec.CommandContext(ctx, "true")
+		return exec.CommandContext(ctx, testBin, "-test.run=^$")
 	}
 
 	var out, errOut bytes.Buffer
@@ -167,7 +175,7 @@ func TestClientSubcommandsAndStubLaunch(t *testing.T) {
 
 	// Missing agy binary exits 127.
 	lookPath = func(string) (string, error) { return "", errors.New("missing") }
-	err := Run(context.Background(), []string{"agy"}, strings.NewReader(""), &out, &errOut)
+	err = Run(context.Background(), []string{"agy"}, strings.NewReader(""), &out, &errOut)
 	var exitErr *runner.ExitError
 	if !errors.As(err, &exitErr) || exitErr.Code != 127 {
 		t.Fatalf("expected exit 127 for missing agy, got %v", err)

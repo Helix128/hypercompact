@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -61,8 +62,13 @@ func TestStateRootHomeFallback(t *testing.T) {
 	t.Setenv("HC_HOOKS_STATE_DIR", "")
 	t.Setenv("XDG_STATE_HOME", "")
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("LOCALAPPDATA", "")
 	got, err := StateRoot()
 	want := filepath.Join(home, ".local", "state", "hypercompact", "hooks")
+	if runtime.GOOS == "windows" {
+		want = filepath.Join(home, "AppData", "Local", "hypercompact", "hooks")
+	}
 	if err != nil || got != want {
 		t.Fatalf("got (%q, %v), want %q", got, err, want)
 	}
@@ -102,8 +108,12 @@ func TestCanonAbsDir(t *testing.T) {
 	real, _ := filepath.EvalSymlinks(dir)
 	link := filepath.Join(t.TempDir(), "link")
 	if err := os.Symlink(dir, link); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("symlink privilege unavailable: %v", err)
+		}
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = os.Remove(link) })
 	missing := filepath.Join(dir, "nope", "..", "gone")
 	tests := []struct {
 		name, in, want string
@@ -125,14 +135,19 @@ func TestCanonAbsDir(t *testing.T) {
 }
 
 func TestSameCwd(t *testing.T) {
+	t.Chdir(t.TempDir())
 	wd, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
 	}
 	link := filepath.Join(t.TempDir(), "link")
 	if err := os.Symlink(wd, link); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("symlink privilege unavailable: %v", err)
+		}
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = os.Remove(link) })
 	tests := []struct {
 		name, in string
 		want     bool
@@ -155,22 +170,26 @@ const id = "0123456789abcdef0123456789abcdef"
 
 func TestOpenSession(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "state")
-	if err := os.Mkdir(root, 0o700); err != nil {
-		t.Fatal(err)
-	}
 	cwd := t.TempDir()
 	t.Run("create succeeds", func(t *testing.T) {
 		h, err := OpenSession(root, cwd, id, "claude|compact", true)()
 		if err != nil || h == nil {
 			t.Fatalf("got (%v, %v)", h, err)
 		}
+		if err := h.Close(); err != nil {
+			t.Fatal(err)
+		}
 	})
 	t.Run("open missing session fails", func(t *testing.T) {
 		empty := filepath.Join(t.TempDir(), "state")
-		if err := os.Mkdir(empty, 0o700); err != nil {
+		h, err := OpenSession(empty, cwd, id, "w", true)()
+		if err != nil {
 			t.Fatal(err)
 		}
-		_, err := OpenSession(empty, cwd, id, "w", false)()
+		if err := h.Close(); err != nil {
+			t.Fatal(err)
+		}
+		_, err = OpenSession(empty, cwd, "abcdefabcdefabcdefabcdefabcdefab", "w", false)()
 		if err == nil || !strings.Contains(err.Error(), "session unavailable") {
 			t.Fatalf("want missing-session error, got %v", err)
 		}

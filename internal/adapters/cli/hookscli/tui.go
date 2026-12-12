@@ -1,11 +1,9 @@
 package hookscli
 
 import (
-	"bytes"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"os/signal"
 	"strings"
 	"syscall"
@@ -391,16 +389,13 @@ func runInstallTUI(scope, dir, mode string, out io.Writer) error {
 	}
 	m := newInstallTUIModel(statuses, scope, dir, mode)
 
-	savedState, err := sttySave()
+	restoreTerminal, err := enableInstallTerminal(out)
 	if err != nil {
-		return fmt.Errorf("interactive terminal required (stty: %w); pass a target like 'hypercomp install all'", err)
-	}
-	if err := sttyRaw(); err != nil {
-		return fmt.Errorf("enable raw terminal mode: %w", err)
+		return fmt.Errorf("interactive terminal required (%w); pass a target like 'hypercomp install all'", err)
 	}
 	restore := func() {
-		_ = sttyRestore(savedState)
 		_, _ = io.WriteString(out, ansiShow)
+		restoreTerminal()
 	}
 	defer restore()
 
@@ -455,30 +450,4 @@ func runInstallTUI(scope, dir, mode string, out io.Writer) error {
 		}
 	}
 	return nil
-}
-
-func sttySave() (string, error) {
-	var out bytes.Buffer
-	cmd := exec.Command("stty", "-g")
-	cmd.Stdin = os.Stdin
-	cmd.Stdout = &out
-	if err := cmd.Run(); err != nil {
-		return "", err
-	}
-	return strings.TrimSpace(out.String()), nil
-}
-
-func sttyRaw() error {
-	cmd := exec.Command("stty", "-icanon", "-echo", "min", "1", "time", "0")
-	cmd.Stdin = os.Stdin
-	return cmd.Run()
-}
-
-func sttyRestore(state string) error {
-	if state == "" {
-		return nil
-	}
-	cmd := exec.Command("stty", state)
-	cmd.Stdin = os.Stdin
-	return cmd.Run()
 }

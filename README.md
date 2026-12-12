@@ -8,11 +8,24 @@ Test runs, build logs, search hits, and web pages are mostly noise. Hypercompact
 
 <h2 id="install-and-launch"><img alt="Install and launch" src="docs/assets/headings/h2-install-and-launch.svg" height="44"></h2>
 
-Releases are Linux-only (amd64 and arm64) until 1.0. Install the latest stable build from [GitHub Releases](https://github.com/Helix128/hypercompact/releases):
+Hypercompact builds for Linux and native Windows on x64 and ARM64. Check [GitHub Releases](https://github.com/Helix128/hypercompact/releases) for assets on a specific tag.
+
+On Linux, install the latest stable build:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/Helix128/hypercompact/main/scripts/install-release.sh | sh
 ```
+
+On Windows, run this in PowerShell once a release has Windows assets. The installer uses OpenSSL 3 (also available with Git for Windows) to verify the signed checksums. [OpenSSL Ed25519 verification](https://docs.openssl.org/3.0/man1/openssl-pkeyutl/#ed25519-and-ed448-algorithms)
+
+```powershell
+Invoke-WebRequest -UseBasicParsing https://raw.githubusercontent.com/Helix128/hypercompact/main/scripts/install-release.ps1 -OutFile "$env:TEMP\hypercompact-install.ps1"
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\hypercompact-install.ps1"
+$env:Path = "$env:LOCALAPPDATA\Hypercompact\bin;$env:Path"
+hypercomp --version
+```
+
+Add `%LOCALAPPDATA%\Hypercompact\bin` to your user `Path` to use `hypercomp` from future terminals. Pass `-Version <tag>` to install a specific Windows release or `-SkipSetup` to leave client configuration alone.
 
 Choose a release channel when updating an existing installation:
 
@@ -21,11 +34,11 @@ hypercomp update channel stable
 hypercomp update channel nightly
 ```
 
-`hypercomp update` defaults to stable. Both channels use the bundled Go updater to verify the archive's SHA-256 against the selected release's `checksums.txt` before installing. To install a specific release, use `hypercomp update --version <tag>` or pass `HYPERCOMPACT_VERSION` to the installer.
+`hypercomp update` defaults to stable. Both channels use the bundled Go updater to verify the Ed25519 signature on the selected release's `checksums.txt` and check the archive's SHA-256 before installing. To install a specific release, use `hypercomp update --version <tag>` or pass `HYPERCOMPACT_VERSION` to the installer.
 
-The installer also runs `hypercomp install`, which registers the hooks across your installed clients. Set `HYPERCOMPACT_SKIP_SETUP=1` to skip that step, or run it again later with `hypercomp install`.
+Both installers also run `hypercomp install`, which registers the hooks across your installed clients. On Linux, set `HYPERCOMPACT_SKIP_SETUP=1` to skip that step, or run it again later with `hypercomp install`.
 
-Add `$HOME/.local/bin` to your `PATH` if it isn't there yet, then open `claude`, `codex`, or Antigravity as usual.
+On Linux, add `$HOME/.local/bin` to your `PATH` if it isn't there yet, then open `claude`, `codex`, or Antigravity as usual.
 
 If you only want one client configured, pass its name (`claude`, `codex`, or `agy`):
 
@@ -60,10 +73,21 @@ Clone the repository:
 git clone https://github.com/Helix128/hypercompact.git
 ```
 
-Build and install the binaries into your local bin directory:
+On Linux, build and install the binary into your local bin directory:
 
 ```sh
 cd hypercompact && ./install.sh
+```
+
+On Windows, build from the checkout and register the hooks:
+
+```powershell
+Set-Location hypercompact
+$bin = "$env:LOCALAPPDATA\Hypercompact\bin"
+New-Item -ItemType Directory -Force -Path $bin | Out-Null
+go build -o "$bin\hypercomp.exe" ./cmd/hypercomp
+$env:Path = "$bin;$env:Path"
+hypercomp install
 ```
 
 </details>

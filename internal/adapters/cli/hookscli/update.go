@@ -55,7 +55,7 @@ func updateCmd(ctx context.Context, args []string, out, errOut io.Writer) error 
 	if conflict {
 		return invalid()
 	}
-	name := "hypercomp"
+	name := release.ExecutableName()
 	if *dir == "" {
 		var err error
 		if *dir, name, err = selfTarget(os.Executable); err != nil {

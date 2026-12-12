@@ -42,6 +42,11 @@ func ShellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'"
 }
 
+// ShellQuotePowerShell returns a literal PowerShell string.
+func ShellQuotePowerShell(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
+}
+
 func splitShellSegments(cmd string) []string {
 	var segs []string
 	var cur strings.Builder
@@ -218,13 +223,22 @@ func ShouldWrapCommand(cmd string) (argv []string, mergeStderr bool, useShell bo
 
 // BuildWrappedCommand builds a POSIX shell-safe command line invoking hypercomp exec.
 func BuildWrappedCommand(selfBin, agent, sessionID, callID, mode string, mergeStderr, useShell bool, argv []string) string {
+	return buildWrappedCommand(ShellQuote, "", selfBin, agent, sessionID, callID, mode, mergeStderr, useShell, argv)
+}
+
+// BuildPowerShellWrappedCommand builds a PowerShell invocation of hypercomp exec.
+func BuildPowerShellWrappedCommand(selfBin, agent, sessionID, callID, mode string, mergeStderr, useShell bool, argv []string) string {
+	return buildWrappedCommand(ShellQuotePowerShell, "& ", selfBin, agent, sessionID, callID, mode, mergeStderr, useShell, argv)
+}
+
+func buildWrappedCommand(quote func(string) string, prefix, selfBin, agent, sessionID, callID, mode string, mergeStderr, useShell bool, argv []string) string {
 	parts := []string{
-		ShellQuote(selfBin),
+		prefix + quote(selfBin),
 		"exec",
-		"--agent", ShellQuote(agent),
-		"--session", ShellQuote(sessionID),
-		"--call-id", ShellQuote(callID),
-		"--mode", ShellQuote(mode),
+		"--agent", quote(agent),
+		"--session", quote(sessionID),
+		"--call-id", quote(callID),
+		"--mode", quote(mode),
 	}
 	if mergeStderr {
 		parts = append(parts, "--merge-stderr")
@@ -234,7 +248,7 @@ func BuildWrappedCommand(selfBin, agent, sessionID, callID, mode string, mergeSt
 	}
 	parts = append(parts, "--")
 	for _, a := range argv {
-		parts = append(parts, ShellQuote(a))
+		parts = append(parts, quote(a))
 	}
 	return strings.Join(parts, " ")
 }

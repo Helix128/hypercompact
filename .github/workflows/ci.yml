@@ -9,7 +9,15 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: ubuntu-latest, arch: amd64}
+          - {runner: ubuntu-24.04-arm, arch: arm64}
+          - {runner: windows-2025, arch: amd64}
+          - {runner: windows-11-arm, arch: arm64}
+    runs-on: ${{ matrix.runner }}
     env:
       PYTHONDONTWRITEBYTECODE: "1"
     steps:
@@ -17,13 +25,29 @@ jobs:
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
+          architecture: ${{ matrix.arch }}
       - name: Build
         run: go build ./...
       - name: Vet
         run: go vet ./...
-      - name: Go tests
+      - name: Go tests (Linux)
+        if: runner.os == 'Linux'
         run: go test -race ./...
+      - name: Go tests (Windows)
+        if: runner.os == 'Windows'
+        run: go test ./...
+      - name: Parse Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile(
+            (Join-Path $PWD 'scripts/install-release.ps1'), [ref] $null, [ref] $errors
+          ) | Out-Null
+          if ($errors) { throw ($errors -join [Environment]::NewLine) }
       - name: Python tests
+        if: runner.os == 'Linux'
         run: python3 -m unittest discover -s tests
       - name: gofmt
+        if: runner.os == 'Linux'
         run: test -z "$(gofmt -l cmd internal tests skills)"

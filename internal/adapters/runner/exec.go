@@ -11,9 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
-	"path/filepath"
 	"strings"
-	"syscall"
 
 	"hypercompact/internal/adapters/anthropic"
 	"hypercompact/internal/adapters/hookenv"
@@ -115,7 +113,7 @@ func ExecReport(args []string, stdout, stderr io.Writer) (folded bool, err error
 	callID := f.String("call-id", "", "tool call ID")
 	mode := f.String("mode", "compact", "observe or compact")
 	mergeStderr := f.Bool("merge-stderr", false, "merge stderr into stdout")
-	useShell := f.Bool("shell", false, "execute command via $SHELL -c (POSIX-style shells only), else /bin/sh -c")
+	useShell := f.Bool("shell", false, shellHelp)
 	router := f.Bool("router", os.Getenv("HC_ROUTER") == "1", "opt into cost-aware context router (experimental)")
 	if err := f.Parse(args); err != nil {
 		return false, err
@@ -127,7 +125,10 @@ func ExecReport(args []string, stdout, stderr io.Writer) (folded bool, err error
 
 	var cmd *exec.Cmd
 	if *useShell {
-		cmd = exec.Command(shellPath(), "-c", argv[0])
+		cmd, err = shellCommand(*agent, argv[0])
+		if err != nil {
+			return false, err
+		}
 	} else {
 		cmd = exec.Command(argv[0], argv[1:]...)
 	}
@@ -146,7 +147,7 @@ func ExecReport(args []string, stdout, stderr io.Writer) (folded bool, err error
 
 	// Forward SIGINT/SIGTERM so cancelling the wrapper also stops the child.
 	sigs := make(chan os.Signal, 2)
-	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
+	signal.Notify(sigs, childSignals...)
 	defer signal.Stop(sigs)
 	if err := cmd.Start(); err != nil {
 		return false, startError(err, stderr)
@@ -156,7 +157,7 @@ func ExecReport(args []string, stdout, stderr io.Writer) (folded bool, err error
 		for {
 			select {
 			case s := <-sigs:
-				_ = cmd.Process.Signal(s)
+				forwardSignal(cmd.Process, s)
 			case <-exited:
 				return
 			}
@@ -168,10 +169,7 @@ func ExecReport(args []string, stdout, stderr io.Writer) (folded bool, err error
 	if runErr != nil {
 		var exitErr *exec.ExitError
 		if errors.As(runErr, &exitErr) {
-			exitCode = exitErr.ExitCode()
-			if ws, ok := exitErr.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
-				exitCode = 128 + int(ws.Signal())
-			}
+			exitCode = childExitCode(exitErr)
 		} else {
 			return false, runErr
 		}
@@ -212,24 +210,6 @@ func ExecReport(args []string, stdout, stderr io.Writer) (folded bool, err error
 		return folded, &ExitError{Code: exitCode, Err: runErr}
 	}
 	return folded, nil
-}
-
-// shellPath returns $SHELL when it is an absolute, executable POSIX-style
-// shell (so -c semantics match sh), else /bin/sh.
-func shellPath() string {
-	sh := os.Getenv("SHELL")
-	if !filepath.IsAbs(sh) {
-		return "/bin/sh"
-	}
-	switch filepath.Base(sh) {
-	case "sh", "bash", "dash", "zsh", "ksh", "mksh", "ash":
-	default:
-		return "/bin/sh"
-	}
-	if st, err := os.Stat(sh); err != nil || st.IsDir() || st.Mode().Perm()&0o111 == 0 {
-		return "/bin/sh"
-	}
-	return sh
 }
 
 // startError maps a failed start to shell-style codes: 127 not found, 126 not executable.

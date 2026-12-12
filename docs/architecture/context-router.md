@@ -19,7 +19,7 @@ No paid API calls were run for these results. Live provider benchmarks, which me
 
 Local verification covers these checks, and all passed:
 
-- no external Go runtime dependencies (`TestNoExternalDependencies` in `internal/arch_test.go`; the repository is licensed under [GPL-3.0](../../LICENSE));
+- Go dependencies are restricted to [`golang.org/x/sys/windows`](https://pkg.go.dev/golang.org/x/sys/windows) for Windows system APIs (`TestExternalDependencies` in `internal/arch_test.go`; the repository is licensed under [GPL-3.0](../../LICENSE));
 - store upgrade and downgrade safety (`codec/v99/future` fails closed, workspace quotas, multi-client isolation in `internal/adapters/storage/fs/compat_test.go`);
 - protected invariant checks;
 - calibration of the fallback token estimator (`EstimateTokens`);

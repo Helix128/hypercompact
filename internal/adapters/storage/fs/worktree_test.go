@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -13,6 +14,9 @@ import (
 
 func runGit(t *testing.T, dir string, args ...string) string {
 	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skipf("Git unavailable: %v", err)
+	}
 	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
 	cmd.Env = cleanGitEnv()
 	out, err := cmd.CombinedOutput()
@@ -106,8 +110,12 @@ func TestWorkspaceKeyNormalizationAndGitEnvIsolation(t *testing.T) {
 	// Symlink to worktree must also resolve to canonical main repo root.
 	symLink := filepath.Join(t.TempDir(), "wt1-link")
 	if err := os.Symlink(wt1, symLink); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("symlink privilege unavailable: %v", err)
+		}
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = os.Remove(symLink) })
 	if got, err := workspaceKey(symLink); err != nil || got != repo {
 		t.Fatalf("workspaceKey(symlink %q) = %q, err=%v, want %q", symLink, got, err, repo)
 	}

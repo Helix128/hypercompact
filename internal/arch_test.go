@@ -48,16 +48,15 @@ func TestInwardDependencies(t *testing.T) {
 	}
 }
 
-// TestNoExternalDependencies enforces zero third-party Go dependencies so
-// distributed binaries stay strictly stdlib-only and GPL-3.0 compatible.
-func TestNoExternalDependencies(t *testing.T) {
+// TestExternalDependencies restricts dependencies to the Windows system API package.
+func TestExternalDependencies(t *testing.T) {
 	goMod, err := os.ReadFile(filepath.Join("..", "go.mod"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, line := range strings.Split(string(goMod), "\n") {
 		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "require ") || trimmed == "require (" {
+		if (strings.HasPrefix(trimmed, "require ") && trimmed != "require golang.org/x/sys v0.35.0") || trimmed == "require (" {
 			t.Fatalf("go.mod contains external require directive: %q", trimmed)
 		}
 	}
@@ -81,7 +80,7 @@ func TestNoExternalDependencies(t *testing.T) {
 					return err
 				}
 				firstSeg, _, _ := strings.Cut(dep, "/")
-				if strings.Contains(firstSeg, ".") && !strings.HasPrefix(dep, project) {
+				if strings.Contains(firstSeg, ".") && !strings.HasPrefix(dep, project) && dep != "golang.org/x/sys/windows" {
 					t.Errorf("%s imports external package %q", path, dep)
 				}
 			}
