@@ -7,7 +7,7 @@ import (
 )
 
 func TestHandle(t *testing.T) {
-	cwd := t.TempDir()
+	cwd := strings.ReplaceAll(t.TempDir(), `\`, `\\`)
 	cases := []struct {
 		name, in string
 		want     []string // substrings required in output

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -162,7 +163,13 @@ func replaceState(oldPath, newPath string) error {
 	if err != nil {
 		return err
 	}
-	return windows.MoveFileEx(oldName, newName, windows.MOVEFILE_REPLACE_EXISTING|windows.MOVEFILE_WRITE_THROUGH)
+	for attempt := 0; ; attempt++ {
+		err := windows.MoveFileEx(oldName, newName, windows.MOVEFILE_REPLACE_EXISTING|windows.MOVEFILE_WRITE_THROUGH)
+		if err == nil || attempt == 20 || (!errors.Is(err, windows.ERROR_ACCESS_DENIED) && !errors.Is(err, windows.ERROR_SHARING_VIOLATION)) {
+			return err
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 // File contents are flushed before the write-through rename. Windows does not
@@ -175,12 +182,17 @@ func removeExpiredSession(dir string, lock *os.File) {
 	if err != nil {
 		return
 	}
-	// A directory can't be deleted while its lock handle is open. Rename it
-	// while locked, then close the handle and remove the retired directory.
+	// Mark while holding the lock so a waiter cannot reopen retired state.
+	marker := filepath.Join(dir, ".retired")
+	if err := os.WriteFile(marker, nil, 0600); err != nil {
+		return
+	}
+	if err := lock.Close(); err != nil {
+		return
+	}
 	retired := filepath.Join(filepath.Dir(dir), ".expired-"+id)
 	if err := os.Rename(dir, retired); err != nil {
 		return
 	}
-	_ = lock.Close()
 	_ = os.RemoveAll(retired)
 }

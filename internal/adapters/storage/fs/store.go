@@ -223,6 +223,10 @@ func acquire(dir string, wait time.Duration) (*os.File, error) {
 		f.Close()
 		return nil, errors.New("session already in use")
 	}
+	if _, err := os.Lstat(filepath.Join(dir, ".retired")); err == nil || !errors.Is(err, os.ErrNotExist) {
+		f.Close()
+		return nil, errors.New("session retired")
+	}
 	// A waiter may still hold the old lock handle after expiry cleanup has
 	// retired that session directory. It must not modify a new session.
 	locked, lockErr := f.Stat()
