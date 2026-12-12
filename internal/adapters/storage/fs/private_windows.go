@@ -55,7 +55,25 @@ func makePrivateDir(path string) error {
 	return nil
 }
 
-func samePath(a, b string) bool { return strings.EqualFold(filepath.Clean(a), filepath.Clean(b)) }
+func samePath(a, b string) bool {
+	expand := func(p string) string {
+		name, err := windows.UTF16PtrFromString(p)
+		if err != nil {
+			return filepath.Clean(p)
+		}
+		n, err := windows.GetLongPathName(name, nil, 0)
+		if err != nil || n == 0 {
+			return filepath.Clean(p)
+		}
+		buf := make([]uint16, n+1)
+		n, err = windows.GetLongPathName(name, &buf[0], uint32(len(buf)))
+		if err != nil || n == 0 || int(n) >= len(buf) {
+			return filepath.Clean(p)
+		}
+		return filepath.Clean(windows.UTF16ToString(buf[:n]))
+	}
+	return strings.EqualFold(expand(a), expand(b))
+}
 
 func privateDir(path string) error {
 	f, err := openStateFile(path)
