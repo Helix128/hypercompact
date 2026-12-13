@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -37,7 +38,8 @@ func PassingSummary(original string) (string, bool) {
 }
 
 func parsePassingGroups(original string) ([]string, []string, []string, string, bool) {
-	if !strings.HasSuffix(original, "\n") || strings.Contains(original, "\r") || !utf8.ValidString(original) {
+	if !strings.HasSuffix(original, "\n") || !utf8.ValidString(original) ||
+		strings.ContainsFunc(original, func(r rune) bool { return unicode.IsControl(r) && r != '\n' && r != '\t' }) {
 		return nil, nil, nil, "", false
 	}
 	lines := strings.Split(strings.TrimSuffix(original, "\n"), "\n")

@@ -65,6 +65,15 @@ func TestPassingGroupsRealOutputs(t *testing.T) {
 	if _, ok := PassingSummary(strings.Replace(py, "/project", "/tmp/collected ", 1)); !ok {
 		t.Fatal("collection validation misread a root directory")
 	}
+	for _, bad := range []string{
+		strings.Replace(py, "/project", "/project\x1b[2J", 1),
+		strings.Replace(py, "test_service.py", "test_\x00service.py", 1),
+		strings.Replace(js.String(), "src/组件_", "src/\x1b[2J组件_", 1),
+	} {
+		if _, ok := PassingSummary(bad); ok {
+			t.Fatal("accepted terminal control bytes")
+		}
+	}
 	if _, ok := PassingSummary(strings.Replace(py, "100%", "999%", 1)); ok {
 		t.Fatal("invalid progress accepted")
 	}
