@@ -6,11 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -464,11 +466,6 @@ func Uninstall(agent, scope, projectDir string) (string, error) {
 
 // InspectStatus checks binary availability and hook installation for all 3 agents.
 func InspectStatus(scope, projectDir string) ([]AgentStatus, error) {
-	surfaces := map[string]string{
-		"claude": "SessionStart, PreToolUse (Bash), PostToolUse (Bash|Grep|Glob|WebFetch|WebSearch|mcp__*), PostCompact",
-		"codex":  "SessionStart, SubagentStart, PreToolUse (Bash updatedInput)",
-		"agy":    "SessionStart, PreToolUse (run_command overwrite), PostInvocation",
-	}
 	var out []AgentStatus
 	for _, agent := range []string{"claude", "codex", "agy"} {
 		cfgPath, err := configPath(agent, scope, projectDir)
@@ -476,9 +473,8 @@ func InspectStatus(scope, projectDir string) ([]AgentStatus, error) {
 			return nil, err
 		}
 		st := AgentStatus{
-			Agent:       agent,
-			HookSurface: surfaces[agent],
-			ConfigPath:  cfgPath,
+			Agent:      agent,
+			ConfigPath: cfgPath,
 		}
 		if _, err := exec.LookPath(agent); err == nil {
 			st.BinaryFound = true
@@ -490,6 +486,7 @@ func InspectStatus(scope, projectDir string) ([]AgentStatus, error) {
 			}
 		}
 		if agent == "agy" {
+			st.HookSurface = "SessionStart, PreToolUse (run_command overwrite), PostInvocation"
 			if b, err := os.ReadFile(filepath.Join(cfgPath, "hooks.json")); err == nil && (strings.Contains(string(b), "hypercomp") || strings.Contains(string(b), "hc-hooks")) {
 				st.Installed = true
 				if strings.Contains(string(b), "--mode observe") {
@@ -500,13 +497,21 @@ func InspectStatus(scope, projectDir string) ([]AgentStatus, error) {
 			}
 		} else if rootDoc, err := readJSONMap(cfgPath); err == nil {
 			if hooksMap, ok := rootDoc["hooks"].(map[string]any); ok {
-				ev := "PostToolUse"
+				primary := "PostToolUse"
 				if agent == "codex" {
-					ev = "PreToolUse"
+					primary = "PreToolUse"
 				}
-				if groups, ok := hooksMap[ev].([]any); ok {
-					st.Installed, st.Mode = findInstalledMode(groups, "handle "+agent)
+				var installed []string
+				for _, event := range slices.Sorted(maps.Keys(hooksMap)) {
+					groups, _ := hooksMap[event].([]any)
+					if found, mode := findInstalledMode(groups, "handle "+agent); found {
+						installed = append(installed, event)
+						if !st.Installed || event == primary {
+							st.Installed, st.Mode = true, mode
+						}
+					}
 				}
+				st.HookSurface = strings.Join(installed, ", ")
 			}
 		}
 		st.MCPInstalled = isMCPInstalled(agent, scope, projectDir)

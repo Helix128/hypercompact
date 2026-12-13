@@ -44,7 +44,7 @@ func stdoutOf(t *testing.T, out string) string {
 	return resp.HookSpecificOutput.UpdatedToolOutput.Stdout + resp.HookSpecificOutput.AdditionalContext
 }
 
-func TestExitCodesPersistentFoldAndPostCompact(t *testing.T) {
+func TestExitCodesPersistentFoldAndCompactionResume(t *testing.T) {
 	work := t.TempDir()
 	orig, _ := os.Getwd()
 	if err := os.Chdir(work); err != nil {
@@ -88,16 +88,36 @@ func TestExitCodesPersistentFoldAndPostCompact(t *testing.T) {
 		t.Fatal("failed persistent command must not use the persistent fold")
 	}
 
-	// Failures reported by PostToolUseFailure are unwrapped and restated after compaction.
-	wrapped := policy.BuildWrappedCommand("/usr/local/bin/hc-hooks", "claude", "s", "c", "compact", false, false, []string{"go", "test", "./..."})
+	// Failure messages and shell commands can contain secrets or instructions.
+	wrapped := policy.BuildWrappedCommand("/usr/local/bin/hc-hooks", "claude", "s", "c", "compact", false, false, []string{"go", "test", "command-secret"})
 	if got := call(t, work, map[string]any{"hook_event_name": "PostToolUseFailure", "tool_name": "Bash", "tool_use_id": "f",
-		"tool_input": map[string]any{"command": wrapped}, "error": "Exit code 1\n--- FAIL: TestX"}); got != "{}\n" {
+		"tool_input": map[string]any{"command": wrapped}, "error": "Exit code 1\nraw-error-secret"}); got != "{}\n" {
 		t.Fatalf("PostToolUseFailure output: %s", got)
 	}
-	ctx := stdoutOf(t, call(t, work, map[string]any{"hook_event_name": "PostCompact"}))
-	for _, want := range []string{"recoverable via `hypercomp show <id>`", "`cargo build --release` exit=143 (signal; output may be partial)", "`go test ./...` exit=1"} {
-		if !strings.Contains(ctx, want) {
-			t.Fatalf("PostCompact context missing %q: %q", want, ctx)
+
+	for _, trigger := range []string{"manual", "auto"} {
+		pre := call(t, work, map[string]any{"hook_event_name": "PreCompact", "trigger": trigger, "custom_instructions": "manual-focus-secret"})
+		for _, want := range []string{"manual focus", "decisions", "constraints", "open Hypercoop task IDs", "files", "next steps", "tests run"} {
+			if !strings.Contains(pre, want) {
+				t.Fatalf("%s PreCompact guidance missing %q: %q", trigger, want, pre)
+			}
+		}
+		if json.Valid([]byte(pre)) || strings.Contains(pre, "manual-focus-secret") || strings.Contains(pre, "hypercomp show") {
+			t.Fatalf("%s PreCompact must emit guidance as plain text: %q", trigger, pre)
+		}
+		if post := call(t, work, map[string]any{"hook_event_name": "PostCompact", "trigger": trigger, "compact_summary": "summary-secret"}); post != "{}\n" {
+			t.Fatalf("%s PostCompact must stay neutral: %q", trigger, post)
+		}
+		ctx := stdoutOf(t, call(t, work, map[string]any{"hook_event_name": "SessionStart", "source": "compact"}))
+		for _, want := range []string{"recoverable via `hypercomp show <id>`", "exit=143", "exit=1", "output may be partial"} {
+			if !strings.Contains(ctx, want) {
+				t.Fatalf("SessionStart after %s compaction missing %q: %q", trigger, want, ctx)
+			}
+		}
+		for _, private := range []string{"cargo build", "command-secret", "raw-error-secret", "summary-secret", "skill_search"} {
+			if strings.Contains(ctx, private) {
+				t.Fatalf("SessionStart leaked %q: %q", private, ctx)
+			}
 		}
 	}
 }

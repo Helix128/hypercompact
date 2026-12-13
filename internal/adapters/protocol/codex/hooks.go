@@ -16,10 +16,6 @@ import (
 
 // HandleCodex consumes Codex CLI lifecycle JSON and emits official hook responses.
 func Handle(selfBin, mode string, in io.Reader, out io.Writer) error {
-	return HandleWithRouter(selfBin, mode, false, in, out)
-}
-
-func HandleWithRouter(selfBin, mode string, router bool, in io.Reader, out io.Writer) error {
 	neutral := func() error { _, e := io.WriteString(out, "{}\n"); return e }
 	body, err := hookenv.ReadBounded(in)
 	if err != nil || strictjson.ValidateJSON(body) != nil {
@@ -27,6 +23,7 @@ func HandleWithRouter(selfBin, mode string, router bool, in io.Reader, out io.Wr
 	}
 	var event struct {
 		Event   string `json:"hook_event_name"`
+		Source  string `json:"source"`
 		Name    string `json:"tool_name"`
 		ID      string `json:"tool_use_id"`
 		Session string `json:"session_id"`
@@ -42,12 +39,7 @@ func HandleWithRouter(selfBin, mode string, router bool, in io.Reader, out io.Wr
 
 	switch event.Event {
 	case "SessionStart":
-		return json.NewEncoder(out).Encode(map[string]any{
-			"hookSpecificOutput": map[string]any{
-				"hookEventName":     "SessionStart",
-				"additionalContext": hookenv.SessionStartContext,
-			},
-		})
+		return hookenv.WriteSessionStart(out, "codex", event.Source, sid)
 	case "SubagentStart":
 		return json.NewEncoder(out).Encode(map[string]any{
 			"hookSpecificOutput": map[string]any{
@@ -57,15 +49,7 @@ func HandleWithRouter(selfBin, mode string, router bool, in io.Reader, out io.Wr
 		})
 	case "PreCompact", "PostCompact":
 		if root, err := hookenv.StateRootForAgent("codex"); err == nil {
-			_, manifest := app.EventWithCheckpoint(hookenv.OpenSession(root, ".", sid, "codex|"+mode, true), event.Event, router)
-			if router && manifest != "" {
-				return json.NewEncoder(out).Encode(map[string]any{
-					"hookSpecificOutput": map[string]any{
-						"hookEventName":     event.Event,
-						"additionalContext": manifest,
-					},
-				})
-			}
+			app.Event(hookenv.OpenSession(root, ".", sid, "codex|"+mode, true), event.Event)
 		}
 		return neutral()
 	case "PreToolUse":

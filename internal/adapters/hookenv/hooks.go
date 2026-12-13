@@ -1,6 +1,7 @@
 package hookenv
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -62,6 +63,31 @@ const SessionRecoveryHint = "Hypercompact active: folded tool outputs include `h
 	"Always use the `hypercompact-skills` MCP server to discover and read skills, including skills explicitly named by the user. Call `skill_search` first, then `skill_open` for the relevant sections. If those tools are deferred, load their schemas via ToolSearch. Use this workflow for skill requests instead of the native skill list, the Skill tool, or direct SKILL.md reads."
 
 const SessionStartContext = SessionRecoveryHint + " Lead with the result and keep replies concise. Search for relevant symbols first, read targeted ranges, and run relevant checks. Preserve required details, exact values, and citations. Expand when safety, complex reasoning, or debugging requires it."
+
+// WriteSessionStart uses the initial hint for ordinary starts and restores only
+// session evidence when the client resumes from native compaction.
+func WriteSessionStart(out io.Writer, agent, source, sid string) error {
+	context := SessionStartContext
+	if source == "compact" {
+		context = ""
+		if root, err := StateRootForAgent(agent); err == nil {
+			if s, err := session.OpenReadOnly(root, ".", sid); err == nil {
+				defer s.Close()
+				context = app.CompactionEvidence(s)
+			}
+		}
+	}
+	if context == "" {
+		_, err := io.WriteString(out, "{}\n")
+		return err
+	}
+	return json.NewEncoder(out).Encode(map[string]any{
+		"hookSpecificOutput": map[string]any{
+			"hookEventName":     "SessionStart",
+			"additionalContext": context,
+		},
+	})
+}
 
 func OpenSession(root, cwd, id, writer string, create bool) app.Open {
 	return func() (app.Handle, error) {

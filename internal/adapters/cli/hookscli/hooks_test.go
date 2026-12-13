@@ -238,7 +238,7 @@ func TestExpandedEventsAcrossClaudeCodexAndAgy(t *testing.T) {
 	defer func() { _ = os.Chdir(origDir) }()
 	t.Setenv("HC_HOOKS_STATE_DIR", filepath.Join(t.TempDir(), "state"))
 
-	// Claude: SessionStart, Grep, MCP structured JSON, PostToolUseFailure, PostCompact with active refs.
+	// Claude: ordinary startup, MCP structured JSON, and recovery on compact startup.
 	ssIn, _ := json.Marshal(map[string]any{"hook_event_name": "SessionStart", "session_id": "cl_1", "cwd": work})
 	var out bytes.Buffer
 	if err := claude.Handle("/usr/local/bin/hc-hooks", "compact", bytes.NewReader(ssIn), &out); err != nil {
@@ -279,8 +279,16 @@ func TestExpandedEventsAcrossClaudeCodexAndAgy(t *testing.T) {
 	if err := claude.Handle("/usr/local/bin/hc-hooks", "compact", bytes.NewReader(pcIn), &out); err != nil {
 		t.Fatal(err)
 	}
+	if out.String() != "{}\n" {
+		t.Fatalf("expected neutral PostCompact response, got %s", out.String())
+	}
+	compactIn, _ := json.Marshal(map[string]any{"hook_event_name": "SessionStart", "source": "compact", "session_id": "cl_1", "cwd": work})
+	out.Reset()
+	if err := claude.Handle("/usr/local/bin/hc-hooks", "compact", bytes.NewReader(compactIn), &out); err != nil {
+		t.Fatal(err)
+	}
 	if !strings.Contains(out.String(), "Hypercompact originals still recoverable") {
-		t.Fatalf("expected PostCompact ref hint, got %s", out.String())
+		t.Fatalf("expected compact SessionStart ref hint, got %s", out.String())
 	}
 
 	// Codex: SubagentStart + go test PreToolUse
