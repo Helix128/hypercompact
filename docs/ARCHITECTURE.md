@@ -41,3 +41,7 @@ Application projection will call the port after deterministic selection and befo
 ### Native Windows
 
 Keep Windows-specific filesystem locking, console handling and executable replacement in adapters. Keep the session data format and signed release manifest shared across platforms. Windows archives use the existing tar.gz convention and contain hypercomp.exe. The Windows installer verifies the Ed25519 signature before extracting. Windows file locks use [LockFileEx](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-lockfileex). CI uses the [GitHub-hosted Windows runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners).
+
+## HyperAI documentation
+
+Keep the public entry point focused on recovery, local defaults and optional integration. Link dedicated setup, reference, comparison and benchmark pages.

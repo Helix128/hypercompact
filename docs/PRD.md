@@ -58,3 +58,5 @@ Polish Hypercompact to a release-grade state: better compaction ratio at equal o
 - AC-013: For hooks and exec, try Haiku only when `HC_AI_FALLBACK=1`, `ANTHROPIC_API_KEY` is present, compact mode and the router are active, and a fresh eligible result remains literal at 6,144 to 80,000 bytes inclusive. Wait at most 3 s on first presentation and silently use the deterministic result on failure. Expose `ai_attempted`, `ai_accepted`, `ai_rejected_invariants`, `ai_rejected_savings` and `ai_failed_or_timeout`. Proxy and trajectory integration are outside this iteration.
 - AC-014: Native Windows x64 and ARM64 builds support the CLI, persistent store, command execution and supported client integrations while Linux keeps its existing behavior.
 - AC-015: CI runs Go tests and release smoke tests on Windows and Linux. Windows release archives contain hypercomp.exe and use the same signed checksums and verified update flow as Linux. README explains native Windows installation.
+
+- AC-016: The English HyperAI README and guides explain independent installation, example, measured evidence with limitations, optional pairing, supported platforms and sourced OSS alternatives.

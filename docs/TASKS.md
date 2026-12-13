@@ -36,3 +36,5 @@ required_sections:
 - [x] T027: After review, verify semantic candidates, record outcome counters and persist recoverable views for byte-exact replay | depends: T026 | accepts: AC-012 | files: internal/domain/compact/invariants.go, internal/domain/compact/semantic_test.go, internal/domain/session, internal/adapters/storage/fs | class: impl
 - [x] T028: Wire opt-in to hooks and exec and expose outcome counters in CLI stats | depends: T027 | accepts: AC-013 | files: internal/application/hooks, internal/adapters/protocol/claude, internal/adapters/cli/hookscli, internal/adapters/runner, internal/domain/session | class: impl
 - [x] T029: Port the CLI, store and release flow to native Windows x64 and ARM64 and test both OS families | depends: T028 | accepts: AC-014, AC-015 | files: cmd, internal, .github/workflows, README.md, scripts/install-release.ps1, scripts/install-release.sh, go.mod, go.sum | class: impl
+
+- [ ] T030: Align HyperAI documentation and compare alternatives | depends: - | accepts: AC-016 | files: README.md, docs/README.md, docs/guides/setup.md, docs/guides/claude.md, docs/guides/codex.md, docs/alternatives.md, docs/reference/hooks-cli.md
