@@ -32,7 +32,7 @@ The same synthetic Claude and Codex hook payloads ran against the pre-integratio
 | `gh` JSON, per client | 6,882 | 2,574 | 2,402 |
 | Claude MCP JSON | 15,062 | 8,530 | 3,872 |
 
-A separate same-session Claude pytest check opened a state created by the baseline binary with the integrated build. The replayed legacy view stayed byte-identical. A fresh call used 470 bytes and a later identical call used 179 bytes. Every reference recovered the exact original. For this fixture, the local `routerprobe` estimator counted 3,006 tokens for the original, 2,315 for the legacy view, 220 for the fresh view and 79 for the repeat.
+A separate same-session Claude pytest check opened a state created by the baseline binary with the integrated build. The replayed legacy view stayed byte-identical. A fresh call used 470 bytes and a later identical call used 179 bytes. Every reference recovered the exact original. In one run, the local `routerprobe` estimator counted 3,006 tokens for the original, 2,315 for the legacy view, 220 for the fresh view and 79 for the repeat. Generated recovery IDs can shift these estimates slightly.
 
 The token figures are local estimates. The comparison made no model calls and collected no provider cache or billing data. Separate hook smoke tests exercised manual and automatic lifecycle payloads, and client smoke tests used real Claude and Codex executables with loopback APIs. Interactive compaction delivery and its effect on task success remain unmeasured. [Hook smoke test](../../tests/hooks_smoke.py) · [Claude smoke test](../../tests/claude_code_smoke.py) · [Codex smoke test](../../tests/codex_transport_smoke.py)
 
