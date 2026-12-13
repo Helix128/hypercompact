@@ -45,3 +45,10 @@ Keep Windows-specific filesystem locking, console handling and executable replac
 ## HyperAI documentation
 
 Keep the public entry point focused on recovery, local defaults and optional integration. Link dedicated setup, reference, comparison and benchmark pages.
+
+## Recoverable context and repeated results
+
+Use existing hook session keys and local evidence. Claude PreCompact accepts plain text guidance. Both clients resume through SessionStart with source compact. PostCompact records lifecycle state without depending on undocumented output fields. Limit restored data to trusted structural facts, use the native summary for intent, decisions and task state, and never copy transcript text into instructions. Keep AGY unchanged.
+Use deterministic projections in domain/compact for successful suites and structured records. Preserve original evidence and existing gates. In the session store, deduplicate only verified fresh, eligible results with stable identifiers. Keep saved presentations immutable and reuse the existing pricing policy to weigh future reads against recovery. Measure on local simulated hooks, with no live model dependencies.
+
+T032 and T033 supply pure compact.PassingGroups and compact.JSONColumns functions with (original, id, recoverCmd string) (string, bool). T036 selects them on fresh projections only, with separate codec IDs for replay. T034 can use complete green suite grammar to prove success and must exclude mixed outputs. T031 restores recent references and exit codes, without new shared storage.
