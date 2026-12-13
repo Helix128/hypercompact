@@ -4,13 +4,18 @@ package runner
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
+
+	"hypercompact/internal/adapters/protocol/codex"
+	"hypercompact/internal/domain/session"
 )
 
 func TestExecReport(t *testing.T) {
@@ -73,12 +78,56 @@ func TestExecWrapper(t *testing.T) {
 
 func TestExecOverflowPassesThrough(t *testing.T) {
 	t.Setenv("HC_HOOKS_STATE_DIR", t.TempDir())
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const key = "runner-resume"
+	sid := session.SessionIDForKey("codex", cwd, key)
 	var out bytes.Buffer
-	args := []string{"--agent", "claude", "--session", "s", "--call-id", "c", "--shell", "--", "head -c 1100000 /dev/zero | tr '\\0' a; exit 2"}
+	args := []string{"--agent", "codex", "--session", sid, "--call-id", "c", "--", "sh", "-c", "head -c 1100000 /dev/zero | tr '\\0' a; exit 2"}
 	folded, err := ExecReport(args, &out, &bytes.Buffer{})
 	var ee *ExitError
 	if !errors.As(err, &ee) || ee.Code != 2 || folded || out.Len() != 1100000 {
 		t.Fatalf("folded=%v err=%v len=%d", folded, err, out.Len())
+	}
+	args = []string{"--agent", "codex", "--session", sid, "--call-id", "d", "--", "sh", "-c", "printf private-command-output; exit 7"}
+	out.Reset()
+	if err := Exec(args, &out, &bytes.Buffer{}); !errors.As(err, &ee) || ee.Code != 7 || out.String() != "private-command-output" {
+		t.Fatalf("regular failure: err=%v output=%q", err, out.String())
+	}
+	args = []string{"--agent", "codex", "--session", sid, "--call-id", "missing", "--", filepath.Join(t.TempDir(), "private-missing-command")}
+	if err := Exec(args, &out, &bytes.Buffer{}); !errors.As(err, &ee) || ee.Code != 127 {
+		t.Fatalf("launch failure: %v", err)
+	}
+	payload, err := json.Marshal(map[string]string{"hook_event_name": "SessionStart", "source": "compact", "session_id": key, "cwd": cwd})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if err := codex.Handle("hypercomp", "compact", bytes.NewReader(payload), &out); err != nil {
+		t.Fatal(err)
+	}
+	if got := out.String(); !strings.Contains(got, "exit=2, exit=7, exit=127") || strings.Contains(got, "private-") {
+		t.Fatalf("Codex compact SessionStart: %s", got)
+	}
+}
+
+func TestExecPassingSuiteWithSeparateStderr(t *testing.T) {
+	t.Setenv("HC_HOOKS_STATE_DIR", t.TempDir())
+	var suite strings.Builder
+	for i := 0; i < 160; i++ {
+		fmt.Fprintf(&suite, "tests/test_pipeline_%03d.py::test_component PASSED\n", i)
+	}
+	suite.WriteString("=== 160 passed in 0.42s ===\n")
+	for _, diagnostic := range []string{"", "warning: keep this diagnostic"} {
+		var out, errOut bytes.Buffer
+		args := []string{"--agent", "codex", "--session", "0123456789abcdef0123456789abcdef", "--call-id", "call" + diagnostic, "--",
+			"sh", "-c", `printf '%s' "$1"; printf '%s' "$2" >&2`, "sh", suite.String(), diagnostic}
+		folded, err := ExecReport(args, &out, &errOut)
+		if err != nil || errOut.String() != diagnostic || folded != (diagnostic == "") || (!folded && out.String() != suite.String()) {
+			t.Fatalf("diagnostic=%q folded=%v stdout bytes=%d stderr=%q err=%v", diagnostic, folded, out.Len(), errOut.String(), err)
+		}
 	}
 }
 

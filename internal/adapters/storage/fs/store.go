@@ -1045,7 +1045,14 @@ func (s *Store) projectBatchWithKind(inputs map[string]string, kind string, rout
 		return nil, err
 	}
 	d := s.data
-	out, changed, err := domain.Project(&d, inputs, kind, s.recoverCmd(), s.newProjectionID, route, s.repeatPolicy(costPolicy))
+	recoverCmd := s.recoverCmd()
+	repeatPolicy := s.repeatPolicy(costPolicy)
+	if route == nil && repeatPolicy != nil && (kind == "auto" || kind == "structured" || kind == "mcp") {
+		route = func(original, ref string) (string, string) {
+			return compact.SelectStructuralReplay(kind, original, ref, recoverCmd)
+		}
+	}
+	out, changed, err := domain.Project(&d, inputs, kind, recoverCmd, s.newProjectionID, route, repeatPolicy)
 	if err != nil {
 		return nil, err
 	}

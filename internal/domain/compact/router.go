@@ -68,7 +68,27 @@ func Candidates(kind, original, id, recoverCmd string) []Candidate {
 			result[i].Verified = VerifyProtectedInvariants(original, result[i].Text).Passed
 		}
 	}
+	if candidate, ok := structuralCandidate(kind, original, id, recoverCmd); ok {
+		result = append(result, candidate)
+	}
 	return result
+}
+
+func structuralCandidate(kind, original, id, recoverCmd string) (Candidate, bool) {
+	if kind == "" || kind == "auto" {
+		// The complete-suite parser proves the passing-row grammar and preserves
+		// identifiers in order, including those encoded as ranges.
+		if view, ok := PassingGroups(original, id, recoverCmd); ok && compactEnough(original, view) {
+			return Candidate{Kind: PassingGroupsV1, Text: view, Recoverable: true, Verified: true}, true
+		}
+	}
+	switch kind {
+	case "", "auto", "structured", "mcp":
+		if view, ok := JSONColumns(original, id, recoverCmd); ok && VerifyProtectedInvariants(original, view).Passed {
+			return Candidate{Kind: JSONColumnsV1, Text: view, Recoverable: true, Verified: true}, true
+		}
+	}
+	return Candidate{}, false
 }
 
 type TokenCount struct {

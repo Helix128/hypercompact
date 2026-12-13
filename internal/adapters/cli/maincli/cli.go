@@ -306,11 +306,17 @@ func claudeCmd(ctx context.Context, args []string, in io.Reader, out, errOut io.
 		hookEntry := installer.HookEntry(selfBin, "claude", mode)
 		settingsDoc := map[string]any{
 			"hooks": map[string]any{
+				"SessionStart": []any{
+					map[string]any{"matcher": "compact", "hooks": []any{hookEntry}},
+				},
 				"PreToolUse": []any{
 					map[string]any{"matcher": "Bash", "hooks": []any{hookEntry}},
 				},
 				"PostToolUse": []any{
 					map[string]any{"matcher": "Bash|Grep|Glob|WebFetch|WebSearch|mcp__.*", "hooks": []any{hookEntry}},
+				},
+				"PostToolUseFailure": []any{
+					map[string]any{"matcher": "Bash", "hooks": []any{hookEntry}},
 				},
 				"PreCompact": []any{
 					map[string]any{"hooks": []any{hookEntry}},
