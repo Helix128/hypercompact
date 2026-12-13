@@ -66,3 +66,25 @@ func TestSelectWithPolicyRiskAndFraming(t *testing.T) {
 		t.Fatalf("expected literal fallback on NaN risk, got %q", gotNaN.Kind)
 	}
 }
+
+func TestPreferRepeatPricesRecoveryAndCache(t *testing.T) {
+	policy := DefaultCostPolicy()
+	policy.Tokenizer = func(text string) (TokenCount, bool) { return TokenCount{Tokens: len(text)}, true }
+	normal := strings.Repeat("n", 100)
+	repeat := strings.Repeat("r", 20)
+	if !policy.PreferRepeat("auto", normal, repeat, strings.Repeat("o", 1600)) {
+		t.Fatal("expected lifetime savings with baseline cache rates")
+	}
+	if policy.PreferRepeat("auto", normal, repeat, strings.Repeat("o", 3000)) {
+		t.Fatal("high original recovery cost should keep normal view")
+	}
+	policy.Pricing.CacheWritePer1M = 0.5
+	policy.Pricing.CachedReadPer1M = 0.05
+	if policy.PreferRepeat("auto", normal, repeat, strings.Repeat("o", 1600)) {
+		t.Fatal("lower cache rates should favor retaining the normal view")
+	}
+	policy.RiskByKind[TableSchemaV1] = RiskPenalty{LatencyPenaltyTokens: 100, ExtraRoundTrips: 1}
+	if !policy.PreferRepeat(TableSchemaV1, normal, repeat, strings.Repeat("o", 1600)) {
+		t.Fatal("expected the pinned codec's risk to affect the choice")
+	}
+}
