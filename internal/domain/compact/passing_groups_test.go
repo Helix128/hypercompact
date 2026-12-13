@@ -35,3 +35,34 @@ func TestPassingGroups(t *testing.T) {
 		}
 	}
 }
+
+func TestPassingGroupsRealOutputs(t *testing.T) {
+	var js strings.Builder
+	js.WriteString(" RUN  v3.2.4 /project\n\n")
+	for i := 0; i < 20; i++ {
+		fmt.Fprintf(&js, " ✓ src/组件_%03d.test.ts (2 tests) 5ms\n", i)
+	}
+	js.WriteString(" ✓ src/其他.test.ts (1 test) 1ms\n\n Test Files  21 passed (21)\n      Tests  41 passed (41)\n   Start at  12:34:56\n   Duration  1.25s (transform 1ms, setup 0ms, collect 2ms, tests 3ms, environment 4ms, prepare 5ms)\n")
+	out, ok := PassingGroups(js.String(), "id", "")
+	if !ok || !strings.Contains(out, "[000..019]") {
+		t.Fatalf("real Vitest: %v %s", ok, out)
+	}
+	for _, bad := range []string{strings.Replace(js.String(), "41 passed (41)", "42 passed (42)", 1), strings.Replace(js.String(), "5ms", "5..2ms", 1), strings.Replace(js.String(), "1.25s", "1..25s", 1)} {
+		if _, ok := PassingSummary(bad); ok {
+			t.Fatal("invalid Vitest accepted")
+		}
+	}
+	py := "============================= test session starts ==============================\nplatform linux -- Python 3.12.14, pytest-9.2.0\ncachedir: .pytest_cache\nrootdir: /project\ncollecting ... collected 1 item\n\ntest_service.py::test_é PASSED [100%]\n\n============================= 1 passed in 0.06s =============================\n"
+	if _, ok := PassingSummary(py); !ok {
+		t.Fatal("real pytest rejected")
+	}
+	if _, ok := PassingSummary(strings.Replace(py, "100%", "999%", 1)); ok {
+		t.Fatal("invalid progress accepted")
+	}
+	if _, ok := PassingSummary(strings.Replace(py, "0.06s", "0..06s", 1)); ok {
+		t.Fatal("invalid duration accepted")
+	}
+	if got := commonPrefix("test_é", "test_ê"); got != len("test_") {
+		t.Fatalf("split rune: %d", got)
+	}
+}

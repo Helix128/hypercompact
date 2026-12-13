@@ -5,29 +5,37 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 var (
-	groupPy       = regexp.MustCompile(`^([^\s]+::[^\s]+) PASSED(?:\s+\[[ 0-9]+%\])?$`)
-	groupPySum    = regexp.MustCompile(`^=+ ([0-9]+) passed in [0-9.]+s(?: \([0-9:.]+\))? =+$`)
-	groupJS       = regexp.MustCompile(`^\s*✓ ([^\s]+) \([0-9]+(?:\.[0-9]+)?(?:ms|s)\)$`)
-	groupFiles    = regexp.MustCompile(`^\s*Test Files\s+([0-9]+) passed \(([0-9]+)\)$`)
-	groupTests    = regexp.MustCompile(`^\s*Tests\s+([0-9]+) passed \(([0-9]+)\)$`)
-	groupNumber   = regexp.MustCompile(`^(.*?)([0-9]+)([^0-9]*)$`)
-	groupPyBanner = regexp.MustCompile(`^(?:=+ test session starts =+|platform [^\r\n]+|rootdir: [^\r\n]+|configfile: [^\r\n]+|plugins: [^\r\n]+|collected [0-9]+ items?)$`)
+	groupPy         = regexp.MustCompile(`^([^\s]+::[^\s]+) PASSED(?:\s+\[ *([0-9]{1,3})%\])?$`)
+	groupPySum      = regexp.MustCompile(`^=+ ([0-9]+) passed in [0-9]+(?:\.[0-9]+)?s(?: \([0-9:.]+\))? =+$`)
+	groupJS         = regexp.MustCompile(`^\s*✓ ([^\s]+) \([0-9]+(?:\.[0-9]+)?(?:ms|s)\)$`)
+	groupJSReal     = regexp.MustCompile(`^\s*✓ ([^\s]+) \(([0-9]+) tests?\) [0-9]+(?:\.[0-9]+)?(?:ms|s)$`)
+	groupJSBanner   = regexp.MustCompile(`^\s*RUN\s+v[0-9]+(?:\.[0-9]+){1,2}\s+\S+$`)
+	groupJSStart    = regexp.MustCompile(`^\s*Start at\s+[0-9]{2}:[0-9]{2}:[0-9]{2}$`)
+	groupJSDuration = regexp.MustCompile(`^\s*Duration\s+[0-9]+(?:\.[0-9]+)?(?:ms|s)(?: \(transform [0-9]+(?:\.[0-9]+)?(?:ms|s), setup [0-9]+(?:\.[0-9]+)?(?:ms|s), collect [0-9]+(?:\.[0-9]+)?(?:ms|s), tests [0-9]+(?:\.[0-9]+)?(?:ms|s), environment [0-9]+(?:\.[0-9]+)?(?:ms|s), prepare [0-9]+(?:\.[0-9]+)?(?:ms|s)\))?$`)
+	groupFiles      = regexp.MustCompile(`^\s*Test Files\s+([0-9]+) passed \(([0-9]+)\)$`)
+	groupTests      = regexp.MustCompile(`^\s*Tests\s+([0-9]+) passed \(([0-9]+)\)$`)
+	groupNumber     = regexp.MustCompile(`^(.*?)([0-9]+)([^0-9]*)$`)
+	groupPyBanner   = regexp.MustCompile(`^(?:=+ test session starts =+|platform [^\r\n]+|rootdir: [^\r\n]+|cachedir: [^\r\n]+|configfile: [^\r\n]+|plugins: [^\r\n]+|(?:collecting \.\.\. )?collected [0-9]+ items?)$`)
 )
 
 // PassingSummary returns the literal totals for a complete successful suite.
 func PassingSummary(original string) (string, bool) {
-	_, _, tail, _, ok := parsePassingGroups(original)
+	_, _, tail, kind, ok := parsePassingGroups(original)
 	if !ok {
 		return "", false
+	}
+	if kind == "Vitest" {
+		tail = tail[:2]
 	}
 	return strings.Join(tail, "\n"), true
 }
 
 func parsePassingGroups(original string) ([]string, []string, []string, string, bool) {
-	if !strings.HasSuffix(original, "\n") || strings.Contains(original, "\r") {
+	if !strings.HasSuffix(original, "\n") || strings.Contains(original, "\r") || !utf8.ValidString(original) {
 		return nil, nil, nil, "", false
 	}
 	lines := strings.Split(strings.TrimSuffix(original, "\n"), "\n")
@@ -51,20 +59,45 @@ func parsePassingGroups(original string) ([]string, []string, []string, string, 
 		if m == nil {
 			break
 		}
+		if m[2] != "" {
+			n, err := strconv.Atoi(m[2])
+			if err != nil || n > 100 {
+				return nil, nil, nil, "", false
+			}
+		}
 		names = append(names, m[1])
 		i++
 	}
+	var realCount, realRows int
 	if len(names) == 0 && len(pre) == 0 {
 		kind = "Vitest"
+		if i < len(lines) && groupJSBanner.MatchString(lines[i]) {
+			pre = append(pre, lines[i])
+			i++
+			for i < len(lines) && lines[i] == "" {
+				pre = append(pre, lines[i])
+				i++
+			}
+		}
 		for i < len(lines) {
 			m := groupJS.FindStringSubmatch(lines[i])
 			if m == nil {
-				break
+				m = groupJSReal.FindStringSubmatch(lines[i])
+				if m == nil {
+					break
+				}
+				count, err := strconv.Atoi(m[2])
+				if err != nil || count < 1 || count > int(^uint(0)>>1)-realCount {
+					return nil, nil, nil, "", false
+				}
+				realCount += count
+				realRows++
 			}
 			names = append(names, m[1])
 			i++
 		}
 	}
+
 	if len(names) == 0 {
 		return nil, nil, nil, "", false
 	}
@@ -72,8 +105,8 @@ func parsePassingGroups(original string) ([]string, []string, []string, string, 
 		i++
 	}
 	for _, line := range pre {
-		if strings.HasPrefix(line, "collected ") {
-			fields := strings.Fields(line)
+		if idx := strings.Index(line, "collected "); idx >= 0 {
+			fields := strings.Fields(line[idx:])
 			if !countEquals(fields[1], len(names)) {
 				return nil, nil, nil, "", false
 			}
@@ -89,14 +122,35 @@ func parsePassingGroups(original string) ([]string, []string, []string, string, 
 		}
 		tail = lines[i:]
 	} else {
-		if i+2 != len(lines) {
+		if i+2 > len(lines) {
 			return nil, nil, nil, "", false
 		}
 		f, t := groupFiles.FindStringSubmatch(lines[i]), groupTests.FindStringSubmatch(lines[i+1])
-		if f == nil || t == nil || !countEquals(f[1], len(names)) || f[1] != f[2] || t[1] != t[2] || t[1] == "0" {
+		if f == nil || t == nil || !countEquals(f[1], len(names)) || f[1] != f[2] || t[1] != t[2] || t[1] == "0" || (realRows > 0 && (realRows != len(names) || !countEquals(t[1], realCount))) {
 			return nil, nil, nil, "", false
 		}
-		tail = lines[i:]
+		tail = lines[i : i+2]
+		i += 2
+		for i < len(lines) && lines[i] == "" {
+			tail = append(tail, lines[i])
+			i++
+		}
+		if i < len(lines) && groupJSStart.MatchString(lines[i]) {
+			tail = append(tail, lines[i])
+			i++
+			if i >= len(lines) || !groupJSDuration.MatchString(lines[i]) {
+				return nil, nil, nil, "", false
+			}
+			tail = append(tail, lines[i])
+			i++
+		}
+		for i < len(lines) && lines[i] == "" {
+			tail = append(tail, lines[i])
+			i++
+		}
+		if i != len(lines) {
+			return nil, nil, nil, "", false
+		}
 	}
 	return names, pre, tail, kind, true
 }
@@ -174,6 +228,9 @@ func commonPrefix(a, b string) int {
 	i := 0
 	for i < len(a) && i < len(b) && a[i] == b[i] {
 		i++
+	}
+	for i > 0 && i < len(a) && !utf8.RuneStart(a[i]) {
+		i--
 	}
 	return i
 }
