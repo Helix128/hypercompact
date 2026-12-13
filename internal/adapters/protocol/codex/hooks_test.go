@@ -2,9 +2,15 @@ package codex
 
 import (
 	"bytes"
+	"encoding/json"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
+
+	"hypercompact/internal/adapters/hookenv"
+	app "hypercompact/internal/application/hooks"
+	"hypercompact/internal/domain/session"
 )
 
 func TestHandle(t *testing.T) {
@@ -48,5 +54,81 @@ func TestHandle(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestCompactionRestoresBoundedSessionEvidence(t *testing.T) {
+	work := t.TempDir()
+	t.Chdir(work)
+	t.Setenv("HC_HOOKS_STATE_DIR", t.TempDir())
+	root, err := hookenv.StateRootForAgent("codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sid := session.SessionIDForKey("codex", work, "codex-session")
+	open := hookenv.OpenSession(root, work, sid, "codex|compact", true)
+	for i := 0; i < 10; i++ {
+		original := strings.Repeat("    Blocking waiting for file lock on build directory\n", 120) + fmt.Sprintf("warning: private output %d\n", i)
+		view, err := app.Project(open, "compact", fmt.Sprintf("call-%d", i), "", original, false)
+		if err != nil || view == original {
+			t.Fatalf("seed recoverable output: %v", err)
+		}
+	}
+	app.RecordFailure(open, 137)
+	legacy, err := open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = legacy.(app.FailureLog).RecordFailure("private legacy command", 1)
+	_ = legacy.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	call := func(event, source, sessionID string) string {
+		t.Helper()
+		payload, err := json.Marshal(map[string]string{
+			"hook_event_name": event, "source": source, "session_id": sessionID, "cwd": work,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		if err := Handle("/bin/hc", "compact", bytes.NewReader(payload), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out.String()
+	}
+	for _, event := range []string{"PreCompact", "PostCompact"} {
+		if got := call(event, "", "codex-session"); got != "{}\n" {
+			t.Fatalf("%s must return neutral output: %q", event, got)
+		}
+	}
+	start := call("SessionStart", "compact", "codex-session")
+	if !strings.Contains(start, "still recoverable") || !strings.Contains(start, "exit=137") || strings.Contains(start, "private") || !strings.Contains(start, "exit=1.") {
+		t.Fatalf("invalid session evidence: %s", start)
+	}
+	s, err := open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	refs, err := s.RecentRefs(0)
+	stats := s.Stats()
+	_ = s.Close()
+	if err != nil || len(refs) != 10 || stats.PreCompact != 1 || stats.PostCompact != 1 {
+		t.Fatalf("invalid fixture: %v, %+v, %v", refs, stats, err)
+	}
+	count := 0
+	for _, ref := range refs {
+		count += strings.Count(start, ref)
+	}
+	if count != 8 {
+		t.Fatalf("expected eight references, got %d in %q", count, start)
+	}
+	if got := call("SessionStart", "compact", "other-session"); got != "{}\n" {
+		t.Fatalf("session isolation: %q", got)
+	}
+	if got := call("SessionStart", "resume", "codex-session"); !strings.Contains(got, "skill_search") || strings.Contains(got, "still recoverable") || strings.Contains(got, "exit=137") {
+		t.Fatalf("ordinary SessionStart: %q", got)
 	}
 }

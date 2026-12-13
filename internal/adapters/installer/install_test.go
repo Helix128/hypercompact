@@ -358,3 +358,35 @@ func TestWindowsHookPathWithSpaces(t *testing.T) {
 		}
 	}
 }
+
+func TestStatusListsInstalledCompactionEvents(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	project := t.TempDir()
+	for _, agent := range []string{"claude", "codex"} {
+		if _, err := Install(agent, "project", project, "compact", "hypercomp"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	statuses, err := InspectStatus("project", project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, st := range statuses[:2] {
+		for _, event := range []string{"SessionStart", "PreCompact", "PostCompact"} {
+			if !st.Installed || !strings.Contains(st.HookSurface, event) {
+				t.Fatalf("missing %s from %s status: %+v", event, st.Agent, st)
+			}
+		}
+	}
+	// A legacy/partial install must not report compaction hooks that never ran.
+	if err := writeAtomicBytes(statuses[1].ConfigPath, []byte(`{"hooks":{"PreToolUse":[{"hooks":[{"command":"hypercomp handle codex --mode compact"}]}],"PreCompact":[{"hooks":[{"command":"echo user hook"}]}]}}`)); err != nil {
+		t.Fatal(err)
+	}
+	statuses, err = InspectStatus("project", project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st := statuses[1]; !st.Installed || st.HookSurface != "PreToolUse" {
+		t.Fatalf("unexpected partial install status: %+v", st)
+	}
+}

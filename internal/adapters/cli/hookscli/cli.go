@@ -310,7 +310,7 @@ func handleCmd(ctx context.Context, args []string, in io.Reader, out io.Writer) 
 	case "claude":
 		return claude.HandleWithSemantic(selfBin, *mode, *router, runner.SemanticProjection(ctx, *mode, *router), in, out)
 	case "codex":
-		return codex.HandleWithRouter(selfBin, *mode, *router, in, out)
+		return codex.Handle(selfBin, *mode, in, out)
 	case "agy":
 		return agy.Handle(selfBin, *mode, in, out)
 	}

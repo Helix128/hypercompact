@@ -120,7 +120,7 @@ func TestHooksCLI_DefaultVsOptInRouter(t *testing.T) {
 	}
 	stRouted.Close()
 
-	// Verify PreCompact emits anchored Checkpoint manifest when --router is active.
+	// Verify routing does not duplicate restored evidence in PreCompact.
 	preReq, _ := json.Marshal(map[string]any{
 		"hook_event_name": "PreCompact",
 		"session_id":      "cl_routed",
@@ -130,8 +130,8 @@ func TestHooksCLI_DefaultVsOptInRouter(t *testing.T) {
 	if err := Run(context.Background(), []string{"handle", "claude", "--mode", "compact", "--router"}, bytes.NewReader(preReq), &preOut, &preErr); err != nil {
 		t.Fatalf("PreCompact routed failed: %v", err)
 	}
-	if !strings.Contains(preOut.String(), "# Session Checkpoint") || !strings.Contains(preOut.String(), "hypercomp show "+refID) {
-		t.Fatalf("expected PreCompact checkpoint manifest with ref %s, got %s", refID, preOut.String())
+	if !strings.Contains(preOut.String(), "manual focus") || strings.Contains(preOut.String(), refID) {
+		t.Fatalf("expected PreCompact guidance without evidence, got %s", preOut.String())
 	}
 
 	// Verify HC_ROUTER=1 works for exec as well, and default exec does not emit codec/v1/*.

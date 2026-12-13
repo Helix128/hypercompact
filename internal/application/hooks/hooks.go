@@ -2,11 +2,13 @@ package hooks
 
 import (
 	"errors"
+	"regexp"
+	"strconv"
+	"strings"
 
 	"hypercompact/internal/domain/compact"
 	"hypercompact/internal/domain/policy"
 	"hypercompact/internal/domain/session"
-	"hypercompact/internal/domain/trajectory"
 )
 
 // RoutedHandle is an optional Handle capability for cost-policy-driven projection.
@@ -103,17 +105,11 @@ func recordProjection(s Handle, original, result string) {
 	})
 }
 
-func Event(open Open, event string) []string {
-	refs, _ := EventWithCheckpoint(open, event, false)
-	return refs
-}
-
-// EventWithCheckpoint records lifecycle events and, when router is true, builds
-// an anchored Checkpoint manifest on PreCompact and PostCompact.
-func EventWithCheckpoint(open Open, event string, router bool) ([]string, string) {
+// Event records native lifecycle counters without publishing context.
+func Event(open Open, event string) {
 	s, err := open()
 	if err != nil {
-		return nil, ""
+		return
 	}
 	defer s.Close()
 	_ = s.UpdateStats(func(v *session.Stats) {
@@ -126,26 +122,36 @@ func EventWithCheckpoint(open Open, event string, router bool) ([]string, string
 			v.ToolFailures++
 		}
 	})
-	if event != "PreCompact" && event != "PostCompact" {
-		return nil, ""
-	}
+}
+
+var recoveryRef = regexp.MustCompile(`^[0-9a-f]{8,32}$`)
+
+// CompactionEvidence restores only local evidence identifiers and exit statuses.
+func CompactionEvidence(s Handle) string {
+	var context []string
 	refs, _ := s.RecentRefs(8)
-	if !router {
-		if event == "PostCompact" {
-			return refs, ""
-		}
-		return nil, ""
-	}
-	var manifest []string
+	var safeRefs []string
 	for _, ref := range refs {
-		manifest = append(manifest, "hypercomp show "+ref)
+		if recoveryRef.MatchString(ref) {
+			safeRefs = append(safeRefs, ref)
+		}
 	}
-	cp := trajectory.Checkpoint{
-		UserIntent:       "Preserve recoverable artifacts across compaction",
-		ArtifactManifest: manifest,
-		NextStep:         "Recover originals with hypercomp show <REF_ID> as needed",
+	if len(safeRefs) > 0 {
+		context = append(context, "Hypercompact originals still recoverable via `hypercomp show <id>`: "+strings.Join(safeRefs, ", "))
 	}
-	return refs, cp.Render()
+	if log, ok := s.(FailureLog); ok {
+		failures, _ := log.Failures()
+		var statuses []string
+		for _, failure := range failures {
+			if failure.Exit != 0 {
+				statuses = append(statuses, "exit="+strconv.Itoa(failure.Exit))
+			}
+		}
+		if len(statuses) > 0 {
+			context = append(context, "Recent non-zero shell exits: "+strings.Join(statuses, ", ")+". Treat those results as unconfirmed, and remember that output may be partial.")
+		}
+	}
+	return strings.Join(context, "\n")
 }
 
 func Report(open Open) (session.Stats, bool) {
@@ -196,8 +202,8 @@ type FailureLog interface {
 }
 
 // RecordFailure stores one non-zero exit; it is best-effort and never blocks a hook.
-func RecordFailure(open Open, command string, exit int) {
-	if exit == 0 || command == "" {
+func RecordFailure(open Open, exit int) {
+	if exit == 0 {
 		return
 	}
 	s, err := open()
@@ -206,23 +212,8 @@ func RecordFailure(open Open, command string, exit int) {
 	}
 	defer s.Close()
 	if log, ok := s.(FailureLog); ok {
-		_ = log.RecordFailure(command, exit)
+		_ = log.RecordFailure("shell", exit)
 	}
-}
-
-// Failures returns the recorded non-zero exits for a session, oldest first.
-func Failures(open Open) []session.Failure {
-	s, err := open()
-	if err != nil {
-		return nil
-	}
-	defer s.Close()
-	log, ok := s.(FailureLog)
-	if !ok {
-		return nil
-	}
-	out, _ := log.Failures()
-	return out
 }
 
 // Statistics selects one session or aggregates the hook counters across sessions.
