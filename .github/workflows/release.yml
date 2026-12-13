@@ -117,9 +117,10 @@ jobs:
             executable=hypercomp.exe
           fi
           go build -trimpath -ldflags="-s -w -X hypercompact/internal/adapters/cli/maincli.Version=$VERSION" -o "$stage/$executable" ./cmd/hypercomp
-          cp LICENSE README.md "$stage/"
           chmod +x "$stage/$executable"
-          tar -C "$stage" -czf "$archive" .
+          # Older updaters accept only the executable. Publish LICENSE alongside the archives.
+          tar -C "$stage" -czf "$archive" "$executable"
+          test "$(tar -tzf "$archive")" = "$executable"
 
           tar -xzf "$archive" -C "$unpacked"
           test "$("$unpacked/$executable" --version)" = "hypercomp $VERSION"
@@ -191,7 +192,7 @@ jobs:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           set -euo pipefail
-          assets=(dist/hypercompact_{linux,windows}_{amd64,arm64}.tar.gz dist/checksums.txt dist/checksums.txt.sig)
+          assets=(dist/hypercompact_{linux,windows}_{amd64,arm64}.tar.gz dist/checksums.txt dist/checksums.txt.sig LICENSE)
           if [[ "$CHANNEL" == nightly ]]; then
             if [[ "$(gh release view "$VERSION" --json isDraft --jq .isDraft 2>/dev/null)" == false ]]; then
               exit 0
