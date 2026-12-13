@@ -223,13 +223,12 @@ def verify_show(exe_cmd, ref_id: str, expected: str, work: Path, env: dict) -> b
         cwd=work,
         env=env,
         capture_output=True,
-        text=True,
         check=False,
     )
-    return res.returncode == 0 and res.stdout == expected
+    return res.returncode == 0 and res.stdout == expected.encode()
 
 
-def run_shell_case(exe_cmd, agent: str, cmd: str, original: str, expected_rc: int, work: Path, env: dict):
+def run_shell_case(exe_cmd, agent: str, cmd: str, original: str, expected_rc: int, work: Path, env: dict, *, expect_compacted: bool):
     t0 = time.perf_counter()
     if agent == "claude":
         payload = json.dumps({
@@ -281,10 +280,9 @@ def run_shell_case(exe_cmd, agent: str, cmd: str, original: str, expected_rc: in
             cwd=work,
             env=env,
             capture_output=True,
-            text=True,
             check=False,
         )
-        presented = exec_res.stdout
+        presented = exec_res.stdout.decode()
         rc = exec_res.returncode
     elif agent == "agy":
         payload = json.dumps({
@@ -318,6 +316,8 @@ def run_shell_case(exe_cmd, agent: str, cmd: str, original: str, expected_rc: in
         raise ValueError(agent)
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
     assert rc == expected_rc, f"{agent} {cmd} exit={rc} expected={expected_rc}"
+    if not expect_compacted:
+        assert presented == original, f"{agent} {cmd} modified literal control output"
     recovered_exact = None
     if len(presented) < len(original):
         m = REF_RE.search(presented)
@@ -411,7 +411,7 @@ def main():
                 for it in range(iterations):
                     env = {**base_env, "HC_HOOKS_STATE_DIR": str(root / f"state_{case_name}_{agent}_{it}")}
                     before_b, after_b, recovered, ms = run_shell_case(
-                        exe_cmd, agent, cmd, original, expected_rc, work, env
+                        exe_cmd, agent, cmd, original, expected_rc, work, env, expect_compacted=expect_compacted
                     )
                     latencies.append(ms)
                 if expect_compacted:
