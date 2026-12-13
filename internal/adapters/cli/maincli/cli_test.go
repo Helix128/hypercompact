@@ -3,10 +3,12 @@ package maincli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -155,6 +157,21 @@ func TestClientSubcommandsAndStubLaunch(t *testing.T) {
 	joined := strings.Join(seenArgs, " ")
 	if !strings.Contains(joined, "--model sonnet") || !strings.Contains(joined, "--settings") || !strings.Contains(joined, "handle claude --mode compact") {
 		t.Fatalf("unexpected claude args: %v", seenArgs)
+	}
+	var settings struct {
+		Hooks map[string][]struct {
+			Matcher string
+			Hooks   []struct{ Command string }
+		}
+	}
+	if err := json.Unmarshal([]byte(seenArgs[slices.Index(seenArgs, "--settings")+1]), &settings); err != nil {
+		t.Fatal(err)
+	}
+	for event, matcher := range map[string]string{"SessionStart": "compact", "PostToolUseFailure": "Bash"} {
+		groups := settings.Hooks[event]
+		if len(groups) != 1 || groups[0].Matcher != matcher || len(groups[0].Hooks) != 1 || !strings.Contains(groups[0].Hooks[0].Command, "handle claude --mode compact") {
+			t.Fatalf("temporary Claude settings for %s: %+v", event, groups)
+		}
 	}
 
 	out.Reset()

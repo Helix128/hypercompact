@@ -149,6 +149,11 @@ func handleClaudeBash(root, sid, mode string, router bool, semantic app.Semantic
 	}
 	open := hookenv.OpenSession(root, ".", sid, "claude|"+mode, true)
 	app.RecordFailure(open, exit)
+	if mode == "compact" && exit == 0 && stderr != "" {
+		if _, passing := compact.PassingSummary(stdout); passing {
+			return neutral()
+		}
+	}
 	// The persistent view claims success, so it needs a known zero exit code.
 	if exitKnown && exit == 0 && !router && policy.PersistentEffect(command) && compact.PersistentApplies(stdout) {
 		kind = compact.PersistentKind

@@ -71,6 +71,13 @@ func (b *boundedCapture) Write(p []byte) (int, error) {
 	return b.direct.Write(p)
 }
 
+type outputSeen bool
+
+func (seen *outputSeen) Write(p []byte) (int, error) {
+	*seen = *seen || len(p) != 0
+	return len(p), nil
+}
+
 // SemanticProjection configures the shared hook and exec opt-in at the adapter boundary.
 func SemanticProjection(ctx context.Context, mode string, router bool) app.SemanticProjection {
 	if !router || mode != "compact" || os.Getenv("HC_AI_FALLBACK") != "1" {
@@ -139,10 +146,25 @@ func ExecReport(args []string, stdout, stderr io.Writer) (folded bool, err error
 	// capturing for session bookkeeping.
 	capOut := &boundedCapture{direct: stdout, live: *mode == "observe"}
 	cmd.Stdout = capOut
+	var stderrSeen outputSeen
 	if *mergeStderr {
 		cmd.Stderr = capOut
 	} else {
 		cmd.Stderr = stderr
+		if *mode == "compact" && (*agent == "claude" || *agent == "codex") {
+			if file, ok := stderr.(*os.File); ok {
+				if info, err := file.Stat(); err == nil && info.Mode()&os.ModeCharDevice != 0 {
+					// A direct terminal must remain a terminal in the child.
+					stderrSeen = true
+				}
+			}
+			if !stderrSeen {
+				if stderr == nil {
+					stderr = io.Discard
+				}
+				cmd.Stderr = io.MultiWriter(&stderrSeen, stderr)
+			}
+		}
 	}
 
 	// Forward SIGINT/SIGTERM so cancelling the wrapper also stops the child.
@@ -175,6 +197,15 @@ func ExecReport(args []string, stdout, stderr io.Writer) (folded bool, err error
 		}
 	}
 
+	var open app.Open
+	if !capOut.overflow || (*agent == "codex" && exitCode != 0) {
+		if root, err := hookenv.StateRootForAgent(*agent); err == nil {
+			open = hookenv.OpenSession(root, ".", *sessionID, *agent+"|"+*mode, true)
+		}
+	}
+	if *agent == "codex" && exitCode != 0 && open != nil {
+		app.RecordFailure(open, exitCode)
+	}
 	if capOut.overflow {
 		if exitCode != 0 {
 			return false, &ExitError{Code: exitCode, Err: runErr}
@@ -193,8 +224,12 @@ func ExecReport(args []string, stdout, stderr io.Writer) (folded bool, err error
 
 	// Best-effort persistence: fail-open to literal output in read-only sandboxes.
 	presented := original
-	if root, err := hookenv.StateRootForAgent(*agent); err == nil {
-		if view, err := app.ProjectWithSemantic(hookenv.OpenSession(root, ".", *sessionID, strings.Join([]string{*agent, *mode}, "|"), true), *mode, *callID, kind, original, true, *router, SemanticProjection(context.Background(), *mode, *router)); err == nil {
+	passingWithStderr := false
+	if stderrSeen && exitCode == 0 {
+		_, passingWithStderr = compact.PassingSummary(original)
+	}
+	if open != nil && !passingWithStderr {
+		if view, err := app.ProjectWithSemantic(open, *mode, *callID, kind, original, true, *router, SemanticProjection(context.Background(), *mode, *router)); err == nil {
 			presented = view
 		}
 	}

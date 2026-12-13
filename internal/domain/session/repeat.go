@@ -1,11 +1,6 @@
 package session
 
-import (
-	"strings"
-	"unicode"
-
-	"hypercompact/internal/domain/compact"
-)
+import "hypercompact/internal/domain/compact"
 
 const repeatKind = compact.RepeatResultV1 + "/"
 
@@ -19,11 +14,6 @@ func repeatDecision(decisions map[string]Decision, normal Decision, recoverCmd s
 		}
 	}
 	if ref == "" {
-		return normal
-	}
-	if strings.ContainsFunc(normal.Original, func(r rune) bool {
-		return unicode.IsControl(r) && r != '\n' && r != '\t'
-	}) {
 		return normal
 	}
 	summary, ok := compact.PassingSummary(normal.Original)

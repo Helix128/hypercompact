@@ -188,7 +188,8 @@ func TestFoldAutoGenericAndJSON(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(viewJSON)*5 > len(origJSON)*4 || !strings.Contains(viewJSON, "80 uniform records") {
+	if len(viewJSON)*5 > len(origJSON)*4 || !strings.Contains(viewJSON, "80 JSON records") ||
+		s.data.Decisions["auto_json"].Kind != compact.JSONColumnsV1 {
 		t.Fatalf("expected JSON auto-detection fold, got len=%d->%d", len(origJSON), len(viewJSON))
 	}
 

@@ -13,11 +13,11 @@ import (
 func TestIdenticalPassingResults(t *testing.T) {
 	var pytest, vitest strings.Builder
 	for i := 0; i < 160; i++ {
-		fmt.Fprintf(&pytest, "tests/test_pipeline_%03d.py::test_component_state PASSED [%3d%%]\n", i, (i+1)*100/160)
 		prefix := "src/components/"
 		if i == 0 || i == 159 {
 			prefix += strings.Repeat("nested_test_fixtures/", 12)
 		}
+		fmt.Fprintf(&pytest, "%stest_pipeline_%03d.py::test_component_state PASSED [%3d%%]\n", prefix, i, (i+1)*100/160)
 		fmt.Fprintf(&vitest, " ✓ %swidget_%03d_pipeline_state.test.ts (12ms)\n", prefix, i)
 	}
 	pytest.WriteString("=== 160 passed in 0.42s ===\n")
@@ -61,6 +61,9 @@ func TestIdenticalPassingResults(t *testing.T) {
 			first := project(s, "first", tc.original)
 			repeated := project(s, "second", tc.original)
 			source, duplicate := s.data.Decisions["first"], s.data.Decisions["second"]
+			if source.Kind != compact.PassingGroupsV1 {
+				t.Fatalf("passing codec was not pinned: %s", source.Kind)
+			}
 			if first == tc.original || !strings.Contains(repeated, "identical to an earlier passing test result") ||
 				!strings.Contains(repeated, tc.summary) || !strings.Contains(repeated, "hc-hooks show "+source.ID) ||
 				duplicate.Original != tc.original {

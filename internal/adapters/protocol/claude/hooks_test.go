@@ -44,6 +44,27 @@ func stdoutOf(t *testing.T, out string) string {
 	return resp.HookSpecificOutput.UpdatedToolOutput.Stdout + resp.HookSpecificOutput.AdditionalContext
 }
 
+func TestPassingSuiteWithSeparateStderr(t *testing.T) {
+	work := t.TempDir()
+	t.Chdir(work)
+	t.Setenv("HC_HOOKS_STATE_DIR", t.TempDir())
+	var suite strings.Builder
+	for i := 0; i < 160; i++ {
+		fmt.Fprintf(&suite, "tests/test_pipeline_%03d.py::test_component PASSED\n", i)
+	}
+	suite.WriteString("=== 160 passed in 0.42s ===\n")
+	clean := stdoutOf(t, call(t, work, bash("pytest -v", suite.String(), 0)))
+	if !strings.Contains(clean, "hypercomp show ") {
+		t.Fatalf("expected passing suite fold, got %d bytes", len(clean))
+	}
+	event := bash("pytest -v", suite.String(), 0)
+	event["tool_use_id"] = "different-call-with-stderr"
+	event["tool_response"].(map[string]any)["stderr"] = "warning: keep this diagnostic"
+	if got := call(t, work, event); got != "{}\n" {
+		t.Fatalf("hook rewrote a passing suite with stderr: %s", got)
+	}
+}
+
 func TestExitCodesPersistentFoldAndCompactionResume(t *testing.T) {
 	work := t.TempDir()
 	orig, _ := os.Getwd()
