@@ -54,6 +54,8 @@ func TestInstallAndUninstallRouting(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
+	t.Setenv("CODEX_HOME", "")
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
 
 	var out, errOut bytes.Buffer
 	// Non-interactive install defaults to all.
@@ -64,6 +66,9 @@ func TestInstallAndUninstallRouting(t *testing.T) {
 		if !strings.Contains(out.String(), "installed "+agent) {
 			t.Fatalf("expected %s installed in %s", agent, out.String())
 		}
+	}
+	if _, err := os.Stat(filepath.Join(home, ".codex", "hooks.json")); err != nil {
+		t.Fatalf("expected Codex hooks in the temporary home: %v", err)
 	}
 
 	// Uninstall single target does not prompt.
@@ -80,6 +85,8 @@ func TestUninstallAllPromptAndLegacyCleanup(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
+	t.Setenv("CODEX_HOME", "")
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
 
 	binDir := t.TempDir()
 	fakeExe := filepath.Join(binDir, release.ExecutableName())
