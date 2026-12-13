@@ -1,9 +1,14 @@
-# Hypercompact Documentation
+# Hypercompact documentation
+
+[Hypercompact](../README.md) · [HyperAI](../README.md#hyperai) · [Alternatives](alternatives.md)
+
+Start with [setup and recovery](guides/setup.md). For a local check without model calls, [run the recovery benchmark](guides/setup.md#reproduce-the-local-benchmark).
 
 ## Guides
 
 Day-to-day setup, recovery commands, and local verification for each client:
 
+- [Antigravity](guides/setup.md#antigravity)
 - [Claude Code](guides/claude.md)
 - [Codex CLI](guides/codex.md)
 

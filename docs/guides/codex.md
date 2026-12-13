@@ -1,32 +1,21 @@
 # Codex CLI
 
-Install the hooks once, then run `codex` as usual. Codex keeps its own authentication and provider connection.
+[Hypercompact](../../README.md) · [Documentation](../README.md) · [Setup](setup.md)
 
-Register the Codex hooks for your user account:
+The default installer registers hooks for installed clients. If you skipped setup, run `hypercomp hooks install codex`. Add `--scope project` for one repository or `--mode observe` to measure eligible output without changing it.
 
-```sh
-hypercomp hooks install codex
-```
-
-Check that the hooks are active:
+Check registration and open a new session. Review any hook prompts in the client.
 
 ```sh
 hypercomp hooks status
-```
-
-Launch Codex normally:
-
-```sh
 codex
 ```
 
-If `hypercomp` is missing, run [the installer](../../README.md#install-and-launch) first. The default is user scope and compact mode. Use `--scope project` to write to the current checkout's `.codex/hooks.json`. See [hook setup and commands](../reference/hooks-cli.md).
-
 ## How the hook works
 
-Because Codex CLI hooks cannot directly rewrite a shell tool's output after it runs, Hypercompact's `PreToolUse` hook wraps eligible shell commands with `hypercomp exec`. The wrapper runs the command, saves the original output to disk, and returns a shorter view when the command succeeds and clears the savings threshold. If Codex's read-only sandbox blocks the wrapper from saving the original, it falls back open and prints the literal output instead.
+Because Codex CLI hooks cannot directly rewrite a shell tool's output after it runs, Hypercompact's `PreToolUse` hook wraps eligible shell commands with `hypercomp exec`. The wrapper runs the command, saves the original output to disk, and returns a shorter view when the output clears the savings threshold. If Codex's read-only sandbox blocks the wrapper from saving the original, it falls back open and prints the literal output instead.
 
-Compacted results include an `hypercomp show` command. Run it from the same workspace:
+Compacted results include a `hypercomp show` command. Run it from the same workspace:
 
 ```sh
 hypercomp show 0123456789ab

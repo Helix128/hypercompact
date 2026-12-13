@@ -22,15 +22,15 @@ Pass `--scope project` to install in the current checkout, `--dir PATH` to targe
 
 | Agent | Hook events and mechanisms | Config location (`--scope user` / `--scope project`) | Notes |
 | --- | --- | --- | --- |
-| Claude Code (`claude`) | `SessionStart` (`additionalContext`), `PreToolUse` (`updatedInput.command`) for `Bash`, `PostToolUse` (`updatedToolOutput` for `Bash`, `Grep`, `Glob`, `WebFetch`, `WebSearch`, `mcp__*`), `PostToolUseFailure`, `PreCompact`, `PostCompact` (`additionalContext`) | `~/.claude/settings.json` / `.claude/settings.json` | Replaces tool output after completion. Re-injects recoverable `hypercomp show` IDs after `/compact`. |
+| Claude Code (`claude`) | `SessionStart` (`additionalContext`), `PreToolUse` (`updatedInput.command`) for `Bash`, `PostToolUse` (`updatedToolOutput` for `Bash`, `Grep`, `Glob`, `WebFetch`, `WebSearch`, `mcp__*`), `PostToolUseFailure`, `PreCompact`, `PostCompact` (`additionalContext`) | `~/.claude/settings.json` / `.claude/settings.json` | Replaces tool output after completion. Returns recovery IDs after `/compact`. Verify delivery in your client version. |
 | Codex CLI (`codex`) | `SessionStart`, `SubagentStart` (`additionalContext`), `PreToolUse` (`updatedInput.command`), `PreCompact`, `PostCompact` | `~/.codex/hooks.json` / `.codex/hooks.json` | Wraps eligible shell commands with `hypercomp exec`. Prints the original output when the sandbox blocks its state writes. |
-| Antigravity (`agy`) | `SessionStart` (`injectSteps`), `PreToolUse` (`overwrite.CommandLine` with `"decision": "ask"`), `PostInvocation` (zero-token `user_markdown` badge) | `~/.gemini/config/plugins/hypercompact/` / `.agents/plugins/hypercompact/` | Ships `plugin.json` and `hooks.json`. Keeps user permission prompts and sandbox rules. |
+| Antigravity (`agy`) | `SessionStart` (`injectSteps`), `PreToolUse` (`overwrite.CommandLine` with `"decision": "ask"`), `PostInvocation` (`user_markdown` badge) | `~/.gemini/config/plugins/hypercompact/` / `.agents/plugins/hypercompact/` | Ships `plugin.json` and `hooks.json`. Keeps user permission prompts and sandbox rules. |
 
 ## Commands
 
 - `hypercomp hooks install <claude|codex|agy|all> [--scope user|project] [--dir PATH] [--mode observe|compact]` installs Hypercompact's hooks without touching your existing hooks and settings.
 - `hypercomp hooks uninstall <claude|codex|agy|all> [--scope user|project] [--dir PATH]` removes only Hypercompact's hook entries or AGY plugin directory.
-- `hypercomp hooks status [--scope user|project] [--dir PATH] [--json]` shows installed CLIs, hook surfaces, config paths, and the active mode.
+- `hypercomp hooks status [--scope user|project] [--dir PATH] [--json]` shows installed CLIs, a partial event summary, config paths, and the active mode.
 - `hypercomp hooks doctor [--json]` checks that `claude`, `codex`, and `agy` are available and reports the state directory.
 - `hypercomp hooks show <REF_ID> [--lines FIRST:LAST] [--session ID] [--agent claude|codex|agy] [--dir PATH]` recovers the exact original output, or an inclusive 1-based line range, from workspace-scoped session state. Hook sessions mint 12-hex IDs. `REF_ID` may be any unique prefix of at least 8 hex digits, and older 32-hex IDs still work. A prefix that matches more than one stored original fails with an explicit ambiguity error; pass more digits or `--session`.
 - `hypercomp facts <REF_ID> [--dir PATH]` reports byte and line counts and heuristic evidence counts without returning source text.
