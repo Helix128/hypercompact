@@ -171,8 +171,17 @@ func ExecReport(args []string, stdout, stderr io.Writer) (folded bool, err error
 	sigs := make(chan os.Signal, 2)
 	signal.Notify(sigs, childSignals...)
 	defer signal.Stop(sigs)
+	var open app.Open
+	if root, err := hookenv.StateRootForAgent(*agent); err == nil {
+		open = hookenv.OpenSession(root, ".", *sessionID, *agent+"|"+*mode, true)
+	}
 	if err := cmd.Start(); err != nil {
-		return false, startError(err, stderr)
+		err = startError(err, stderr)
+		var exitErr *ExitError
+		if *agent == "codex" && open != nil && errors.As(err, &exitErr) {
+			app.RecordFailure(open, exitErr.Code)
+		}
+		return false, err
 	}
 	exited := make(chan struct{})
 	go func() {
@@ -197,12 +206,6 @@ func ExecReport(args []string, stdout, stderr io.Writer) (folded bool, err error
 		}
 	}
 
-	var open app.Open
-	if !capOut.overflow || (*agent == "codex" && exitCode != 0) {
-		if root, err := hookenv.StateRootForAgent(*agent); err == nil {
-			open = hookenv.OpenSession(root, ".", *sessionID, *agent+"|"+*mode, true)
-		}
-	}
 	if *agent == "codex" && exitCode != 0 && open != nil {
 		app.RecordFailure(open, exitCode)
 	}

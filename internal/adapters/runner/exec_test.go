@@ -96,6 +96,10 @@ func TestExecOverflowPassesThrough(t *testing.T) {
 	if err := Exec(args, &out, &bytes.Buffer{}); !errors.As(err, &ee) || ee.Code != 7 || out.String() != "private-command-output" {
 		t.Fatalf("regular failure: err=%v output=%q", err, out.String())
 	}
+	args = []string{"--agent", "codex", "--session", sid, "--call-id", "missing", "--", filepath.Join(t.TempDir(), "private-missing-command")}
+	if err := Exec(args, &out, &bytes.Buffer{}); !errors.As(err, &ee) || ee.Code != 127 {
+		t.Fatalf("launch failure: %v", err)
+	}
 	payload, err := json.Marshal(map[string]string{"hook_event_name": "SessionStart", "source": "compact", "session_id": key, "cwd": cwd})
 	if err != nil {
 		t.Fatal(err)
@@ -104,7 +108,7 @@ func TestExecOverflowPassesThrough(t *testing.T) {
 	if err := codex.Handle("hypercomp", "compact", bytes.NewReader(payload), &out); err != nil {
 		t.Fatal(err)
 	}
-	if got := out.String(); !strings.Contains(got, "exit=2") || !strings.Contains(got, "exit=7") || strings.Contains(got, "private-command-output") {
+	if got := out.String(); !strings.Contains(got, "exit=2, exit=7, exit=127") || strings.Contains(got, "private-") {
 		t.Fatalf("Codex compact SessionStart: %s", got)
 	}
 }
