@@ -56,6 +56,9 @@ func TestPassingGroupsRealOutputs(t *testing.T) {
 	if _, ok := PassingSummary(py); !ok {
 		t.Fatal("real pytest rejected")
 	}
+	if _, ok := PassingSummary(strings.Replace(py, "/project", "/tmp/collected ", 1)); !ok {
+		t.Fatal("collection validation misread a root directory")
+	}
 	if _, ok := PassingSummary(strings.Replace(py, "100%", "999%", 1)); ok {
 		t.Fatal("invalid progress accepted")
 	}

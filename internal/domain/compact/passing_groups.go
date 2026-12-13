@@ -9,18 +9,19 @@ import (
 )
 
 var (
-	groupPy         = regexp.MustCompile(`^([^\s]+::[^\s]+) PASSED(?:\s+\[ *([0-9]{1,3})%\])?$`)
-	groupPySum      = regexp.MustCompile(`^=+ ([0-9]+) passed in [0-9]+(?:\.[0-9]+)?s(?: \([0-9:.]+\))? =+$`)
-	groupJS         = regexp.MustCompile(`^\s*✓ ([^\s]+) \([0-9]+(?:\.[0-9]+)?(?:ms|s)\)$`)
-	groupJSReal     = regexp.MustCompile(`^\s*✓ ([^\s]+) \(([0-9]+) tests?\) [0-9]+(?:\.[0-9]+)?(?:ms|s)$`)
-	groupJSBanner   = regexp.MustCompile(`^\s*RUN\s+v[0-9]+(?:\.[0-9]+){1,2}\s+\S+$`)
-	groupJSStart    = regexp.MustCompile(`^\s*Start at\s+[0-9]{2}:[0-9]{2}:[0-9]{2}$`)
-	groupJSDuration = regexp.MustCompile(`^\s*Duration\s+[0-9]+(?:\.[0-9]+)?(?:ms|s)(?: \(transform [0-9]+(?:\.[0-9]+)?(?:ms|s), setup [0-9]+(?:\.[0-9]+)?(?:ms|s), collect [0-9]+(?:\.[0-9]+)?(?:ms|s), tests [0-9]+(?:\.[0-9]+)?(?:ms|s), environment [0-9]+(?:\.[0-9]+)?(?:ms|s), prepare [0-9]+(?:\.[0-9]+)?(?:ms|s)\))?$`)
-	groupJSPercent  = regexp.MustCompile(`^\s*Duration\s+[0-9]+(?:\.[0-9]+)?(?:ms|s) \(import (?:100|[0-9]{1,2})%, transform (?:100|[0-9]{1,2})%, tests (?:100|[0-9]{1,2})%, worker (?:100|[0-9]{1,2})%\)$`)
-	groupFiles      = regexp.MustCompile(`^\s*Test Files\s+([0-9]+) passed \(([0-9]+)\)$`)
-	groupTests      = regexp.MustCompile(`^\s*Tests\s+([0-9]+) passed \(([0-9]+)\)$`)
-	groupNumber     = regexp.MustCompile(`^(.*?)([0-9]+)([^0-9]*)$`)
-	groupPyBanner   = regexp.MustCompile(`^(?:=+ test session starts =+|platform [^\r\n]+|rootdir: [^\r\n]+|cachedir: [^\r\n]+|configfile: [^\r\n]+|plugins: [^\r\n]+|(?:collecting \.\.\. )?collected [0-9]+ items?)$`)
+	groupPy          = regexp.MustCompile(`^([^\s]+::[^\s]+) PASSED(?:\s+\[ *([0-9]{1,3})%\])?$`)
+	groupPySum       = regexp.MustCompile(`^=+ ([0-9]+) passed in [0-9]+(?:\.[0-9]+)?s(?: \([0-9:.]+\))? =+$`)
+	groupJS          = regexp.MustCompile(`^\s*✓ ([^\s]+) \([0-9]+(?:\.[0-9]+)?(?:ms|s)\)$`)
+	groupJSReal      = regexp.MustCompile(`^\s*✓ ([^\s]+) \(([0-9]+) tests?\) [0-9]+(?:\.[0-9]+)?(?:ms|s)$`)
+	groupJSBanner    = regexp.MustCompile(`^\s*RUN\s+v[0-9]+(?:\.[0-9]+){1,2}\s+\S+$`)
+	groupJSStart     = regexp.MustCompile(`^\s*Start at\s+[0-9]{2}:[0-9]{2}:[0-9]{2}$`)
+	groupJSDuration  = regexp.MustCompile(`^\s*Duration\s+[0-9]+(?:\.[0-9]+)?(?:ms|s)(?: \(transform [0-9]+(?:\.[0-9]+)?(?:ms|s), setup [0-9]+(?:\.[0-9]+)?(?:ms|s), collect [0-9]+(?:\.[0-9]+)?(?:ms|s), tests [0-9]+(?:\.[0-9]+)?(?:ms|s), environment [0-9]+(?:\.[0-9]+)?(?:ms|s), prepare [0-9]+(?:\.[0-9]+)?(?:ms|s)\))?$`)
+	groupJSPercent   = regexp.MustCompile(`^\s*Duration\s+[0-9]+(?:\.[0-9]+)?(?:ms|s) \(import (?:100|[0-9]{1,2})%, transform (?:100|[0-9]{1,2})%, tests (?:100|[0-9]{1,2})%, worker (?:100|[0-9]{1,2})%\)$`)
+	groupFiles       = regexp.MustCompile(`^\s*Test Files\s+([0-9]+) passed \(([0-9]+)\)$`)
+	groupTests       = regexp.MustCompile(`^\s*Tests\s+([0-9]+) passed \(([0-9]+)\)$`)
+	groupNumber      = regexp.MustCompile(`^(.*?)([0-9]+)([^0-9]*)$`)
+	groupPyBanner    = regexp.MustCompile(`^(?:=+ test session starts =+|platform [^\r\n]+|rootdir: [^\r\n]+|cachedir: [^\r\n]+|configfile: [^\r\n]+|plugins: [^\r\n]+|(?:collecting \.\.\. )?collected [0-9]+ items?)$`)
+	groupPyCollected = regexp.MustCompile(`^(?:collecting \.\.\. )?collected ([0-9]+) items?$`)
 )
 
 // PassingSummary returns the literal totals for a complete successful suite.
@@ -110,11 +111,8 @@ func parsePassingGroups(original string) ([]string, []string, []string, string, 
 		i++
 	}
 	for _, line := range pre {
-		if idx := strings.Index(line, "collected "); idx >= 0 {
-			fields := strings.Fields(line[idx:])
-			if !countEquals(fields[1], len(names)) {
-				return nil, nil, nil, "", false
-			}
+		if m := groupPyCollected.FindStringSubmatch(line); m != nil && !countEquals(m[1], len(names)) {
+			return nil, nil, nil, "", false
 		}
 	}
 	if kind == "pytest" {
