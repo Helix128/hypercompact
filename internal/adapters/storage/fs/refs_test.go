@@ -17,7 +17,7 @@ func project(t *testing.T, s *Store, ids map[string]string) {
 	for call, rid := range ids {
 		original := strings.Repeat(cargoProgress, 100) + "warning: " + call + "\n"
 		next := func() (string, error) { return rid, nil }
-		if _, _, err := domain.Project(&d, map[string]string{call: original}, "", s.recoverCmd(), next, nil); err != nil {
+		if _, _, err := domain.Project(&d, map[string]string{call: original}, "", s.recoverCmd(), next, nil, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -95,7 +95,7 @@ func TestMintingAvoidsPrefixCollisions(t *testing.T) {
 	ids := []string{"aaaaaaaaaaaa", "aaaaaaaaaaaa", "bbbbbbbbbbbb"}
 	next := func() (string, error) { id := ids[0]; ids = ids[1:]; return id, nil }
 	for _, call := range []string{"one", "two"} {
-		if _, _, err := domain.Project(&d, map[string]string{call: strings.Repeat(cargoProgress, 100)}, "", "", next, nil); err != nil {
+		if _, _, err := domain.Project(&d, map[string]string{call: strings.Repeat(cargoProgress, 100)}, "", "", next, nil, nil); err != nil {
 			t.Fatal(err)
 		}
 	}

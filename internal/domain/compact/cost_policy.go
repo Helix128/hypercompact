@@ -149,14 +149,18 @@ type CostPolicy struct {
 	Tokenizer              func(string) (TokenCount, bool)
 }
 
-// DefaultCostPolicy returns a fail-safe cost policy with all v1 codecs
-// requiring explicit approval by the caller.
+// RepeatResultV1 is the cost-policy kind for a session-local reference to an identical result.
+const RepeatResultV1 = "codec/v1/repeat-result"
+
+// DefaultCostPolicy returns the baseline pricing and approves the v1 codecs.
 func DefaultCostPolicy() CostPolicy {
+	approved := AllCodecKindsV1()
+	approved[RepeatResultV1] = true
 	return CostPolicy{
 		Pricing:                DefaultPricingProfile(),
 		ExpectedRemainingTurns: 4,
 		MinimumSavings:         8,
-		Approved:               AllCodecKindsV1(),
+		Approved:               approved,
 		RiskByKind:             map[string]RiskPenalty{},
 	}
 }
@@ -218,4 +222,32 @@ func SelectWithPolicy(candidates []Candidate, policy CostPolicy) Candidate {
 		minimum *= f
 	}
 	return Select(candidates, minimum, policy.Approved, policy.Evaluate)
+}
+
+// PreferRepeat compares a short repeat reference to the normal folded view.
+func (p CostPolicy) PreferRepeat(normalKind, normal, repeat, original string) bool {
+	if !p.Approved[RepeatResultV1] || len(repeat) >= len(normal) {
+		return false
+	}
+	if !strings.HasPrefix(normalKind, "codec/") {
+		normalKind = ExistingFold
+	}
+	candidates := []Candidate{
+		{Kind: normalKind, Text: normal, Recoverable: true, Verified: true},
+		{Kind: RepeatResultV1, Text: repeat, Recoverable: true, Verified: true},
+	}
+	minimum := p.MinimumSavings
+	if f := p.Pricing.cacheFactor(p.ExpectedRemainingTurns); f > 0 {
+		minimum *= f
+	}
+	payload, _ := p.Evaluate(Candidate{Kind: "literal", Text: original, Recoverable: true, Verified: true})
+	selected := Select(candidates, minimum, p.Approved, func(c Candidate) (Costs, bool) {
+		costs, ok := p.Evaluate(c)
+		if c.Kind == RepeatResultV1 {
+			// shortcut: assume a 5% incremental uncached recovery rate and 16 output tokens until measured.
+			costs.ExpectedRecovery = 0.05 * (float64(payload.Text.Tokens+p.Pricing.FramingOverheadTokens) + 16*p.Pricing.outputToInputRatio())
+		}
+		return costs, ok
+	})
+	return selected.Kind == RepeatResultV1
 }

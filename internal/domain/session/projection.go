@@ -16,7 +16,11 @@ func Hash(text string) string { h := sha256.Sum256([]byte(text)); return hex.Enc
 const semanticKind = "codec/v1/semantic/"
 
 func semanticKindFor(d Decision) string {
-	return semanticKind + Hash(d.ID+":"+d.Hash+":"+d.View)
+	return semanticKind + decisionDigest(d)
+}
+
+func decisionDigest(d Decision) string {
+	return Hash(d.ID + ":" + d.Hash + ":" + d.View)
 }
 
 func semanticFooter(recoverCmd, ref string) string {
@@ -49,6 +53,11 @@ func VerifyDecision(d Decision, recoverCmd string) bool {
 		return d.ID != "" && strings.HasSuffix(d.View, semanticFooter(recoverCmd, d.ID)) &&
 			d.Kind == semanticKindFor(d)
 	}
+	if kind, repeated := strings.CutPrefix(d.Kind, repeatKind); repeated {
+		ref, digest, ok := strings.Cut(kind, "/")
+		return ok && ref != "" && d.ID != "" && strings.HasSuffix(d.View, semanticFooter(recoverCmd, ref)) &&
+			digest == decisionDigest(d)
+	}
 	view, ok := replay(d.Kind, d.Original, d.ID, recoverCmd)
 	return ok && view == d.View
 }
@@ -57,7 +66,7 @@ func VerifyDecision(d Decision, recoverCmd string) bool {
 // replayed here but its original still matches the hash. Its stored view is
 // unverifiable, so callers present or recover the original instead.
 func FutureKind(d Decision, recoverCmd string) bool {
-	if strings.HasPrefix(d.Kind, semanticKind) || Hash(d.Original) != d.Hash {
+	if strings.HasPrefix(d.Kind, semanticKind) || strings.HasPrefix(d.Kind, repeatKind) || Hash(d.Original) != d.Hash {
 		return false
 	}
 	_, ok := replay(d.Kind, d.Original, d.ID, recoverCmd)
@@ -100,7 +109,7 @@ func NewProjectionRef(decisions map[string]Decision, newID func() (string, error
 	return rid, err
 }
 
-func Project(state *State, inputs map[string]string, kind, recCmd string, newID func() (string, error), route func(string, string) (string, string)) (map[string]string, bool, error) {
+func Project(state *State, inputs map[string]string, kind, recCmd string, newID func() (string, error), route func(string, string) (string, string), repeatPolicy *compact.CostPolicy) (map[string]string, bool, error) {
 	d := *state
 	d.Decisions = map[string]Decision{}
 	for k, v := range state.Decisions {
@@ -154,6 +163,9 @@ func Project(state *State, inputs map[string]string, kind, recCmd string, newID 
 				rec.ID = rid
 				rec.View = view
 				rec.Original = original
+				if kind == "auto" && repeatPolicy != nil {
+					rec = repeatDecision(state.Decisions, rec, recCmd, *repeatPolicy)
+				}
 			}
 		}
 		d.Decisions[id] = rec

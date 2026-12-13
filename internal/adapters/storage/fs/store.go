@@ -875,7 +875,8 @@ func (s *Store) ProjectWeb(id, original string) (string, error) {
 
 // ProjectKind compacts one tool output using the specified compactor family.
 func (s *Store) ProjectKind(id, kind, original string) (string, error) {
-	out, err := s.projectBatchWithKind(map[string]string{id: original}, kind, nil)
+	policy := compact.DefaultCostPolicy()
+	out, err := s.projectBatchWithKind(map[string]string{id: original}, kind, nil, &policy)
 	return out[id], err
 }
 
@@ -883,7 +884,7 @@ func (s *Store) ProjectKind(id, kind, original string) (string, error) {
 func (s *Store) ProjectRouted(id, kind, original string, minimumSavings float64, cost func(compact.Candidate) (compact.Costs, bool)) (string, error) {
 	out, err := s.projectBatchWithKind(map[string]string{id: original}, kind, func(original, ref string) (string, string) {
 		return compact.SelectReplay(kind, original, ref, s.recoverCmd(), minimumSavings, cost)
-	})
+	}, nil)
 	return out[id], err
 }
 
@@ -895,7 +896,7 @@ func (s *Store) ProjectRoutedWithPolicy(id, kind, original string, policy compac
 
 // ProjectBatchRoutedWithPolicy projects a batch of tool outputs using compact.CostPolicy.
 func (s *Store) ProjectBatchRoutedWithPolicy(inputs map[string]string, kind string, policy compact.CostPolicy) (map[string]string, error) {
-	return s.projectBatchWithKind(inputs, kind, s.policyRoute(kind, policy))
+	return s.projectBatchWithKind(inputs, kind, s.policyRoute(kind, policy), &policy)
 }
 
 func (s *Store) policyRoute(kind string, policy compact.CostPolicy) func(string, string) (string, string) {
@@ -1020,22 +1021,31 @@ func (s *Store) newProjectionID() (string, error) {
 }
 
 func (s *Store) projectSemanticBase(d *state, id, kind, original string, policy compact.CostPolicy) (string, bool, error) {
-	out, fresh, err := domain.Project(d, map[string]string{id: original}, kind, s.recoverCmd(), s.newProjectionID, s.policyRoute(kind, policy))
+	out, fresh, err := domain.Project(d, map[string]string{id: original}, kind, s.recoverCmd(), s.newProjectionID, s.policyRoute(kind, policy), s.repeatPolicy(&policy))
 	return out[id], fresh, err
 }
 
 func (s *Store) ProjectBatch(inputs map[string]string) (map[string]string, error) {
-	return s.projectBatchWithKind(inputs, "", nil)
+	return s.projectBatchWithKind(inputs, "", nil, nil)
 }
 
-func (s *Store) projectBatchWithKind(inputs map[string]string, kind string, route func(string, string) (string, string)) (map[string]string, error) {
+func (s *Store) repeatPolicy(policy *compact.CostPolicy) *compact.CostPolicy {
+	switch s.data.Writer {
+	case "claude|compact", "codex|compact":
+		return policy
+	default:
+		return nil
+	}
+}
+
+func (s *Store) projectBatchWithKind(inputs map[string]string, kind string, route func(string, string) (string, string), costPolicy *compact.CostPolicy) (map[string]string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.checkWritable(); err != nil {
 		return nil, err
 	}
 	d := s.data
-	out, changed, err := domain.Project(&d, inputs, kind, s.recoverCmd(), s.newProjectionID, route)
+	out, changed, err := domain.Project(&d, inputs, kind, s.recoverCmd(), s.newProjectionID, route, s.repeatPolicy(costPolicy))
 	if err != nil {
 		return nil, err
 	}
