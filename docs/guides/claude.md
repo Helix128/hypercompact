@@ -1,26 +1,15 @@
 # Claude Code
 
-Install the hooks once, then start Claude Code with its normal command.
+[Hypercompact](../../README.md) · [Documentation](../README.md) · [Setup](setup.md)
 
-Register the Hypercompact hooks for your user account:
+The default installer registers hooks for installed clients. If you skipped setup, run `hypercomp hooks install claude`. Add `--scope project` for one repository or `--mode observe` to measure eligible output without changing it.
 
-```sh
-hypercomp hooks install claude
-```
-
-Verify that Claude Code sees the hooks:
+Check registration and open a new session. Review any hook prompts in the client.
 
 ```sh
 hypercomp hooks status
-```
-
-Launch Claude Code as usual:
-
-```sh
 claude
 ```
-
-If `hypercomp` is missing, run [the installer](../../README.md#install-and-launch) first. The hook installer keeps your existing settings and only adds Hypercompact's entries. Pass `--scope project` to write into the current project's `.claude/settings.json` instead of user settings, or `--mode observe` to count eligible results while keeping them literal. See [scope and commands](../reference/hooks-cli.md).
 
 ## What Claude sees
 
