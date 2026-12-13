@@ -129,7 +129,11 @@ func parsePassingGroups(original string) ([]string, []string, []string, string, 
 			return nil, nil, nil, "", false
 		}
 		f, t := groupFiles.FindStringSubmatch(lines[i]), groupTests.FindStringSubmatch(lines[i+1])
-		if f == nil || t == nil || !countEquals(f[1], len(names)) || f[1] != f[2] || t[1] != t[2] || t[1] == "0" || (realRows > 0 && (realRows != len(names) || !countEquals(t[1], realCount))) {
+		if f == nil || t == nil || !countEquals(f[1], len(names)) || f[1] != f[2] || t[1] != t[2] {
+			return nil, nil, nil, "", false
+		}
+		total, err := strconv.Atoi(t[1])
+		if err != nil || total < len(names) || (realRows > 0 && (realRows != len(names) || total != realCount)) {
 			return nil, nil, nil, "", false
 		}
 		tail = lines[i : i+2]

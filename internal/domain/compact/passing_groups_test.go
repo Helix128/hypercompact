@@ -34,6 +34,12 @@ func TestPassingGroups(t *testing.T) {
 			t.Fatal("accepted invalid summary")
 		}
 	}
+	for _, total := range []string{"00", "119", "999999999999999999999"} {
+		bad := strings.Replace(js.String(), "360 passed (360)", total+" passed ("+total+")", 1)
+		if _, ok := PassingSummary(bad); ok {
+			t.Fatalf("accepted impossible Vitest total %s", total)
+		}
+	}
 }
 
 func TestPassingGroupsRealOutputs(t *testing.T) {
