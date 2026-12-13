@@ -16,6 +16,7 @@ var (
 	groupJSBanner   = regexp.MustCompile(`^\s*RUN\s+v[0-9]+(?:\.[0-9]+){1,2}\s+\S+$`)
 	groupJSStart    = regexp.MustCompile(`^\s*Start at\s+[0-9]{2}:[0-9]{2}:[0-9]{2}$`)
 	groupJSDuration = regexp.MustCompile(`^\s*Duration\s+[0-9]+(?:\.[0-9]+)?(?:ms|s)(?: \(transform [0-9]+(?:\.[0-9]+)?(?:ms|s), setup [0-9]+(?:\.[0-9]+)?(?:ms|s), collect [0-9]+(?:\.[0-9]+)?(?:ms|s), tests [0-9]+(?:\.[0-9]+)?(?:ms|s), environment [0-9]+(?:\.[0-9]+)?(?:ms|s), prepare [0-9]+(?:\.[0-9]+)?(?:ms|s)\))?$`)
+	groupJSPercent  = regexp.MustCompile(`^\s*Duration\s+[0-9]+(?:\.[0-9]+)?(?:ms|s) \(import (?:100|[0-9]{1,2})%, transform (?:100|[0-9]{1,2})%, tests (?:100|[0-9]{1,2})%, worker (?:100|[0-9]{1,2})%\)$`)
 	groupFiles      = regexp.MustCompile(`^\s*Test Files\s+([0-9]+) passed \(([0-9]+)\)$`)
 	groupTests      = regexp.MustCompile(`^\s*Tests\s+([0-9]+) passed \(([0-9]+)\)$`)
 	groupNumber     = regexp.MustCompile(`^(.*?)([0-9]+)([^0-9]*)$`)
@@ -71,6 +72,10 @@ func parsePassingGroups(original string) ([]string, []string, []string, string, 
 	var realCount, realRows int
 	if len(names) == 0 && len(pre) == 0 {
 		kind = "Vitest"
+		for i < len(lines) && lines[i] == "" {
+			pre = append(pre, lines[i])
+			i++
+		}
 		if i < len(lines) && groupJSBanner.MatchString(lines[i]) {
 			pre = append(pre, lines[i])
 			i++
@@ -138,7 +143,7 @@ func parsePassingGroups(original string) ([]string, []string, []string, string, 
 		if i < len(lines) && groupJSStart.MatchString(lines[i]) {
 			tail = append(tail, lines[i])
 			i++
-			if i >= len(lines) || !groupJSDuration.MatchString(lines[i]) {
+			if i >= len(lines) || !(groupJSDuration.MatchString(lines[i]) || groupJSPercent.MatchString(lines[i])) {
 				return nil, nil, nil, "", false
 			}
 			tail = append(tail, lines[i])

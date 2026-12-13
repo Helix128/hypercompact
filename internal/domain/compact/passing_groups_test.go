@@ -66,3 +66,13 @@ func TestPassingGroupsRealOutputs(t *testing.T) {
 		t.Fatalf("split rune: %d", got)
 	}
 }
+
+func TestVitestFiveFooter(t *testing.T) {
+	input := "\n RUN  v5.1.2 /project\n\n ✓ src/test.js (1 test) 0ms\n\n Test Files  1 passed (1)\n      Tests  1 passed (1)\n   Start at  22:44:31\n   Duration  312ms (import 48%, transform 41%, tests 8%, worker 2%)\n\n"
+	if _, ok := PassingSummary(input); !ok {
+		t.Fatal("Vitest 5 rejected")
+	}
+	if _, ok := PassingSummary(strings.Replace(input, "import 48%", "import 999%", 1)); ok {
+		t.Fatal("invalid footer accepted")
+	}
+}
