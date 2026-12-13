@@ -192,6 +192,17 @@ func TestFoldAutoGenericAndJSON(t *testing.T) {
 		s.data.Decisions["auto_json"].Kind != compact.JSONColumnsV1 {
 		t.Fatalf("expected JSON auto-detection fold, got len=%d->%d", len(origJSON), len(viewJSON))
 	}
+	agy, _, err := Create(filepath.Join(t.TempDir(), "store"), t.TempDir(), "agy|compact")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer agy.Close()
+	policy := compact.DefaultCostPolicy()
+	policy.Approved = map[string]bool{compact.JSONColumnsV1: true, compact.ExistingFold: true}
+	agyView, err := agy.ProjectRoutedWithPolicy("routed_json", "auto", origJSON, policy)
+	if err != nil || strings.Contains(agyView, "JSON records; columns") {
+		t.Fatalf("fixture session selected a native hook codec: %v", err)
+	}
 
 	// Exact recovery for all 3
 	refs, err := s.RecentRefs(8)

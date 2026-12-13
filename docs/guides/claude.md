@@ -15,9 +15,11 @@ claude
 
 After a tool runs, the `PostToolUse` hook can swap eligible output for a shorter view. For Bash it changes the recognized stdout field and leaves stderr alone. The hook also handles supported search, web, and MCP output while Claude Code keeps running the tools under its own permissions. See the [hook contract](../reference/claude-hooks.md).
 
+Before native compaction, Claude receives plain-text guidance to preserve your focus, decisions and test outcomes. When the session resumes after compaction, it can recover up to eight local references and eight recorded non-zero shell exits. `PostCompact` only records the lifecycle event.
+
 ## Try the hooks for one run
 
-If you don't want persistent hooks yet, you can inject temporary `PreToolUse`, `PostToolUse`, `PreCompact`, and `PostCompact` settings through Claude Code's `--settings` flag for a single session.
+The one-run launcher injects temporary `PreToolUse`, `PostToolUse`, `PreCompact` and `PostCompact` settings, plus `PostToolUseFailure` for Bash and `SessionStart` for compaction resumes. Claude Code receives these through `--settings`.
 
 Launch one compacted session:
 

@@ -22,9 +22,11 @@ Pass `--scope project` to install in the current checkout, `--dir PATH` to targe
 
 | Agent | Hook events and mechanisms | Config location (`--scope user` / `--scope project`) | Notes |
 | --- | --- | --- | --- |
-| Claude Code (`claude`) | `SessionStart` (`additionalContext`), `PreToolUse` (`updatedInput.command`) for `Bash`, `PostToolUse` (`updatedToolOutput` for `Bash`, `Grep`, `Glob`, `WebFetch`, `WebSearch`, `mcp__*`), `PostToolUseFailure`, `PreCompact`, `PostCompact` (`additionalContext`) | `~/.claude/settings.json` / `.claude/settings.json` | Replaces tool output after completion. Returns recovery IDs after `/compact`. Verify delivery in your client version. |
-| Codex CLI (`codex`) | `SessionStart`, `SubagentStart` (`additionalContext`), `PreToolUse` (`updatedInput.command`), `PreCompact`, `PostCompact` | `~/.codex/hooks.json` / `.codex/hooks.json` | Wraps eligible shell commands with `hypercomp exec`. Prints the original output when the sandbox blocks its state writes. |
+| Claude Code (`claude`) | `SessionStart` (`additionalContext`), `PreToolUse` (`updatedInput.command`) for `Bash`, `PostToolUse` (`updatedToolOutput` for `Bash`, `Grep`, `Glob`, `WebFetch`, `WebSearch`, `mcp__*`), `PostToolUseFailure`, `PreCompact` (plain text), `PostCompact` | `~/.claude/settings.json` / `.claude/settings.json` | Replaces eligible output after completion. Records reported Bash exits. |
+| Codex CLI (`codex`) | `SessionStart`, `SubagentStart` (`additionalContext`), `PreToolUse` (`updatedInput.command`), `PreCompact`, `PostCompact` | `~/.codex/hooks.json` / `.codex/hooks.json` | Wraps eligible shell commands with `hypercomp exec` and preserves their exit codes. Prints the original output when the sandbox blocks its state writes. |
 | Antigravity (`agy`) | `SessionStart` (`injectSteps`), `PreToolUse` (`overwrite.CommandLine` with `"decision": "ask"`), `PostInvocation` (`user_markdown` badge) | `~/.gemini/config/plugins/hypercompact/` / `.agents/plugins/hypercompact/` | Ships `plugin.json` and `hooks.json`. Keeps user permission prompts and sandbox rules. |
+
+After manual or automatic compaction, Claude and Codex `SessionStart` events with `source: compact` can restore up to eight recovery IDs and eight recorded non-zero shell exits from the same session. The restored context contains only IDs and exit codes. `PostCompact` records the event and returns `{}`. Claude's `PreCompact` emits plain text asking the native summary to preserve the user's focus, decisions, constraints and test outcomes.
 
 ## Commands
 
@@ -63,15 +65,13 @@ Pass the recovery ID as `ref`. Supply `query` for literal search, `regex: true` 
 
 The wrapper runs simple eligible commands such as `cargo test`, `go test`, `pytest`, `docker build`, `rg` and `gh` directly, and sends eligible commands that use shell syntax through the shell.
 
-The parser folds repeated progress and passing test logs, groups search hits by file or directory, formats uniform arrays as tables, and collapses repeated web navigation text. See [selection and recovery rules](../architecture/compaction-pipeline.md).
+The parser folds repeated progress, groups search hits and collapses repeated web navigation text. In Claude and Codex compact mode, fresh eligible pytest and Vitest results can group passing identifiers by prefix and numeric range. Homogeneous JSON records, including supported Claude MCP results, can share column keys and constant values. Saved views replay byte for byte.
+
+An identical passing suite from a later call in the same session can reference earlier verified evidence if the shorter view saves enough after estimated cache reads and recovery. Failed and mixed suites keep their existing protections. A passing suite with separate stderr stays literal. See [selection and recovery rules](../architecture/compaction-pipeline.md).
 
 ### Opt-in cost-aware router (`--router` / `HC_ROUTER=1`)
 
-The router and its `CostPolicy` apply only when hooks run with the router enabled (`--router` or `HC_ROUTER=1`); without it, `PreCompact`/`PostCompact` emit no `Checkpoint` manifest and folds come only from the legacy path. The `ast` fold kind (Go declaration skeleton) is not selected by the hooks by default: the Claude hook and `exec` paths only pass the kinds `failing-test`, `persistent`, `search`, `web` and `mcp` (or empty for auto-detection), and the auto-detection fold does not choose `ast`.
-
-By default, `hypercomp` uses only the legacy folds. Pass `--router` to `hypercomp handle` or `hypercomp exec`, or set `HC_ROUTER=1`, to enable the cost-aware router.
-
-When enabled, the router evaluates candidate views, including the versioned `codec/v1/*` codecs (`codec/v1/table-schema`, `codec/v1/search-grouped`, `codec/v1/mixed-tests`, `codec/v1/path-prefix` and `codec/v1/diagnostics-columnar`), using `CostPolicy` and `VerifyProtectedInvariants`. It falls back to `literal` if any invariant fails or the token savings are too small. On `PreCompact` and `PostCompact` lifecycle events, it also emits an anchored `Checkpoint` manifest (`User Intent`, `Hard Constraints`, `Verified Decisions`, `Artifact Manifest`, `Negative Evidence`, `Next Step`) coordinated with `PlanPressureAndCheckpoint`. See [context router status](../architecture/context-router.md) for readiness and gated live-provider benchmarks.
+Pass `--router` to `hypercomp handle` or `hypercomp exec`, or set `HC_ROUTER=1`, to enable experimental routing across additional candidates such as `codec/v1/search-grouped` and `codec/v1/diagnostics-columnar`. The router uses `CostPolicy` and `VerifyProtectedInvariants` and falls back to literal output when no candidate passes. The default native hook path already includes passing groups, JSON columns and the repeat decision. See [context router status](../architecture/context-router.md).
 
 ## Local state and verification
 
