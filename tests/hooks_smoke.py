@@ -13,6 +13,8 @@ import sys
 import tempfile
 from threading import Thread
 
+from hooks_bench import extract_claude_output, make_fixtures
+
 LINE = "    Blocking waiting for file lock on build directory\n"
 ORIGINAL = LINE * 120 + "warning: hooks_smoke_sentinel\n"
 MODEL = "gpt-5.4"
@@ -223,7 +225,7 @@ def main():
         ro = run_codex_hook_case("read-only")
         assert ro["presented"] == ORIGINAL, "Expected read-only sandbox to fail open to literal output"
 
-        # 4. Claude SessionStart + PostToolUse (Bash, Grep, mcp__*) + PostCompact + show without --session.
+        # 4. Claude tool recovery and the native compact lifecycle.
         claude_post = json.dumps({
             "hook_event_name": "PostToolUse",
             "tool_name": "Bash",
@@ -252,14 +254,48 @@ def main():
                                  cwd=work, env=env, check=True, capture_output=True, text=True)
         assert "grouped 150 grep hits" in cl_grep.stdout, cl_grep.stdout
 
-        cl_post_compact = subprocess.run(hooks_cmd("handle", "claude", "--mode", "compact"),
-                                         input=json.dumps({"hook_event_name": "PostCompact", "session_id": "claude_smoke_1", "cwd": str(work)}),
-                                         cwd=work, env=env, check=True, capture_output=True, text=True)
-        assert cl_ref in cl_post_compact.stdout, cl_post_compact.stdout
+        def claude_event(event, session_id="claude_smoke_1", **fields):
+            payload = {"hook_event_name": event, "session_id": session_id, "cwd": str(work), **fields}
+            return subprocess.run(hooks_cmd("handle", "claude", "--mode", "compact"),
+                                  input=json.dumps(payload), cwd=work, env=env, check=True,
+                                  capture_output=True, text=True).stdout
+
+        claude_event("PostToolUseFailure", tool_name="Bash", error="Exit code 7\nprivate failure output")
+        for trigger in ("manual", "auto"):
+            guidance = claude_event("PreCompact", trigger=trigger)
+            assert "the user's instructions" in guidance and cl_ref not in guidance
+            assert json.loads(claude_event("PostCompact", trigger=trigger)) == {}
+            resume = json.loads(claude_event("SessionStart", source="compact"))["hookSpecificOutput"]["additionalContext"]
+            assert cl_ref in resume and "exit=7" in resume and "private failure output" not in resume
+        assert cl_ref not in claude_event("SessionStart", source="resume")
+        assert json.loads(claude_event("SessionStart", "other-claude-session", source="compact")) == {}
+
         cl_stats = subprocess.run(hooks_cmd("stats", "--agent", "claude"),
                                   cwd=work, env=env, check=True, capture_output=True, text=True)
         counts = json.loads(cl_stats.stdout)
         assert counts["sessions"] == 1 and counts["stats"]["changed_bash_events"] == 2, counts
+
+        fixtures = make_fixtures()
+        suite = fixtures["pytest"]
+        tool_input = {"command": "pytest -v"}
+        tool_response = {"stdout": suite, "stderr": "", "exitCode": 0, "interrupted": False}
+        first, duplicate, replay = [
+            extract_claude_output(claude_event("PostToolUse", tool_name="Bash", tool_use_id=call,
+                                              tool_input=tool_input, tool_response=tool_response), suite)
+            for call in ("suite-first", "suite-repeat", "suite-repeat")
+        ]
+        assert "passing identifiers" in first
+        assert "identical to an earlier passing test result" in duplicate and len(duplicate) < len(first)
+        assert replay == duplicate
+        original_json = fixtures["mcp-json"]
+        columns = extract_claude_output(claude_event("PostToolUse", tool_name="mcp__fixture__list",
+                                                    tool_use_id="mcp-records",
+                                                    tool_response=[{"type": "text", "text": original_json}]), original_json)
+        assert "JSON records" in columns
+        for view, original in ((first, suite), (duplicate, suite), (columns, original_json)):
+            ref = re.search(r"hypercomp show ([0-9a-f]{12,32})", view).group(1)
+            recovered = subprocess.run(hooks_cmd("show", ref), cwd=work, env=env, check=True, capture_output=True)
+            assert recovered.stdout == original.encode()
 
         # 5. Uninstall preserves existing user hooks.
         subprocess.run(hooks_cmd("uninstall", "all", "--scope", "user"),
@@ -269,7 +305,7 @@ def main():
         assert "echo keep-codex" in (home / ".codex" / "hooks.json").read_text()
         assert "hypercomp" not in (home / ".codex" / "hooks.json").read_text()
 
-    print("PASS: hypercomp install/status/uninstall, AGY plugin JSON and synthetic events, Codex PreToolUse, and Claude PostToolUse")
+    print("PASS: installation, AGY fixture events, Codex wrapper, Claude compact lifecycle, and exact recovery")
 
 
 if __name__ == "__main__":

@@ -104,6 +104,8 @@ hypercomp hooks stats
 
 Hypercompact folds repetitive build logs, passing test runs (even inside a failing suite, while keeping every failure and stack trace), search results, JSON payloads, and web navigation boilerplate.
 
+In Claude and Codex compact mode, eligible successful pytest and Vitest reports can share test-name prefixes and numeric ranges. Homogeneous JSON arrays can share columns. An identical passing report from another call in the same session can link to the earlier original when the cache and recovery cost estimate favors the shorter view.
+
 It leaves non-test failures, diffs, file readers such as `cat` and `sed`, raw-output flags (`--nocapture`, `--verbose`), and interactive commands untouched. A folded view also has to save at least 512 bytes and 20%, otherwise the original goes through unchanged. See the [compaction pipeline](../architecture/compaction-pipeline.md) for the exact rules.
 
 ## Optional response skill
@@ -128,15 +130,17 @@ To run Codex against a loopback Responses API relay for an API-key session (see 
 hypercomp codex --profile api --mode compact -- exec "Run the tests"
 ```
 
-Both commands also accept an opt-in cost-aware router (`--router` or `HC_ROUTER=1`, off by default) that scores versioned `codec/v1/*` representations against protected-invariant checks and anchored compaction checkpoints. See [context router status](../architecture/context-router.md).
+Set `HC_ROUTER=1` to enable the experimental candidate router. The Codex API launcher also accepts `--router`. The router compares additional versioned views using protected-invariant and cost checks. [Context router status](../architecture/context-router.md)
 
 Claude hooks and `hypercomp exec` also offer an optional Haiku fallback. In compact mode with the router enabled, set `HC_AI_FALLBACK=1` and `ANTHROPIC_API_KEY` to let eligible tool output that stays literal go to Anthropic. The default path stays local.
 
 ## Reproduce the local benchmark
 
-On Linux with Python 3, run the [benchmark](../../tests/hooks_bench.py) from the v0.7.0 checkout using the installed v0.7.0 binary. The harness generates synthetic fixtures and checks recovery with `show`. Timing varies by machine.
+On Linux with Python 3, build and run the benchmark locally. The harness generates synthetic fixtures, sends Claude and Codex hook payloads, and checks recovery with `show`. Timing varies by machine. [Benchmark harness](../../tests/hooks_bench.py)
 
 ```sh
-hypercomp --version
-python3 tests/hooks_bench.py "$(command -v hypercomp)"
+go build -o /tmp/hypercomp ./cmd/hypercomp
+python3 tests/hooks_bench.py /tmp/hypercomp
 ```
+
+For the baseline comparison, build the binary from commit `b869f3e` in a separate checkout and pass its path to the same harness. [Comparison results](../benchmarks/results.md#local-native-hook-comparison)

@@ -27,9 +27,9 @@ Each kind of output is risky to shorten in a different way:
 
 - Repeated build progress: identical contiguous progress lines fold to the first and last occurrence, and every diagnostic stays.
 - Successful persistent-effect commands (installs, builds, `git add`/`commit`; Claude Code `PostToolUse` only): one status line plus a recovery pointer, keeping diagnostic, exit-status and final summary lines. The effect is on disk and the original stays recoverable. If that view is not clearly smaller or fails `VerifyProtectedInvariants`, the regular fold applies.
-- Exit status: when the hook knows a non-zero exit code, the view states `exit=N` (0 is omitted to save tokens), and codes of 128 and above note that the output may be partial. Native `PostCompact` restates the session's non-zero exits so a killed run is not summarized as confirmed.
-- Test reports: failures, relevant skips, full test names and verified totals stay intact. When a task needs a complete inventory of passing tests, the literal output is kept.
-- Uniform structured data: table/schema factoring (`codec/v1/table-schema`) is compared against the literal payload, and types, precision, escaping, key order and model interpretation are verified.
+- Exit status: compacted views of known non-zero exits include `exit=N`. Codes of 128 and above carry a partial-output warning. After native compaction, `SessionStart` can restore recent local references and non-zero exits.
+- Test reports: `codec/v1/passing-groups` groups identifiers in complete successful pytest and Vitest suites while preserving order, multiplicity and totals. Mixed or failed reports keep their existing failure-aware path. A later identical passing report can refer to prior evidence in the same session when the repeat cost estimate favors it.
+- Uniform structured data: `codec/v1/json-columns` preserves ordered keys, values and types for eligible homogeneous arrays. The experimental router also considers table/schema factoring (`codec/v1/table-schema`).
 - Code search: exact line ranges, symbols, file paths and surrounding context (`codec/v1/search-grouped` or `hypercomp around`). Edit anchors and full diffs stay literal.
 - Live controls, partial streams, signatures and unknown shapes: left untouched as literal text.
 - History near the context limit: the provider's native compaction handles truncation. Explicit anchored checkpoints (`PlanPressureAndCheckpoint`) are evaluated only at closed task boundaries, without splitting open tool groups.

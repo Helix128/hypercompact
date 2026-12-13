@@ -15,6 +15,8 @@ codex
 
 Because Codex CLI hooks cannot directly rewrite a shell tool's output after it runs, Hypercompact's `PreToolUse` hook wraps eligible shell commands with `hypercomp exec`. The wrapper runs the command, saves the original output to disk, and returns a shorter view when the output clears the savings threshold. If Codex's read-only sandbox blocks the wrapper from saving the original, it falls back open and prints the literal output instead.
 
+The wrapper preserves the shell exit status and records non-zero exits when local state is writable. After manual or automatic compaction, `SessionStart` with `source: compact` can restore up to eight local recovery IDs and eight recorded exits from the same session.
+
 Compacted results include a `hypercomp show` command. Run it from the same workspace:
 
 ```sh

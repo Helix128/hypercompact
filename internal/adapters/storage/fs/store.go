@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -905,7 +906,13 @@ func (s *Store) policyRoute(kind string, policy compact.CostPolicy) func(string,
 		approved = compact.AllCodecKindsV1()
 	}
 	return func(original, ref string) (string, string) {
-		return compact.SelectReplayWithApproved(kind, original, ref, s.recoverCmd(), policy.MinimumSavings, approved, policy.Evaluate)
+		allowed := approved
+		if s.data.Writer == "agy|compact" {
+			allowed = maps.Clone(approved)
+			delete(allowed, compact.PassingGroupsV1)
+			delete(allowed, compact.JSONColumnsV1)
+		}
+		return compact.SelectReplayWithApproved(kind, original, ref, s.recoverCmd(), policy.MinimumSavings, allowed, policy.Evaluate)
 	}
 }
 

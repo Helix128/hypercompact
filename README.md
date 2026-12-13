@@ -53,9 +53,9 @@ hypercomp hooks stats
 
 <h2 id="benchmarks"><img alt="Benchmarks" src="docs/assets/headings/h2-benchmarks.svg" height="44"></h2>
 
-In a local [recovery benchmark](docs/guides/setup.md#reproduce-the-local-benchmark) using the v0.7.0 Linux release, 27 synthetic Claude Code and Codex cases went from **221,953 to 79,260 bytes** combined (64.29% smaller). All 27 recovered the original text exactly. Four control cases kept their original size.
+In the local recovery benchmark, 27 Claude Code and Codex fixtures went from **221,953 to 55,534 bytes** combined (74.98% smaller). The pre-integration build from `b869f3e` returned 79,260 bytes (64.29% smaller). Both builds recovered all 27 originals exactly and left four controls untouched. [Fixture results and reproduction](docs/benchmarks/results.md#local-native-hook-comparison)
 
-This test used five iterations per case and made no model calls. It measures tool output size. [Earlier live evaluations](docs/benchmarks/results.md) report estimated costs and task success separately, with small samples and different versions.
+This test used five iterations per case and made no model calls. It measures tool output size. Earlier live evaluations used different builds and small samples to measure task success and estimate costs. [Earlier live evaluations](docs/benchmarks/results.md#live-v017-vs-v020-comparison-december-3-2026)
 
 ## HyperAI
 

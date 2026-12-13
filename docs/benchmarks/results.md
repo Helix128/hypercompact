@@ -18,7 +18,23 @@ Token prices use standard Claude API equivalents as of December 2, 2026 ([pricin
 - Cache TTL pricing: estimated USD prices cache writes at the 1-hour TTL rate, which matches subscription sessions. The API default is a 5-minute TTL, which would make the same runs roughly 26–33% cheaper. That range is an estimate, not a recomputation. New harness rows record `ephemeral_5m_input_tokens` and `ephemeral_1h_input_tokens` per turn, and `tests/benchmark_costs.py` accepts `ttl="5m"` to reprice them.
 - Local matrix tokenizer: the local matrix counts tokens with `o200k_base`, an OpenAI tokenizer. It underestimates Claude token counts, so absolute token and cost figures there are indicative only.
 - Sample size: most live comparisons have a small n (a handful of runs per cell), so differences are not statistically significant. The long-session harness now defaults to 5 repetitions as the minimum.
-- Hypercompact arm configuration: the Hypercompact arms launch `hypercomp claude --mode compact` with `--setting-sources ""`. This differs from an installed setup, because the temporary settings carry no `SessionStart` hook. The benchmarks therefore did not measure a real `hypercomp install`. The `hc-installed` and `native-noop-sessionstart` arms in `tests/long_session_eval.py` exist to close that gap; they have not been run for any table here.
+- Hypercompact arm configuration: the historical live arms launched `hypercomp claude --mode compact` with `--setting-sources ""`. The temporary settings in those builds lacked a `SessionStart` hook. The `hc-installed` and `native-noop-sessionstart` arms in `tests/long_session_eval.py` were absent from these runs. The current launcher includes `SessionStart` for compaction resumes.
+
+## Local native hook comparison
+
+The same synthetic Claude and Codex hook payloads ran against the pre-integration build (`b869f3e`) and the integrated compact-mode build, five iterations per case. Both recovered all 27 shortened fixtures byte for byte and kept all four controls unchanged. The aggregate covers the 27 shortened fixtures. [Harness](../../tests/hooks_bench.py) · [Reproduction](../guides/setup.md#reproduce-the-local-benchmark)
+
+| Fixture | Original bytes | Pre-integration view bytes | Integrated view bytes |
+| --- | ---: | ---: | ---: |
+| All shortened fixtures | 221,953 | 79,260 (64.29% smaller) | 55,534 (74.98% smaller) |
+| pytest, per client | 7,641 | 5,791 | 470 |
+| Vitest, per client | 5,581 | 4,250 | 209 |
+| `gh` JSON, per client | 6,882 | 2,574 | 2,402 |
+| Claude MCP JSON | 15,062 | 8,530 | 3,872 |
+
+A separate same-session Claude pytest check opened a state created by the baseline binary with the integrated build. The replayed legacy view stayed byte-identical. A fresh call used 470 bytes and a later identical call used 179 bytes. Every reference recovered the exact original. In one run, the local `routerprobe` estimator counted 3,006 tokens for the original, 2,315 for the legacy view, 220 for the fresh view and 79 for the repeat. Generated recovery IDs can shift these estimates slightly.
+
+The token figures are local estimates. The comparison made no model calls and collected no provider cache or billing data. Separate hook smoke tests exercised manual and automatic lifecycle payloads, and client smoke tests used real Claude and Codex executables with loopback APIs. Interactive compaction delivery and its effect on task success remain unmeasured. [Hook smoke test](../../tests/hooks_smoke.py) · [Claude smoke test](../../tests/claude_code_smoke.py) · [Codex smoke test](../../tests/codex_transport_smoke.py)
 
 ## Live v0.1.7 vs. v0.2.0 comparison (December 3, 2026)
 
