@@ -39,7 +39,7 @@ required_sections:
 
 - [x] T030: Align HyperAI documentation and compare alternatives | depends: - | accepts: AC-016 | files: README.md, docs/README.md, docs/guides/setup.md, docs/guides/claude.md, docs/guides/codex.md, docs/alternatives.md, docs/reference/hooks-cli.md
 - [x] T031: Restore evidence after native compaction | depends: - | accepts: AC-017 | files: internal/adapters/protocol/claude, internal/adapters/protocol/codex, internal/adapters/hookenv, internal/adapters/installer, internal/application/hooks, internal/domain/trajectory, internal/adapters/cli/hookscli | class: impl
-- [ ] T032: Group successful test identifiers | depends: - | accepts: AC-018 | files: internal/domain/compact/fold.go, internal/domain/compact/passing_groups.go, internal/domain/compact/passing_groups_test.go | class: impl
+- [x] T032: Group successful test identifiers | depends: - | accepts: AC-018 | files: internal/domain/compact/fold.go, internal/domain/compact/passing_groups.go, internal/domain/compact/passing_groups_test.go | class: impl
 - [x] T033: Compact homogeneous JSON records | depends: - | accepts: AC-019 | files: internal/domain/compact/parsers.go, internal/domain/compact/json_columns.go, internal/domain/compact/json_columns_test.go | class: impl
 - [ ] T034: Deduplicate session results with cache and recovery costs | depends: - | accepts: AC-020 | files: internal/adapters/storage/fs, internal/domain/session, internal/domain/compact/cost_policy.go, internal/domain/compact/cost_policy_test.go | class: impl
 - [ ] T035: Verify integrated hook behavior and document tradeoffs | depends: T036 | accepts: AC-021 | files: README.md, docs/guides, docs/reference, docs/benchmarks, tests | class: impl
