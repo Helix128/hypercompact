@@ -25,7 +25,7 @@ Usage:
   hypercomp skills search <query> [--limit N] [--roots CSV] [--db PATH] [--json]
   hypercomp skills tree <skill> [--roots CSV] [--db PATH] [--json]
   hypercomp skills open <skill> [--nodes CSV] [--max-tokens N] [--roots CSV] [--db PATH] [--json]
-  hypercomp skills mcp [--roots CSV] [--db PATH] [--evidence-workspace ABS_DIR]
+  hypercomp skills mcp [--roots CSV] [--db PATH] [--evidence-workspace DIR]
   hypercomp skills vault [--roots CSV] [--keep CSV] [--vault-dir PATH] [--dry-run]
   hypercomp skills unvault [--vault-dir PATH]
 `
@@ -224,7 +224,7 @@ func skillsMCPCmd(ctx context.Context, args []string, in io.Reader, out io.Write
 	f := flag.NewFlagSet("skills mcp", flag.ContinueOnError)
 	rootsCSV := f.String("roots", "", "comma-separated skill root directories")
 	dbPath := f.String("db", "", "skill index path")
-	workspace := f.String("evidence-workspace", "", "absolute workspace directory for artifact evidence")
+	workspace := f.String("evidence-workspace", "", "workspace directory for artifact evidence (relative paths resolve against the current directory)")
 	if err := f.Parse(args); err != nil {
 		return err
 	}
@@ -234,10 +234,11 @@ func skillsMCPCmd(ctx context.Context, args []string, in io.Reader, out io.Write
 	}
 	var reader mcp.OriginalReader
 	if *workspace != "" {
-		if !filepath.IsAbs(*workspace) {
-			return fmt.Errorf("--evidence-workspace requires an absolute directory")
+		abs, err := filepath.Abs(*workspace)
+		if err != nil {
+			return err
 		}
-		dir, err := filepath.EvalSymlinks(*workspace)
+		dir, err := filepath.EvalSymlinks(abs)
 		if err != nil {
 			return err
 		}

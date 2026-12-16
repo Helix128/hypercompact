@@ -413,7 +413,8 @@ func TestOpenCodePluginInstall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`const BIN = "/opt/hc \"quoted\"/hypercomp"`, `const MODE = "observe"`, `"hypercompact-skills"`} {
+	for _, want := range []string{`const BIN = "/opt/hc \"quoted\"/hypercomp"`, `const MODE = "observe"`, `"hypercompact-skills"`,
+		`command: [BIN, "skills", "mcp", "--evidence-workspace", "."]`} {
 		if !strings.Contains(string(b), want) {
 			t.Fatalf("plugin missing %q:\n%s", want, b)
 		}

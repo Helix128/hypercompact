@@ -143,3 +143,28 @@ func TestMalformedAndForeignCwdStayNeutral(t *testing.T) {
 	}
 	_ = work
 }
+
+func TestSessionTextIsConstantAcrossSessions(t *testing.T) {
+	text := func(sid string) []byte {
+		work := t.TempDir()
+		t.Chdir(work)
+		t.Setenv("HC_HOOKS_STATE_DIR", t.TempDir())
+		in, _ := json.Marshal(map[string]any{"hook_event_name": "SessionStart", "session_id": sid, "cwd": work})
+		var out bytes.Buffer
+		if err := Handle("/usr/local/bin/hypercomp", "compact", bytes.NewReader(in), &out); err != nil {
+			t.Fatal(err)
+		}
+		var resp map[string]json.RawMessage
+		if err := json.Unmarshal(out.Bytes(), &resp); err != nil {
+			t.Fatal(err)
+		}
+		return resp["system"]
+	}
+	a, b := text("ses_one"), text("ses_two")
+	if len(a) == 0 || !bytes.Equal(a, b) {
+		t.Fatalf("session text differs:\n%s\n%s", a, b)
+	}
+	if !strings.Contains(string(a), "artifact_evidence") {
+		t.Fatalf("missing shell-less recovery hint: %s", a)
+	}
+}

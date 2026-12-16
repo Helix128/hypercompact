@@ -17,6 +17,7 @@ import (
 
 // SessionContext is added to the system instructions of every agent request.
 const SessionContext = "Hypercompact active: folded tool outputs include `hypercomp show <id>` (or `--lines FIRST:LAST`) to recover exact originals. " + hookenv.RecoveryRubric + " " +
+	"When shell is unavailable, recover folded results with the `artifact_evidence` tool of the `hypercompact-skills` MCP server. " +
 	"Always use the `hypercompact-skills` MCP server to discover and read skills, including skills explicitly named by the user. Call `skill_search` first, then `skill_open` for the relevant sections. Use this workflow for skill requests instead of the native skill list, the skill tool, or direct SKILL.md reads."
 
 // CompactionGuidance is added to the system instructions of compaction requests.
