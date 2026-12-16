@@ -2,7 +2,7 @@
 
 # Hypercompact
 
-**Hypercompact** shortens repetitive tool output for Claude Code, Codex CLI, and Antigravity. Your agent can recover the original lines from disk with `hypercomp show`, even after the code has changed.
+**Hypercompact** shortens repetitive tool output for Claude Code, Codex CLI, Antigravity, and OpenCode. Your agent can recover the original lines from disk with `hypercomp show`, even after the code has changed.
 
 Part of [HyperAI](#hyperai). Use Hypercompact on its own or pair it with [Hypercoop](https://github.com/Helix128/hypercoop) for task planning and review.
 
@@ -63,7 +63,7 @@ This test used five iterations per case and made no model calls. It measures too
 
 <h2 id="documentation"><img alt="Documentation" src="docs/assets/headings/h2-documentation.svg" height="44"></h2>
 
-- [Setup and updates](docs/guides/setup.md) · [Claude Code](docs/guides/claude.md) · [Codex CLI](docs/guides/codex.md) · [Antigravity](docs/guides/setup.md#antigravity)
+- [Setup and updates](docs/guides/setup.md) · [Claude Code](docs/guides/claude.md) · [Codex CLI](docs/guides/codex.md) · [Antigravity](docs/guides/setup.md#antigravity) · [OpenCode](docs/guides/opencode.md)
 - [How recovery works](docs/guides/setup.md#how-recovery-works) · [Hooks CLI](docs/reference/hooks-cli.md) · [All documentation](docs/README.md)
 
 [Contributing](CONTRIBUTING.md) · [GPL-3.0](LICENSE)

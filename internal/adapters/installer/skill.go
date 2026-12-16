@@ -36,6 +36,11 @@ func SkillPath(agent, scope, projectDir string) (string, error) {
 			return filepath.Join(projectDir, ".agents", "skills", "hypercompact", "SKILL.md"), nil
 		}
 		return filepath.Join(home, ".gemini", "config", "skills", "hypercompact", "SKILL.md"), nil
+	case "opencode":
+		if scope == "project" {
+			return filepath.Join(projectDir, ".opencode", "skills", "hypercompact", "SKILL.md"), nil
+		}
+		return filepath.Join(opencodeUserDir(home), "skills", "hypercompact", "SKILL.md"), nil
 	default:
 		return "", fmt.Errorf("unknown agent %q", agent)
 	}

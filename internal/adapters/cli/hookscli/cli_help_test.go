@@ -49,7 +49,7 @@ func TestErrorWording(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"uninstall"}, "specify target: claude, codex, agy, or all"},
+		{[]string{"uninstall"}, "specify target: claude, codex, agy, opencode, or all"},
 		{[]string{"uninstall", "nope"}, `unknown target "nope"`},
 		{[]string{"handle", "claude", "--mode", "x"}, "--mode must be observe or compact"},
 		{[]string{"show", "REF", "--lines"}, "--lines requires a value"},

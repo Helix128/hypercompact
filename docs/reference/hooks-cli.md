@@ -1,10 +1,10 @@
 # Hooks and plugins
 
-`hypercomp hooks` installs and manages Hypercompact's integrations with Claude Code, Codex CLI and Antigravity. Each client loads the hook or plugin from its own configuration when a session starts.
+`hypercomp hooks` installs and manages Hypercompact's integrations with Claude Code, Codex CLI, Antigravity and OpenCode. Each client loads the hook or plugin from its own configuration when a session starts.
 
 ## Install the hooks
 
-Register the hooks for Codex (or substitute `claude` or `agy`):
+Register the hooks for Codex (or substitute `claude`, `agy` or `opencode`):
 
 ```sh
 hypercomp hooks install codex
@@ -25,21 +25,22 @@ Pass `--scope project` to install in the current checkout, `--dir PATH` to targe
 | Claude Code (`claude`) | `SessionStart` (`additionalContext`), `PreToolUse` (`updatedInput.command`) for `Bash`, `PostToolUse` (`updatedToolOutput` for `Bash`, `Grep`, `Glob`, `WebFetch`, `WebSearch`, `mcp__*`), `PostToolUseFailure`, `PreCompact` (plain text), `PostCompact` | `~/.claude/settings.json` / `.claude/settings.json` | Replaces eligible output after completion. Records reported Bash exits. |
 | Codex CLI (`codex`) | `SessionStart`, `SubagentStart` (`additionalContext`), `PreToolUse` (`updatedInput.command`), `PreCompact`, `PostCompact` | `~/.codex/hooks.json` / `.codex/hooks.json` | Wraps eligible shell commands with `hypercomp exec` and preserves their exit codes. Prints the original output when the sandbox blocks its state writes. |
 | Antigravity (`agy`) | `SessionStart` (`injectSteps`), `PreToolUse` (`overwrite.CommandLine` with `"decision": "ask"`), `PostInvocation` (`user_markdown` badge) | `~/.gemini/config/plugins/hypercompact/` / `.agents/plugins/hypercompact/` | Ships `plugin.json` and `hooks.json`. Keeps user permission prompts and sandbox rules. |
+| OpenCode (`opencode`) | tool `execute.after` (replaces `result.content` for `shell`, `grep`, `glob`, `webfetch`, `websearch` and MCP tools; records failed calls), session `context` (system text), session `compaction` (system text) | `~/.config/opencode/plugins/hypercompact.js` (or `$XDG_CONFIG_HOME/opencode/...`) / `.opencode/plugins/hypercompact.js` | A single dependency-free plugin file. Adds the `hypercompact-skills` MCP server when none is configured. Install and uninstall refuse to touch a `hypercompact.js` that Hypercompact did not write. |
 
 After manual or automatic compaction, Claude and Codex `SessionStart` events with `source: compact` can restore up to eight recovery IDs and eight recorded non-zero shell exits from the same session. The restored context contains only IDs and exit codes. `PostCompact` records the event and returns `{}`. Claude's `PreCompact` emits plain text asking the native summary to preserve the user's focus, decisions, constraints and test outcomes.
 
 ## Commands
 
-- `hypercomp hooks install <claude|codex|agy|all> [--scope user|project] [--dir PATH] [--mode observe|compact]` installs Hypercompact's hooks without touching your existing hooks and settings.
-- `hypercomp hooks uninstall <claude|codex|agy|all> [--scope user|project] [--dir PATH]` removes only Hypercompact's hook entries or AGY plugin directory.
+- `hypercomp hooks install <claude|codex|agy|opencode|all> [--scope user|project] [--dir PATH] [--mode observe|compact]` installs Hypercompact's hooks without touching your existing hooks and settings.
+- `hypercomp hooks uninstall <claude|codex|agy|opencode|all> [--scope user|project] [--dir PATH]` removes only Hypercompact's hook entries, AGY plugin directory or OpenCode plugin file.
 - `hypercomp hooks status [--scope user|project] [--dir PATH] [--json]` shows installed CLIs, a partial event summary, config paths, and the active mode.
-- `hypercomp hooks doctor [--json]` checks that `claude`, `codex`, and `agy` are available and reports the state directory.
-- `hypercomp hooks show <REF_ID> [--lines FIRST:LAST] [--session ID] [--agent claude|codex|agy] [--dir PATH]` recovers the exact original output, or an inclusive 1-based line range, from workspace-scoped session state. Hook sessions mint 12-hex IDs. `REF_ID` may be any unique prefix of at least 8 hex digits, and older 32-hex IDs still work. A prefix that matches more than one stored original fails with an explicit ambiguity error; pass more digits or `--session`.
+- `hypercomp hooks doctor [--json]` checks that `claude`, `codex`, `agy`, and `opencode` are available and reports the state directory.
+- `hypercomp hooks show <REF_ID> [--lines FIRST:LAST] [--session ID] [--agent claude|codex|agy|opencode] [--dir PATH]` recovers the exact original output, or an inclusive 1-based line range, from workspace-scoped session state. Hook sessions mint 12-hex IDs. `REF_ID` may be any unique prefix of at least 8 hex digits, and older 32-hex IDs still work. A prefix that matches more than one stored original fails with an explicit ambiguity error; pass more digits or `--session`.
 - `hypercomp facts <REF_ID> [--dir PATH]` reports byte and line counts and heuristic evidence counts without returning source text.
 - `hypercomp search <REF_ID> [--dir PATH] [--regex|--related] [--kind diagnostics|paths|symbols] [--limit N] [--after LINE] [--] [QUERY]` finds exact original lines by literal or RE2 query. Use a kind alone to browse candidate evidence.
 - `hypercomp around <REF_ID> [--dir PATH] [--context N] [search options] [--] [QUERY]` returns matching lines with their original neighborhoods (defaults to two lines on either side).
-- `hypercomp hooks stats [--session ID] [--agent claude|codex|agy] [--dir PATH]` prints local counters: eligible events, changed events, bytes before and after, and native compactions.
-- `hypercomp hooks sessions [--agent claude|codex|agy] [--dir PATH] [--json]` lists active workspace sessions.
+- `hypercomp hooks stats [--session ID] [--agent claude|codex|agy|opencode] [--dir PATH]` prints local counters: eligible events, changed events, bytes before and after, and native compactions.
+- `hypercomp hooks sessions [--agent claude|codex|agy|opencode] [--dir PATH] [--json]` lists active workspace sessions.
 
 When `hypercomp exec` prints a folded view of a non-zero exit, it ends with `[hypercompact: exit=N]`; codes of 128 and above add `terminated by signal; output may be partial`.
 

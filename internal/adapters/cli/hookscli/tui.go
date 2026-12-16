@@ -51,6 +51,8 @@ func agentDisplayName(agent string) string {
 		return "Codex CLI"
 	case "agy":
 		return "Antigravity"
+	case "opencode":
+		return "OpenCode"
 	default:
 		return agent
 	}
@@ -314,7 +316,7 @@ func (m *installTUIModel) render() string {
 
 	if !m.hasAvailableAgent() {
 		b.WriteString(boxLine("", innerWidth) + "\n")
-		b.WriteString(boxLine(ansiYellow+"No supported CLIs (claude, codex, agy) found in PATH."+ansiReset, innerWidth) + "\n")
+		b.WriteString(boxLine(ansiYellow+"No supported CLIs (claude, codex, agy, opencode) found in PATH."+ansiReset, innerWidth) + "\n")
 	} else if m.warning != "" {
 		b.WriteString(boxLine("", innerWidth) + "\n")
 		b.WriteString(boxLine(ansiYellow+m.warning+ansiReset, innerWidth) + "\n")

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 
 	"hypercompact/internal/domain/evidence"
+	"hypercompact/internal/domain/policy"
 )
 
 // OriginalReader resolves a verified artifact within the workspace pinned at server startup.
@@ -23,7 +24,7 @@ func evidenceTool() toolDef {
 			"properties": map[string]any{
 				"ref":     map[string]any{"type": "string", "pattern": "^[0-9a-f]{8,32}$"},
 				"session": map[string]any{"type": "string"},
-				"agent":   map[string]any{"type": "string", "enum": []string{"claude", "codex", "agy"}},
+				"agent":   map[string]any{"type": "string", "enum": policy.Agents},
 				"query":   map[string]any{"type": "string"},
 				"related": map[string]any{"type": "boolean", "description": "Rank exact lines by query terms."},
 				"regex":   map[string]any{"type": "boolean"},

@@ -6,6 +6,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"hypercompact/internal/domain/policy"
 )
 
 func TestInstallAndUninstallRegistersMCPPreservingExisting(t *testing.T) {
@@ -16,6 +18,7 @@ func TestInstallAndUninstallRegistersMCPPreservingExisting(t *testing.T) {
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("CLAUDE_CONFIG_DIR", claudeDir)
 	t.Setenv("CODEX_HOME", codexDir)
+	t.Setenv("XDG_CONFIG_HOME", "")
 
 	if err := os.MkdirAll(claudeDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -37,7 +40,7 @@ func TestInstallAndUninstallRegistersMCPPreservingExisting(t *testing.T) {
 	}
 
 	selfBin := "/usr/local/bin/hc-hooks"
-	for _, agent := range []string{"claude", "codex", "agy"} {
+	for _, agent := range policy.Agents {
 		if _, err := Install(agent, "user", ".", "compact", selfBin); err != nil {
 			t.Fatalf("Install(%s): %v", agent, err)
 		}
@@ -67,7 +70,7 @@ func TestInstallAndUninstallRegistersMCPPreservingExisting(t *testing.T) {
 		t.Fatalf("unexpected gemini settings.json: %s", geminiCfg)
 	}
 
-	for _, agent := range []string{"claude", "codex", "agy"} {
+	for _, agent := range policy.Agents {
 		if _, err := Uninstall(agent, "user", "."); err != nil {
 			t.Fatalf("Uninstall(%s): %v", agent, err)
 		}
@@ -388,5 +391,95 @@ func TestStatusListsInstalledCompactionEvents(t *testing.T) {
 	}
 	if st := statuses[1]; !st.Installed || st.HookSurface != "PreToolUse" {
 		t.Fatalf("unexpected partial install status: %+v", st)
+	}
+}
+
+func TestOpenCodePluginInstall(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
+	projectDir := filepath.Join(home, "repo")
+
+	selfBin := `/opt/hc "quoted"/hypercomp`
+	path, err := Install("opencode", "user", projectDir, "observe", selfBin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(home, "xdg", "opencode", "plugins", "hypercompact.js"); path != want {
+		t.Fatalf("path = %s, want %s", path, want)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`const BIN = "/opt/hc \"quoted\"/hypercomp"`, `const MODE = "observe"`, `"hypercompact-skills"`} {
+		if !strings.Contains(string(b), want) {
+			t.Fatalf("plugin missing %q:\n%s", want, b)
+		}
+	}
+	if strings.Contains(string(b), "__HYPERCOMP_") {
+		t.Fatalf("unreplaced placeholder:\n%s", b)
+	}
+
+	project, err := Install("opencode", "project", projectDir, "compact", selfBin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(projectDir, ".opencode", "plugins", "hypercompact.js"); project != want {
+		t.Fatalf("project path = %s, want %s", project, want)
+	}
+
+	statuses, err := InspectStatus("user", projectDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found bool
+	for _, st := range statuses {
+		if st.Agent == "opencode" {
+			found = true
+			if !st.Installed || !st.MCPInstalled || st.Mode != "observe" {
+				t.Fatalf("unexpected opencode status: %+v", st)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("opencode missing from status")
+	}
+
+	// A user plugin with the same name that Hypercompact did not write is not reported as installed.
+	if err := os.WriteFile(path, []byte("export default {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if isMCPInstalled("opencode", "user", projectDir) {
+		t.Fatal("foreign plugin reported as MCP install")
+	}
+	if _, err := Uninstall("opencode", "user", projectDir); err == nil {
+		t.Fatal("uninstall removed a foreign plugin")
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("foreign plugin lost: %v", err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, scope := range []string{"user", "project"} {
+		if _, err := Uninstall("opencode", scope, projectDir); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Uninstall("opencode", scope, projectDir); err != nil {
+			t.Fatalf("second uninstall: %v", err)
+		}
+	}
+	for _, p := range []string{path, project} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Fatalf("expected %s removed", p)
+		}
+	}
+
+	skill, err := SkillPath("opencode", "project", projectDir)
+	if err != nil || skill != filepath.Join(projectDir, ".opencode", "skills", "hypercompact", "SKILL.md") {
+		t.Fatalf("SkillPath = %s, %v", skill, err)
 	}
 }

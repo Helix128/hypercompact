@@ -24,7 +24,7 @@ Polish Hypercompact to a release-grade state: better compaction ratio at equal o
 ## Out of Scope
 
 - Any use of Antigravity from this agent (see AGENTS.md).
-- New client integrations beyond Claude Code, Codex CLI and Antigravity.
+- New client integrations beyond Claude Code, Codex CLI, Antigravity and OpenCode.
 - Changing the license or release channel policy.
 
 ## User Stories
@@ -65,3 +65,4 @@ Polish Hypercompact to a release-grade state: better compaction ratio at equal o
 - AC-019: Eligible homogeneous JSON tool records including MCP support a smaller columnar representation retaining keys, values, types, ordering and exact recovery. Reject ambiguous or lossy conversions and keep existing savings and literal guards.
 - AC-020: Deduplicate identical successful results across distinct calls within one session with recoverable evidence. Protect failures, controls, session isolation and stable replay. Account for recovery cost and cache reuse in the decision, without rewriting history or remote calls.
 - AC-021: Public guides describe shipped behavior, limitations and verification. Exercise real hook payloads locally, quantify before and after with controls and recovery, and distinguish estimated tokens from billing.
+- AC-022: `hypercomp install opencode` installs a global or project OpenCode plugin that compacts eligible shell, search, web and MCP tool results through `hypercomp handle opencode`, registers the `hypercompact-skills` MCP server when the user has not configured one, adds the session recovery hint and compaction guidance, and records lifecycle counters. Install, uninstall, status, show, stats and sessions treat `opencode` like the other agents. Failures in the plugin or binary leave the original tool output unchanged.

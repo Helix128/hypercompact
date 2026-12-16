@@ -45,6 +45,9 @@ func mcpConfigPath(agent, scope, projectDir string) (string, error) {
 			return "", err
 		}
 		return filepath.Join(pluginDir, "mcp_config.json"), nil
+	case "opencode":
+		// The plugin registers the server through an MCP transform.
+		return configPath("opencode", scope, projectDir)
 	default:
 		return "", fmt.Errorf("unknown agent %q", agent)
 	}
@@ -76,6 +79,8 @@ func installMCP(agent, scope, projectDir, selfBin string) error {
 		return nil
 	case "codex":
 		return upsertCodexTOMLMCP(path, selfBin)
+	case "opencode":
+		return nil
 	default:
 		return fmt.Errorf("unknown agent %q", agent)
 	}
@@ -104,6 +109,8 @@ func uninstallMCP(agent, scope, projectDir string) error {
 		return nil
 	case "codex":
 		return removeCodexTOMLMCP(path)
+	case "opencode":
+		return nil
 	default:
 		return fmt.Errorf("unknown agent %q", agent)
 	}
@@ -113,6 +120,10 @@ func isMCPInstalled(agent, scope, projectDir string) bool {
 	path, err := mcpConfigPath(agent, scope, projectDir)
 	if err != nil {
 		return false
+	}
+	if agent == "opencode" {
+		b, err := os.ReadFile(path)
+		return err == nil && strings.Contains(string(b), opencodeMarker) && strings.Contains(string(b), skillsMCPName)
 	}
 	if agent == "codex" {
 		b, err := os.ReadFile(path)

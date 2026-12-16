@@ -27,7 +27,7 @@ Session store (`storage/fs`) holds verified originals keyed by short ID plus per
 
 ## API/CLI Contracts
 
-- `hypercomp` subcommands: hooks, proxy, install, uninstall, update, status, doctor, show, search, around, facts, stats, sessions, handle, exec, skills, claude, codex, agy, version. The MCP server exposes `hypercompact-skills` and the `artifact_evidence` tool. Behavior and flags stay backward compatible unless a task explicitly records a breaking change in the README.
+- `hypercomp` subcommands: hooks, proxy, install, uninstall, update, status, doctor, show, search, around, facts, stats, sessions, handle, exec, skills, claude, codex, agy, opencode, version. The MCP server exposes `hypercompact-skills` and the `artifact_evidence` tool. Behavior and flags stay backward compatible unless a task explicitly records a breaking change in the README.
 - `hypercomp show <id> [--lines A:B]` returns exact original bytes.
 - MCP server `hypercompact-skills`: `skill_search`, `skill_open`.
 - Hook responses are valid JSON for the target client on every code path, including errors.
@@ -52,3 +52,7 @@ Use existing hook session keys and local evidence. Claude PreCompact accepts pla
 Use deterministic projections in domain/compact for successful suites and structured records. Preserve original evidence and existing gates. In the session store, deduplicate only verified fresh, eligible results with stable identifiers. Keep saved presentations immutable and reuse the existing pricing policy to weigh future reads against recovery. Measure on local simulated hooks, with no live model dependencies.
 
 T032 and T033 supply pure compact.PassingGroups and compact.JSONColumns functions with (original, id, recoverCmd string) (string, bool). T036 selects them on fresh projections only, with separate codec IDs for replay. T034 can use complete green suite grammar to prove success and must exclude mixed outputs. T031 restores recent references and exit codes, without new shared storage.
+
+## OpenCode
+
+OpenCode has no command hooks, so `hypercomp install opencode` writes a dependency-free server plugin (`hypercompact.js`) into the global or project `plugins/` directory. The plugin forwards tool `execute.after`, session `context` and `compaction` events as JSON to `hypercomp handle opencode` and applies the returned content. `protocol/opencode` owns the event format and reuses the shared policy and projection path. The plugin also adds the `hypercompact-skills` MCP server through an MCP transform when none is configured, so the installer never edits JSONC config files.

@@ -1,10 +1,11 @@
 // Package hooks implements Hypercompact's official lifecycle hook handlers,
 // wrapper executor, and non-destructive installer for Claude Code, Codex CLI,
-// and Antigravity (agy).
+// Antigravity (agy) and OpenCode.
 package policy
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -253,7 +254,10 @@ func buildWrappedCommand(quote func(string) string, prefix, selfBin, agent, sess
 	return strings.Join(parts, " ")
 }
 
-func ValidAgent(a string) bool { return a == "claude" || a == "codex" || a == "agy" }
+// Agents lists every supported client in display order.
+var Agents = []string{"claude", "codex", "agy", "opencode"}
+
+func ValidAgent(a string) bool { return slices.Contains(Agents, a) }
 
 func ValidMode(mode string) bool { return mode == "observe" || mode == "compact" }
 

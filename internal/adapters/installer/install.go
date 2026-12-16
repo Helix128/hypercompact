@@ -60,6 +60,11 @@ func configPath(agent, scope, projectDir string) (string, error) {
 			return filepath.Join(projectDir, ".agents", "plugins", "hypercompact"), nil
 		}
 		return filepath.Join(home, ".gemini", "config", "plugins", "hypercompact"), nil
+	case "opencode":
+		if scope == "project" {
+			return filepath.Join(projectDir, ".opencode", "plugins", "hypercompact.js"), nil
+		}
+		return filepath.Join(opencodeUserDir(home), "plugins", "hypercompact.js"), nil
 	default:
 		return "", fmt.Errorf("unknown agent %q", agent)
 	}
@@ -272,7 +277,7 @@ func findInstalledMode(groups []any, marker string) (bool, string) {
 	return false, ""
 }
 
-// Install registers official hooks for claude, codex, or agy without overwriting user hooks.
+// Install registers official hooks for claude, codex, agy, or opencode without overwriting user hooks.
 func Install(agent, scope, projectDir, mode, selfBin string) (string, error) {
 	if !policy.ValidMode(mode) {
 		return "", errors.New("mode must be observe or compact")
@@ -294,6 +299,12 @@ func Install(agent, scope, projectDir, mode, selfBin string) (string, error) {
 			return "", err
 		}
 		return path, nil
+	}
+	if agent == "opencode" {
+		if b, err := os.ReadFile(path); err == nil && !bytes.Contains(b, []byte(opencodeMarker)) {
+			return "", fmt.Errorf("%s was not written by Hypercompact; move it before installing", path)
+		}
+		return path, writeAtomicBytes(path, opencodePlugin(selfBin, mode))
 	}
 	return installClaudeCodex(agent, scope, projectDir, mode, selfBin, path)
 }
@@ -433,6 +444,19 @@ func Uninstall(agent, scope, projectDir string) (string, error) {
 		_ = os.Remove(path) // fails (kept) when user files remain
 		return path, nil
 	}
+	if agent == "opencode" {
+		b, err := os.ReadFile(path)
+		if errors.Is(err, os.ErrNotExist) {
+			return path, nil
+		}
+		if err != nil {
+			return "", err
+		}
+		if !bytes.Contains(b, []byte(opencodeMarker)) {
+			return "", fmt.Errorf("%s was not written by Hypercompact; remove it manually", path)
+		}
+		return path, os.Remove(path)
+	}
 	if err := uninstallMCP(agent, scope, projectDir); err != nil {
 		return "", err
 	}
@@ -464,10 +488,10 @@ func Uninstall(agent, scope, projectDir string) (string, error) {
 	})
 }
 
-// InspectStatus checks binary availability and hook installation for all 3 agents.
+// InspectStatus checks binary availability and hook installation for every agent.
 func InspectStatus(scope, projectDir string) ([]AgentStatus, error) {
 	var out []AgentStatus
-	for _, agent := range []string{"claude", "codex", "agy"} {
+	for _, agent := range policy.Agents {
 		cfgPath, err := configPath(agent, scope, projectDir)
 		if err != nil {
 			return nil, err
@@ -493,6 +517,15 @@ func InspectStatus(scope, projectDir string) ([]AgentStatus, error) {
 					st.Mode = "observe"
 				} else {
 					st.Mode = "compact"
+				}
+			}
+		} else if agent == "opencode" {
+			if b, err := os.ReadFile(cfgPath); err == nil && bytes.Contains(b, []byte(opencodeMarker)) {
+				st.Installed = true
+				st.HookSurface = "tool execute.after, session context, session compaction"
+				st.Mode = "compact"
+				if bytes.Contains(b, []byte(`const MODE = "observe"`)) {
+					st.Mode = "observe"
 				}
 			}
 		} else if rootDoc, err := readJSONMap(cfgPath); err == nil {

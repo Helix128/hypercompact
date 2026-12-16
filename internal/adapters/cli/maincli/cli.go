@@ -24,8 +24,8 @@ var Version = "dev"
 
 const help = `Usage: hypercomp <command> [options] [--] [arguments]
 
-  install    Interactive TUI to install hooks, MCP, and skill (or pass claude|codex|agy|all).
-  uninstall  Remove hooks, MCP, and skill from a client (claude|codex|agy).
+  install    Interactive TUI to install hooks, MCP, and skill (or pass claude|codex|agy|opencode|all).
+  uninstall  Remove hooks, MCP, and skill from a client (claude|codex|agy|opencode).
              With no target or 'all' it asks for confirmation (-y/--yes to skip) and
              also deletes the hypercomp binary.
   status     Show hook installation status and paths.
@@ -51,6 +51,8 @@ const help = `Usage: hypercomp <command> [options] [--] [arguments]
              Utilities: hypercomp codex show|search|around|facts|stats|report|doctor|install|uninstall|status|sessions
   agy        Launch unmodified Antigravity CLI (agy) or manage its official plugin hooks.
              Utilities: hypercomp agy install|uninstall|status|show|search|around|facts|stats|sessions|doctor
+  opencode   Launch OpenCode, or manage its Hypercompact plugin.
+             Utilities: hypercomp opencode install|uninstall|status|show|search|around|facts|stats|sessions|doctor
   proxy      Direct access to the Codex local compaction relay subcommands.
 
 Internal/compatibility plumbing: handle, exec, hooks
@@ -103,6 +105,8 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer
 		return codexCmd(ctx, rest, in, out, errOut)
 	case "agy":
 		return agyCmd(ctx, rest, in, out, errOut)
+	case "opencode":
+		return opencodeCmd(ctx, rest, in, out, errOut)
 	default:
 		fmt.Fprintf(errOut, "hypercomp: unknown command %q; see hypercomp --help\n", cmd)
 		return &runner.ExitError{Code: 2}
@@ -145,7 +149,7 @@ func isTTY(v any) bool {
 func hasTargetArg(args []string) bool {
 	for _, a := range args {
 		switch a {
-		case "claude", "codex", "agy", "all":
+		case "claude", "codex", "agy", "opencode", "all":
 			return true
 		}
 	}
@@ -183,7 +187,7 @@ func uninstallCmd(ctx context.Context, args []string, in io.Reader, out, errOut 
 	var filtered []string
 	for _, a := range args {
 		switch a {
-		case "claude", "codex", "agy":
+		case "claude", "codex", "agy", "opencode":
 			full = false
 			filtered = append(filtered, a)
 		case "all":
@@ -454,6 +458,26 @@ func agyCmd(ctx context.Context, args []string, in io.Reader, out, errOut io.Wri
 		return &runner.ExitError{Code: 127, Err: err}
 	}
 	return runClient(ctx, agyBin, args, "", in, out, errOut)
+}
+
+func opencodeCmd(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer) error {
+	if len(args) > 0 {
+		switch args[0] {
+		case "install", "uninstall":
+			return hookscli.Run(ctx, append([]string{args[0], "opencode"}, args[1:]...), in, out, errOut)
+		case "status", "doctor":
+			return hookscli.Run(ctx, args, in, out, errOut)
+		case "show", "search", "around", "facts", "stats", "sessions":
+			return hookscli.Run(ctx, append([]string{args[0], "--agent", "opencode"}, args[1:]...), in, out, errOut)
+		}
+	}
+
+	opencodeBin, err := lookPath("opencode")
+	if err != nil {
+		fmt.Fprintln(errOut, "hypercomp: install OpenCode and add opencode to PATH.")
+		return &runner.ExitError{Code: 127, Err: err}
+	}
+	return runClient(ctx, opencodeBin, args, "", in, out, errOut)
 }
 
 func runClient(ctx context.Context, bin string, args []string, prependPath string, in io.Reader, out, errOut io.Writer) error {

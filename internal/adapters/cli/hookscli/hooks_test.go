@@ -335,6 +335,7 @@ func TestInstallPreservesUserHooksAndUninstallsCleanly(t *testing.T) {
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	t.Setenv("CODEX_HOME", "")
+	t.Setenv("XDG_CONFIG_HOME", "")
 
 	// Seed pre-existing user hooks in Claude and Codex configs.
 	claudePath := filepath.Join(home, ".claude", "settings.json")
@@ -353,7 +354,7 @@ func TestInstallPreservesUserHooksAndUninstallsCleanly(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, a := range []string{"claude", "codex", "agy"} {
+	for _, a := range policy.Agents {
 		if _, err := installer.Install(a, "user", ".", "compact", "/usr/local/bin/hc-hooks"); err != nil {
 			t.Fatal(err)
 		}
@@ -369,7 +370,7 @@ func TestInstallPreservesUserHooksAndUninstallsCleanly(t *testing.T) {
 		}
 	}
 
-	for _, a := range []string{"claude", "codex", "agy"} {
+	for _, a := range policy.Agents {
 		if _, err := installer.Uninstall(a, "user", "."); err != nil {
 			t.Fatal(err)
 		}
@@ -386,6 +387,9 @@ func TestInstallPreservesUserHooksAndUninstallsCleanly(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(home, ".gemini", "config", "plugins", "hypercompact")); !os.IsNotExist(err) {
 		t.Fatal("expected agy plugin dir to be removed")
+	}
+	if _, err := os.Stat(filepath.Join(home, ".config", "opencode", "plugins", "hypercompact.js")); !os.IsNotExist(err) {
+		t.Fatal("expected opencode plugin to be removed")
 	}
 }
 

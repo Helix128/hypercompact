@@ -17,6 +17,7 @@ Choose one of these examples. For project scope, run the command from the reposi
 | --- | --- |
 | Configure all installed clients | `hypercomp install` |
 | Configure only Claude Code | `hypercomp install claude` |
+| Configure only OpenCode | `hypercomp install opencode` |
 | Configure only Codex in this repository | `hypercomp install codex --scope project` |
 | Measure eligible output and keep it unchanged | `hypercomp install --mode observe` |
 

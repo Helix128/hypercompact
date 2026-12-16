@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"text/tabwriter"
 
@@ -17,6 +18,7 @@ import (
 	"hypercompact/internal/adapters/protocol/agy"
 	"hypercompact/internal/adapters/protocol/claude"
 	"hypercompact/internal/adapters/protocol/codex"
+	"hypercompact/internal/adapters/protocol/opencode"
 	"hypercompact/internal/adapters/runner"
 	session "hypercompact/internal/adapters/storage/fs"
 	app "hypercompact/internal/application/hooks"
@@ -24,20 +26,20 @@ import (
 	"hypercompact/internal/domain/policy"
 )
 
-const help = `hypercomp hooks — official lifecycle hooks CLI for Claude Code, Codex CLI, and Antigravity (agy)
+const help = `hypercomp hooks — official lifecycle hooks CLI for Claude Code, Codex CLI, Antigravity (agy), and OpenCode
 
 Usage:
   hypercomp status [--scope user|project] [--dir PATH] [--json]
-  hypercomp install [claude|codex|agy|all] [--scope user|project] [--dir PATH] [--mode observe|compact] [--skill] [--tui]
-  hypercomp uninstall <claude|codex|agy|all> [--scope user|project] [--dir PATH]
+  hypercomp install [claude|codex|agy|opencode|all] [--scope user|project] [--dir PATH] [--mode observe|compact] [--skill] [--tui]
+  hypercomp uninstall <claude|codex|agy|opencode|all> [--scope user|project] [--dir PATH]
   hypercomp doctor [--json]
-  hypercomp show <REF_ID> [--lines FIRST:LAST] [--session ID] [--agent claude|codex|agy] [--dir PATH]
+  hypercomp show <REF_ID> [--lines FIRST:LAST] [--session ID] [--agent claude|codex|agy|opencode] [--dir PATH]
   hypercomp search <REF_ID> [--dir PATH] [--regex|--related] [--kind diagnostics|paths|symbols] [--limit N] [--after LINE] [--] [QUERY]
   hypercomp around <REF_ID> [--dir PATH] [--context N] [search options] [--] [QUERY]
-  hypercomp facts <REF_ID> [--dir PATH] [--session ID] [--agent claude|codex|agy]
-  hypercomp stats [--session ID] [--agent claude|codex|agy] [--dir PATH]
-  hypercomp sessions [--agent claude|codex|agy] [--dir PATH] [--json]
-  hypercomp handle <claude|codex|agy> [--mode observe|compact] [--router]
+  hypercomp facts <REF_ID> [--dir PATH] [--session ID] [--agent claude|codex|agy|opencode]
+  hypercomp stats [--session ID] [--agent claude|codex|agy|opencode] [--dir PATH]
+  hypercomp sessions [--agent claude|codex|agy|opencode] [--dir PATH] [--json]
+  hypercomp handle <claude|codex|agy|opencode> [--mode observe|compact] [--router]
   hypercomp exec --agent <codex|agy> --session ID --call-id ID [--mode observe|compact] [--merge-stderr] [--router] -- CMD [ARGS...]
   hypercomp skills <sync|list|search|tree|open|mcp|vault|unvault> ...
   hypercomp update [--version TAG | channel stable|nightly] [--dir PATH] [--dry-run]
@@ -114,16 +116,16 @@ func dispatch(ctx context.Context, verb string, rest []string, in io.Reader, out
 	}
 }
 
-var errMissingTarget = errors.New("specify target: claude, codex, agy, or all")
+var errMissingTarget = errors.New("specify target: claude, codex, agy, opencode, or all")
 
 func expandTargets(target string) ([]string, error) {
 	if target == "all" {
-		return []string{"claude", "codex", "agy"}, nil
+		return slices.Clone(policy.Agents), nil
 	}
 	if policy.ValidAgent(target) {
 		return []string{target}, nil
 	}
-	return nil, fmt.Errorf("unknown target %q: must be claude, codex, agy, or all", target)
+	return nil, fmt.Errorf("unknown target %q: must be claude, codex, agy, opencode, or all", target)
 }
 
 func statusCmd(args []string, out io.Writer) error {
@@ -283,7 +285,7 @@ func doctorCmd(args []string, out io.Writer) error {
 		if st.Installed {
 			state = "installed (" + st.Mode + ")"
 		}
-		fmt.Fprintf(out, "- %-6s | cli=%v (%s) | hooks=%s | surface=%s\n", st.Agent, st.BinaryFound, st.Version, state, st.HookSurface)
+		fmt.Fprintf(out, "- %-8s | cli=%v (%s) | hooks=%s | surface=%s\n", st.Agent, st.BinaryFound, st.Version, state, st.HookSurface)
 	}
 	return nil
 }
@@ -291,7 +293,7 @@ func doctorCmd(args []string, out io.Writer) error {
 func handleCmd(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
 	target, flagArgs := parseTargetAndFlags(args)
 	if target == "" || !policy.ValidAgent(target) {
-		return errors.New("usage: hypercomp handle <claude|codex|agy> [--mode observe|compact] [--router]")
+		return errors.New("usage: hypercomp handle <claude|codex|agy|opencode> [--mode observe|compact] [--router]")
 	}
 	f := flag.NewFlagSet("handle", flag.ContinueOnError)
 	mode := f.String("mode", "compact", "observe or compact")
@@ -313,6 +315,8 @@ func handleCmd(ctx context.Context, args []string, in io.Reader, out io.Writer) 
 		return codex.Handle(selfBin, *mode, in, out)
 	case "agy":
 		return agy.Handle(selfBin, *mode, in, out)
+	case "opencode":
+		return opencode.HandleWithSemantic(selfBin, *mode, *router, runner.SemanticProjection(ctx, *mode, *router), in, out)
 	}
 	return nil
 }
@@ -398,14 +402,14 @@ func showCmd(args []string, out io.Writer) error {
 		case refID == "":
 			refID = arg
 		default:
-			return errors.New("usage: hypercomp show <REF_ID> [--lines FIRST:LAST] [--session ID] [--agent claude|codex|agy] [--dir PATH]")
+			return errors.New("usage: hypercomp show <REF_ID> [--lines FIRST:LAST] [--session ID] [--agent claude|codex|agy|opencode] [--dir PATH]")
 		}
 	}
 	if dir == "" {
 		return errors.New("--dir requires a value")
 	}
 	if refID == "" {
-		return errors.New("usage: hypercomp show <REF_ID> [--lines FIRST:LAST] [--session ID] [--agent claude|codex|agy] [--dir PATH]")
+		return errors.New("usage: hypercomp show <REF_ID> [--lines FIRST:LAST] [--session ID] [--agent claude|codex|agy|opencode] [--dir PATH]")
 	}
 	text, err := readWorkspaceOriginal(dir, refID, sessID, agent)
 	if err != nil {
@@ -423,7 +427,7 @@ func showCmd(args []string, out io.Writer) error {
 }
 
 func readWorkspaceOriginal(workspace, refID, sessID, agent string) (string, error) {
-	agents := []string{"claude", "codex", "agy"}
+	agents := slices.Clone(policy.Agents)
 	if agent != "" {
 		if !policy.ValidAgent(agent) {
 			return "", fmt.Errorf("unknown agent %q", agent)
@@ -451,7 +455,7 @@ func readWorkspaceOriginal(workspace, refID, sessID, agent string) (string, erro
 func statsCmd(args []string, out io.Writer) error {
 	f := flag.NewFlagSet("stats", flag.ContinueOnError)
 	sessID := f.String("session", "", "session ID")
-	agent := f.String("agent", "", "claude, codex, or agy")
+	agent := f.String("agent", "", "claude, codex, agy, or opencode")
 	dir := f.String("dir", ".", "workspace directory")
 	if err := f.Parse(args); err != nil {
 		return err
@@ -459,7 +463,7 @@ func statsCmd(args []string, out io.Writer) error {
 	if *dir == "" {
 		return errors.New("--dir requires a value")
 	}
-	agents := []string{"claude", "codex", "agy"}
+	agents := slices.Clone(policy.Agents)
 	if *agent != "" {
 		if !policy.ValidAgent(*agent) {
 			return fmt.Errorf("unknown agent %q", *agent)
@@ -514,7 +518,7 @@ func statsCmd(args []string, out io.Writer) error {
 
 func sessionsCmd(args []string, out io.Writer) error {
 	f := flag.NewFlagSet("sessions", flag.ContinueOnError)
-	agent := f.String("agent", "", "claude, codex, or agy")
+	agent := f.String("agent", "", "claude, codex, agy, or opencode")
 	dir := f.String("dir", ".", "workspace directory")
 	asJSON := f.Bool("json", false, "output JSON")
 	if err := f.Parse(args); err != nil {
@@ -523,7 +527,7 @@ func sessionsCmd(args []string, out io.Writer) error {
 	if *dir == "" {
 		return errors.New("--dir requires a value")
 	}
-	agents := []string{"claude", "codex", "agy"}
+	agents := slices.Clone(policy.Agents)
 	if *agent != "" {
 		if !policy.ValidAgent(*agent) {
 			return fmt.Errorf("unknown agent %q", *agent)
