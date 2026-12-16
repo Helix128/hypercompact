@@ -60,7 +60,7 @@ Launch the skills server with `--evidence-workspace` to add the optional read-on
 hypercomp skills mcp --evidence-workspace /absolute/path/to/project
 ```
 
-Pass the recovery ID as `ref`. Supply `query` for literal search, `regex: true` for RE2, or `kind` for candidate diagnostics, paths, or symbols. Use `context` for surrounding lines and `after` to continue a page, or omit `query` and `kind` for artifact counts. The MCP tool reads the hook store; relay artifacts are read through `hypercomp proxy`.
+The directory may be relative; it resolves against the server's working directory (the OpenCode plugin passes `.`). Pass the recovery ID as `ref`. Supply `query` for literal search, `regex: true` for RE2, or `kind` for candidate diagnostics, paths, or symbols. Use `context` for surrounding lines and `after` to continue a page, or omit `query` and `kind` for artifact counts. The MCP tool reads the hook store; relay artifacts are read through `hypercomp proxy`.
 
 ## How output is shortened
 

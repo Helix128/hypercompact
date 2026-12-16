@@ -16,7 +16,9 @@ After `shell`, `grep`, `glob`, `webfetch`, `websearch` or an MCP tool completes,
 
 Every agent request also gets a short system note about recovery and the `hypercompact-skills` MCP server. Compaction requests get guidance to preserve your focus, decisions, constraints and test outcomes, plus recorded recovery IDs and non-zero exits from the session.
 
-The plugin registers `hypercompact-skills` as a local MCP server unless your config already defines one with that name. If the binary fails or takes more than 10 seconds, the original output passes through unchanged.
+The plugin registers `hypercompact-skills` as a local MCP server unless your config already defines one with that name. It starts it as `hypercomp skills mcp --evidence-workspace .`; OpenCode runs local MCP servers in the session workspace, so the relative path resolves to your project.
+
+When `shell` is unavailable, the model recovers folded results with the `artifact_evidence` tool of that server, passing the recovery ID as `ref`. A `hypercompact-skills` entry you define yourself needs the same `--evidence-workspace` flag to offer that tool. If the binary fails or takes more than 10 seconds, the original output passes through unchanged.
 
 ## Recover output and check savings
 

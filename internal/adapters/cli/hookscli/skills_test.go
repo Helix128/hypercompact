@@ -62,3 +62,32 @@ Tune autovacuum_vacuum_scale_factor for high-churn tables.
 		t.Fatalf("unexpected mcp output: %s", out.String())
 	}
 }
+
+func TestSkillsMCPEvidenceWorkspaceRelative(t *testing.T) {
+	tmp := t.TempDir()
+	if err := os.Mkdir(filepath.Join(tmp, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tmp, "file.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(tmp)
+	list := `{"jsonrpc":"2.0","id":1,"method":"tools/list"}` + "\n"
+	for _, dir := range []string{".", "sub", tmp} {
+		var out bytes.Buffer
+		if err := Run(context.Background(), []string{"skills", "mcp", "--evidence-workspace", dir},
+			strings.NewReader(list), &out, nil); err != nil {
+			t.Fatalf("%q: %v", dir, err)
+		}
+		if !strings.Contains(out.String(), "artifact_evidence") {
+			t.Fatalf("%q: artifact_evidence not offered: %s", dir, out.String())
+		}
+	}
+	for _, dir := range []string{"file.txt", "missing"} {
+		err := Run(context.Background(), []string{"skills", "mcp", "--evidence-workspace", dir},
+			strings.NewReader(list), &bytes.Buffer{}, nil)
+		if err == nil {
+			t.Fatalf("%q: expected error", dir)
+		}
+	}
+}

@@ -49,7 +49,7 @@ export default {
 
     await ctx.mcp.transform((editor) => {
       if (!editor.get("hypercompact-skills")) {
-        editor.set("hypercompact-skills", { type: "local", command: [BIN, "skills", "mcp"] })
+        editor.set("hypercompact-skills", { type: "local", command: [BIN, "skills", "mcp", "--evidence-workspace", "."] })
       }
       servers = editor
         .list()
