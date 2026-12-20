@@ -1,7 +1,9 @@
 package proxy
 
 import (
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"sync"
 
 	"hypercompact/internal/domain/compact"
@@ -57,6 +59,8 @@ type Coordinator struct {
 	hasCacheBaseline  bool
 	skipNextBustCheck bool
 	pinnedConfig      string
+	pinnedTools       string
+	toolsPinned       bool
 	lastPressurePlan  trajectory.PressurePlan
 }
 
@@ -344,6 +348,18 @@ func extractConfigFingerprint(body []byte) string {
 	return probe.Reasoning.Effort + "|" + probe.Text.Format.Type
 }
 
+// extractToolsFingerprint hashes the raw `tools` bytes (already canonical after
+// Prepare). Missing tools hash as empty; ok is false only for unparsable bodies.
+func extractToolsFingerprint(body []byte) (string, bool) {
+	var probe struct {
+		Tools json.RawMessage `json:"tools"`
+	}
+	if err := json.Unmarshal(body, &probe); err != nil {
+		return "", false
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(probe.Tools)), true
+}
+
 func (r *Coordinator) checkOutboundCacheGuards(body []byte, info RequestInfo) {
 	toolBurst := len(info.Results) > 20 && info.CompactionBoundary == ""
 	configFlip := false
@@ -357,13 +373,25 @@ func (r *Coordinator) checkOutboundCacheGuards(body []byte, info RequestInfo) {
 			r.pinnedConfig = fp
 		}
 	}
-	if toolBurst || configFlip {
+	toolsChange := false
+	if fp, ok := extractToolsFingerprint(body); ok {
+		if info.CompactionBoundary != "" || !r.toolsPinned {
+			r.pinnedTools, r.toolsPinned = fp, true
+		} else if fp != r.pinnedTools {
+			toolsChange = true
+			r.pinnedTools = fp
+		}
+	}
+	if toolBurst || configFlip || toolsChange {
 		_ = r.store.UpdateStats(func(v *session.Stats) {
 			if toolBurst {
 				v.ToolBurstLookbackWarnings++
 			}
 			if configFlip {
 				v.ConfigFlipWarnings++
+			}
+			if toolsChange {
+				v.ToolsChangeWarnings++
 			}
 		})
 	}
