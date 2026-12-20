@@ -69,7 +69,7 @@ export default {
       if (sessionText === undefined) {
         const start = { hook_event_name: "SessionStart", session_id: event.sessionID, cwd }
         let res = await call(cwd, start)
-        // One retry for fast failures only, before anything reaches the system prompt; never for timeouts.
+        // One retry for failures other than timeouts, before anything reaches the system prompt; never for timeouts.
         if (res.failed) res = await call(cwd, start)
         sessionText = typeof res.system === "string" ? res.system : ""
         sessionTexts.set(event.sessionID, sessionText)
