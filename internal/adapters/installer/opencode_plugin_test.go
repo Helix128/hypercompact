@@ -62,4 +62,8 @@ console.log(JSON.stringify(out))
 	if strings.TrimSpace(string(got)) != want {
 		t.Fatalf("got %s want %s", got, want)
 	}
+	b, _ := os.ReadFile(count)
+	if n := strings.Count(string(b), "x"); n != 3 {
+		t.Fatalf("spawns=%d want 3", n)
+	}
 }
