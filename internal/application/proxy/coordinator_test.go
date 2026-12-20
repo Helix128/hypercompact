@@ -1,8 +1,11 @@
 package proxy
 
 import (
+	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"math"
+	"strings"
 	"testing"
 
 	"hypercompact/internal/domain/compact"
@@ -183,6 +186,84 @@ func TestPrepareOutboundConfigFlipWarnings(t *testing.T) {
 	}
 	if store.stats.ConfigFlipWarnings != 1 {
 		t.Fatalf("expected still 1 ConfigFlipWarnings when compaction boundary present, got %d", store.stats.ConfigFlipWarnings)
+	}
+}
+
+// digestStore records the policy digest handed to CheckHistory.
+type digestStore struct {
+	stubStore
+	pols []string
+}
+
+func (s *digestStore) CheckHistory(_ []string, _ string, pol string) error {
+	s.pols = append(s.pols, pol)
+	return nil
+}
+
+// policyCodec digests everything except `tools`, like the real PolicyDigest.
+type policyCodec struct{ stubCodec }
+
+func (c *policyCodec) PolicyDigest(b []byte) (string, error) {
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(b, &m); err != nil {
+		return "", err
+	}
+	delete(m, "tools")
+	out, _ := json.Marshal(m)
+	return fmt.Sprintf("%x", sha256.Sum256(out)), nil
+}
+
+func TestPrepareOutboundToolsChangeWarnings(t *testing.T) {
+	store := &digestStore{}
+	codec := &policyCodec{stubCodec{info: RequestInfo{Model: "gpt-6.2-sol", HasInputArray: true}}}
+	coord := New(store, codec, "compact", "gpt-6.2-sol")
+	send := func(tools string) {
+		t.Helper()
+		body := `{"model":"gpt-6.2-sol","tools":` + tools + `}`
+		if _, fk, _, _ := coord.PrepareOutbound(false, []byte(body)); fk != 0 {
+			t.Fatalf("unexpected failure kind %d", fk)
+		}
+	}
+	warns := func() int64 { return store.stats.ToolsChangeWarnings }
+
+	send(`[{"name":"a"}]`)
+	send(`[{"name":"a"}]`)
+	if warns() != 0 {
+		t.Fatalf("identical tools: want 0 warnings, got %d", warns())
+	}
+	send(`[{"name":"a"},{"name":"b"}]`)
+	if warns() != 1 {
+		t.Fatalf("changed tools: want 1 warning, got %d", warns())
+	}
+	// Change with compaction boundary: re-pins, no warning.
+	codec.info.CompactionBoundary = "cmp_1"
+	send(`[{"name":"c"}]`)
+	if warns() != 1 {
+		t.Fatalf("change with boundary: want still 1, got %d", warns())
+	}
+	codec.info.CompactionBoundary = ""
+	send(`[{"name":"c"}]`)
+	if warns() != 1 {
+		t.Fatalf("after re-pin: want still 1, got %d", warns())
+	}
+	for _, p := range store.pols[1:] {
+		if p != store.pols[0] {
+			t.Fatalf("PolicyDigest changed with tools: %q vs %q", p, store.pols[0])
+		}
+	}
+}
+
+func TestStatsWithoutToolsChangeFieldLoads(t *testing.T) {
+	var st session.Stats
+	if err := json.Unmarshal([]byte(`{"config_flip_warnings":2}`), &st); err != nil {
+		t.Fatal(err)
+	}
+	if st.ToolsChangeWarnings != 0 || st.ConfigFlipWarnings != 2 {
+		t.Fatalf("unexpected stats %+v", st)
+	}
+	b, _ := json.Marshal(session.Stats{})
+	if strings.Contains(string(b), "tools_change_warnings") {
+		t.Fatalf("zero value must be omitted: %s", b)
 	}
 }
 
