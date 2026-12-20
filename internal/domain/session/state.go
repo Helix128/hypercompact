@@ -8,6 +8,8 @@ type Decision struct {
 	View     string `json:"view,omitempty"`
 	Original string `json:"original,omitempty"`
 	ID       string `json:"id,omitempty"`
+	// Seq is the recording order of a transformed decision (0 for legacy state).
+	Seq uint64 `json:"seq,omitempty"`
 }
 type State struct {
 	Stats      Stats               `json:"stats"`
