@@ -14,24 +14,29 @@ function call(cwd, payload) {
       body = JSON.stringify(payload)
       child = spawn(BIN, ["handle", "opencode", "--mode", MODE], { cwd, stdio: ["pipe", "pipe", "ignore"] })
     } catch {
-      return resolve({})
+      return resolve({ failed: true })
     }
     let out = ""
-    const timer = setTimeout(() => child.kill("SIGKILL"), TIMEOUT_MS)
+    let timedOut = false
+    const timer = setTimeout(() => {
+      timedOut = true
+      child.kill("SIGKILL")
+    }, TIMEOUT_MS)
     child.stdout.setEncoding("utf8")
     child.stdout.on("data", (d) => (out += d))
     child.on("error", () => {
       clearTimeout(timer)
-      resolve({})
+      resolve({ failed: true })
     })
     child.on("close", (code) => {
       clearTimeout(timer)
-      if (code !== 0) return resolve({})
+      if (timedOut) return resolve({ timedOut: true })
+      if (code !== 0) return resolve({ failed: true })
       try {
         const parsed = JSON.parse(out)
-        resolve(parsed && typeof parsed === "object" ? parsed : {})
+        resolve(parsed && typeof parsed === "object" ? parsed : { failed: true })
       } catch {
-        resolve({})
+        resolve({ failed: true })
       }
     })
     child.stdin.on("error", () => {})
@@ -62,7 +67,10 @@ export default {
     await ctx.session.hook("context", async (event) => {
       let sessionText = sessionTexts.get(event.sessionID)
       if (sessionText === undefined) {
-        const res = await call(cwd, { hook_event_name: "SessionStart", session_id: event.sessionID, cwd })
+        const start = { hook_event_name: "SessionStart", session_id: event.sessionID, cwd }
+        let res = await call(cwd, start)
+        // One retry for fast failures only, before anything reaches the system prompt; never for timeouts.
+        if (res.failed) res = await call(cwd, start)
         sessionText = typeof res.system === "string" ? res.system : ""
         sessionTexts.set(event.sessionID, sessionText)
       }
