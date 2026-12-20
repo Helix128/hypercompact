@@ -675,6 +675,7 @@ func Open(root, workspace, id, writer string) (*Store, error) {
 	return s, nil
 }
 func (s *Store) save(d state) error {
+	stampSeq(d.Decisions)
 	b, err := json.Marshal(payload(d))
 	if err != nil {
 		return err
@@ -1162,22 +1163,57 @@ func (s *Store) Failures() ([]domain.Failure, error) {
 	return append([]domain.Failure{}, s.data.Failures...), nil
 }
 
-// RecentRefs returns up to limit sorted recovery reference IDs stored in the session.
+// stampSeq numbers newly recorded transformed decisions after the highest existing number.
+func stampSeq(decisions map[string]decision) {
+	var next uint64
+	var fresh []string
+	for k, d := range decisions {
+		if d.Seq > next {
+			next = d.Seq
+		}
+		if d.ID != "" && d.Seq == 0 {
+			fresh = append(fresh, k)
+		}
+	}
+	sort.Strings(fresh) // ponytail: order within one batch is unknowable (map input); ID order is deterministic
+	for _, k := range fresh {
+		next++
+		d := decisions[k]
+		d.Seq = next
+		decisions[k] = d
+	}
+}
+
+// RecentRefs returns up to limit recovery reference IDs in recording order, newest last.
+// A repeated ID keeps its latest position. Legacy state without Seq falls back to ID order.
 func (s *Store) RecentRefs(limit int) ([]string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.check(); err != nil {
 		return nil, err
 	}
-	var refs []string
+	var ds []decision
 	for _, d := range s.data.Decisions {
 		if d.ID != "" {
-			refs = append(refs, d.ID)
+			ds = append(ds, d)
 		}
 	}
-	sort.Strings(refs)
-	if limit > 0 && len(refs) > limit {
-		refs = refs[len(refs)-limit:]
+	sort.Slice(ds, func(i, j int) bool {
+		if ds[i].Seq != ds[j].Seq {
+			return ds[i].Seq < ds[j].Seq
+		}
+		return ds[i].ID < ds[j].ID
+	})
+	seen := map[string]bool{}
+	var refs []string
+	for i := len(ds) - 1; i >= 0 && (limit <= 0 || len(refs) < limit); i-- {
+		if !seen[ds[i].ID] {
+			seen[ds[i].ID] = true
+			refs = append(refs, ds[i].ID)
+		}
+	}
+	for i, j := 0, len(refs)-1; i < j; i, j = i+1, j-1 {
+		refs[i], refs[j] = refs[j], refs[i]
 	}
 	return refs, nil
 }
