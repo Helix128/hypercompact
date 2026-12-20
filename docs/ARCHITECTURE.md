@@ -27,9 +27,9 @@ Session store (`storage/fs`) holds verified originals keyed by short ID plus per
 
 ## API/CLI Contracts
 
-- `hypercomp` subcommands: hooks, proxy, install, uninstall, update, status, doctor, show, search, around, facts, stats, sessions, handle, exec, skills, claude, codex, agy, opencode, version. The MCP server exposes `hypercompact-skills` and the `artifact_evidence` tool. Behavior and flags stay backward compatible unless a task explicitly records a breaking change in the README.
+- `hypercomp` subcommands: hooks, proxy, install, uninstall, update, status, doctor, show, search, around, facts, stats, sessions, handle, exec, skills, claude, codex, agy, opencode, version. The MCP server `hypercompact-skills` exposes `skill_search` and `skill_open`, and `artifact_evidence` when started with `--evidence-workspace` (`internal/adapters/protocol/mcp/server.go:202-203`). Behavior and flags stay backward compatible unless a task explicitly records a breaking change in the README.
 - `hypercomp show <id> [--lines A:B]` returns exact original bytes.
-- MCP server `hypercompact-skills`: `skill_search`, `skill_open`.
+- MCP server `hypercompact-skills`: see the tools listed above.
 - Hook responses are valid JSON for the target client on every code path, including errors.
 
 ### Semantic fallback
@@ -55,4 +55,4 @@ T032 and T033 supply pure compact.PassingGroups and compact.JSONColumns function
 
 ## OpenCode
 
-OpenCode has no command hooks, so `hypercomp install opencode` writes a dependency-free server plugin (`hypercompact.js`) into the global or project `plugins/` directory. The plugin forwards tool `execute.after`, session `context` and `compaction` events as JSON to `hypercomp handle opencode` and applies the returned content. `protocol/opencode` owns the event format and reuses the shared policy and projection path. The plugin also adds the `hypercompact-skills` MCP server through an MCP transform when none is configured, so the installer never edits JSONC config files. The plugin retries a fast-failing SessionStart once inside the first `context` call of a session and caches the result, empty included, per session ID. It ignores `execute.after` events without a string `tool`. The Responses proxy counts a `tools_change_warnings` stat when a request's `tools` differ from the pinned ones; the count never rejects a request and `tools` stay outside `PolicyDigest`.
+OpenCode has no command hooks, so `hypercomp install opencode` writes a dependency-free server plugin (`hypercompact.js`) into the global or project `plugins/` directory. The plugin forwards tool `execute.after`, session `context` and `compaction` events as JSON to `hypercomp handle opencode` and applies the returned content. `protocol/opencode` owns the event format and reuses the shared policy and projection path. The plugin also adds the `hypercompact-skills` MCP server through an MCP transform when none is configured, so the installer never edits JSONC config files. The plugin retries a failed SessionStart once, but not after a timeout inside the first `context` call of a session and caches the result, empty included, per session ID. It ignores `execute.after` events without a string `tool`. The Responses proxy counts a `tools_change_warnings` stat when a request's `tools` differ from the pinned ones; the count never rejects a request and `tools` stay outside `PolicyDigest`.
