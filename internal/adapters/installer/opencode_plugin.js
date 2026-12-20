@@ -83,6 +83,7 @@ export default {
     })
 
     await ctx.tool.hook("execute.after", async (event) => {
+      if (typeof event.tool !== "string") return
       // Code Mode scripts parse inner results, so only results the model reads are folded.
       if (event.tool === "execute" || event.codemode) return
       const base = { session_id: event.sessionID, cwd, tool_name: event.tool, tool_use_id: event.id }
