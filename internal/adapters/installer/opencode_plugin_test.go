@@ -63,7 +63,78 @@ console.log(JSON.stringify(out))
 		t.Fatalf("got %s want %s", got, want)
 	}
 	b, _ := os.ReadFile(count)
-	if n := strings.Count(string(b), "x"); n != 3 {
-		t.Fatalf("spawns=%d want 3", n)
+	if n := strings.Count(string(b), "x"); n != 4 {
+		// 4 not 3: the always-failing "bad" session now spawns twice (AC-026 retry).
+		t.Fatalf("spawns=%d want 4", n)
+	}
+}
+
+// runRetryDriver runs one plugin setup against a fake binary (shell body) and
+// returns the per-call hints for the given session IDs plus the spawn count.
+func runRetryDriver(t *testing.T, body string, ids string) (string, int) {
+	t.Helper()
+	node, err := exec.LookPath("node")
+	if err != nil || runtime.GOOS == "windows" {
+		t.Skip("node or POSIX shell not available")
+	}
+	dir := t.TempDir()
+	count := filepath.Join(dir, "count")
+	bin := filepath.Join(dir, "fakebin")
+	script := "#!/bin/sh\ncat >/dev/null\necho x >> " + count + "\nn=$(wc -l < " + count + " | tr -d ' ')\n" + body
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "plugin.mjs"), opencodePlugin(bin, "observe"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	driver := `import plugin from "./plugin.mjs"
+let ctxHook
+await plugin.setup({
+  location: { directory: process.cwd() },
+  mcp: { transform: async (fn) => fn({ get: () => true, set() {}, list: () => [] }) },
+  session: { hook: async (name, fn) => { if (name === "context") ctxHook = fn } },
+  tool: { hook: async () => {} },
+})
+const out = []
+for (const id of ` + ids + `) {
+  const event = { sessionID: id, system: [] }
+  await ctxHook(event)
+  out.push(event.system.map((x) => x.text).join("|"))
+}
+console.log(JSON.stringify(out))
+`
+	if err := os.WriteFile(filepath.Join(dir, "driver.mjs"), []byte(driver), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(node, "driver.mjs")
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "HOME="+dir)
+	got, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("node: %v\n%s", err, got)
+	}
+	b, _ := os.ReadFile(count)
+	return strings.TrimSpace(string(got)), strings.Count(string(b), "x")
+}
+
+func TestOpenCodePluginRetriesFirstFastFailureOnce(t *testing.T) {
+	got, n := runRetryDriver(t, "[ \"$n\" = 1 ] && exit 1\nprintf '{\"system\":\"hint\"}'\n", `["s1", "s1", "s1"]`)
+	if got != `["hint","hint","hint"]` || n != 2 {
+		t.Fatalf("got %s spawns=%d want hint x3 and 2 spawns", got, n)
+	}
+}
+
+func TestOpenCodePluginAlwaysFailingSessionSpawnsTwice(t *testing.T) {
+	got, n := runRetryDriver(t, "exit 1\n", `["s1", "s1", "s1"]`)
+	if got != `["","",""]` || n != 2 {
+		t.Fatalf("got %s spawns=%d want empty x3 and 2 spawns", got, n)
+	}
+}
+
+func TestOpenCodePluginDoesNotRetryTimeout(t *testing.T) {
+	// ponytail: waits the real 10s TIMEOUT_MS; make it injectable if suite time matters.
+	got, n := runRetryDriver(t, "exec sleep 30\n", `["s1", "s1"]`)
+	if got != `["",""]` || n != 1 {
+		t.Fatalf("got %s spawns=%d want empty x2 and 1 spawn", got, n)
 	}
 }
