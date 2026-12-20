@@ -20,6 +20,8 @@ The plugin registers `hypercompact-skills` as a local MCP server unless your con
 
 When `shell` is unavailable, the model recovers folded results with the `artifact_evidence` tool of that server, passing the recovery ID as `ref`. A `hypercompact-skills` entry you define yourself needs the same `--evidence-workspace` flag to offer that tool. If the binary fails or takes more than 10 seconds, the original output passes through unchanged.
 
+If the first session note fails fast (the binary cannot start, exits non-zero or prints something that is not JSON), the plugin retries once in the same request, before anything reaches the system prompt. A timeout is not retried, and later requests in that session never retry, so the system prompt stays the same for the rest of the session. A tool event that carries no tool name is ignored instead of raising an error. MCP servers that OpenCode adds after the plugin starts are not folded yet, because the plugin docs available today do not say whether re-reading the server list is safe. No savings are claimed for any of this.
+
 ## Recover output and check savings
 
 Recovery works as with the other clients. Run these from the same workspace:

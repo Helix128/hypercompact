@@ -11,7 +11,7 @@ Day-to-day setup, recovery commands, and local verification for each client:
 - [Antigravity](guides/setup.md#antigravity)
 - [Claude Code](guides/claude.md)
 - [Codex CLI](guides/codex.md)
-- [OpenCode](guides/opencode.md)
+- [OpenCode](guides/opencode.md) (session note retry, tool-event guard)
 
 ## Reference
 
