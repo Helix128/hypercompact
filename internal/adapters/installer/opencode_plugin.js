@@ -58,11 +58,13 @@ export default {
         .map((name) => normalize(name) + "_")
     })
 
-    let sessionText
+    const sessionTexts = new Map()
     await ctx.session.hook("context", async (event) => {
+      let sessionText = sessionTexts.get(event.sessionID)
       if (sessionText === undefined) {
         const res = await call(cwd, { hook_event_name: "SessionStart", session_id: event.sessionID, cwd })
         sessionText = typeof res.system === "string" ? res.system : ""
+        sessionTexts.set(event.sessionID, sessionText)
       }
       if (sessionText) event.system.push({ type: "text", text: sessionText })
     })
