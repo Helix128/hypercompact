@@ -428,9 +428,13 @@ func (r *Coordinator) RecordResponse(compactEndpoint bool, parsed ParsedResponse
 			}
 			if parsed.Usage.CachedInputTokens != nil {
 				v.CachedInputTokens += *parsed.Usage.CachedInputTokens
+				if parsed.Usage.InputTokens != nil {
+					v.CacheReportedInputTokens += *parsed.Usage.InputTokens
+				}
 			}
-			if v.InputTokens > 0 {
-				v.CacheHitRatio = float64(v.CachedInputTokens) / float64(v.InputTokens)
+			// The ratio only counts input from responses that reported a cached figure, so unreported turns do not pull it down.
+			if v.CacheReportedInputTokens > 0 {
+				v.CacheHitRatio = float64(v.CachedInputTokens) / float64(v.CacheReportedInputTokens)
 			}
 			if bustDetected {
 				v.CacheBustAlerts++

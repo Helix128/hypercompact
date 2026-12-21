@@ -63,17 +63,25 @@ export default {
         .map((name) => normalize(name) + "_")
     })
 
+    // One in-flight promise per session, so concurrent first calls share a single SessionStart and get identical bytes.
+    // Bounded: the oldest session is dropped past the cap (it would simply load again).
     const sessionTexts = new Map()
+    const MAX_SESSIONS = 256
+    const loadHint = async (sessionID) => {
+      const start = { hook_event_name: "SessionStart", session_id: sessionID, cwd }
+      let res = await call(cwd, start)
+      // One retry for failures other than timeouts, before anything reaches the system prompt; never for timeouts.
+      if (res.failed) res = await call(cwd, start)
+      return typeof res.system === "string" ? res.system : ""
+    }
     await ctx.session.hook("context", async (event) => {
-      let sessionText = sessionTexts.get(event.sessionID)
-      if (sessionText === undefined) {
-        const start = { hook_event_name: "SessionStart", session_id: event.sessionID, cwd }
-        let res = await call(cwd, start)
-        // One retry for failures other than timeouts, before anything reaches the system prompt; never for timeouts.
-        if (res.failed) res = await call(cwd, start)
-        sessionText = typeof res.system === "string" ? res.system : ""
-        sessionTexts.set(event.sessionID, sessionText)
+      let pending = sessionTexts.get(event.sessionID)
+      if (pending === undefined) {
+        pending = loadHint(event.sessionID)
+        sessionTexts.set(event.sessionID, pending)
+        if (sessionTexts.size > MAX_SESSIONS) sessionTexts.delete(sessionTexts.keys().next().value)
       }
+      const sessionText = await pending
       if (sessionText) event.system.push({ type: "text", text: sessionText })
     })
 

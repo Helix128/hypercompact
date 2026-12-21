@@ -307,3 +307,16 @@ func TestObserveSeenResetsAtCap(t *testing.T) {
 		t.Fatalf("map not reset: %d entries", len(c.observeSeen))
 	}
 }
+
+// A response without a cached figure must not pull the hit ratio down.
+func TestCacheHitRatioIgnoresUnreportedTurns(t *testing.T) {
+	store := &stubStore{}
+	coord := New(store, nil, "compact", "gpt-6.2-sol")
+	coord.RecordResponse(false, usageResp(2000, 1000, ""))
+	r := usageResp(2000, 0, "")
+	r.Usage.CachedInputTokens = nil
+	coord.RecordResponse(false, r)
+	if math.Abs(store.stats.CacheHitRatio-0.5) > 1e-9 {
+		t.Fatalf("expected 0.5, got %.6f", store.stats.CacheHitRatio)
+	}
+}

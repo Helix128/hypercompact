@@ -138,3 +138,50 @@ func TestOpenCodePluginDoesNotRetryTimeout(t *testing.T) {
 		t.Fatalf("got %s spawns=%d want empty x2 and 1 spawn", got, n)
 	}
 }
+
+// Two concurrent first calls for one session share one SessionStart and get identical bytes.
+func TestOpenCodePluginConcurrentFirstCallsShareOneSpawn(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil || runtime.GOOS == "windows" {
+		t.Skip("node or POSIX shell not available")
+	}
+	dir := t.TempDir()
+	count := filepath.Join(dir, "count")
+	bin := filepath.Join(dir, "fakebin")
+	script := "#!/bin/sh\ncat >/dev/null\necho x >> " + count + "\nn=$(wc -l < " + count + " | tr -d ' ')\nprintf '{\"system\":\"hint-%s\"}' \"$n\"\n"
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "plugin.mjs"), opencodePlugin(bin, "observe"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	driver := `import plugin from "./plugin.mjs"
+let ctxHook
+await plugin.setup({
+  location: { directory: process.cwd() },
+  mcp: { transform: async (fn) => fn({ get: () => true, set() {}, list: () => [] }) },
+  session: { hook: async (name, fn) => { if (name === "context") ctxHook = fn } },
+  tool: { hook: async () => {} },
+})
+const evs = [0, 1, 2].map(() => ({ sessionID: "s1", system: [] }))
+await Promise.all(evs.map((e) => ctxHook(e)))
+console.log(JSON.stringify(evs.map((e) => e.system.map((x) => x.text).join("|"))))
+`
+	if err := os.WriteFile(filepath.Join(dir, "driver.mjs"), []byte(driver), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(node, "driver.mjs")
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "HOME="+dir)
+	got, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("node: %v\n%s", err, got)
+	}
+	if want := `["hint-1","hint-1","hint-1"]`; strings.TrimSpace(string(got)) != want {
+		t.Fatalf("got %s want %s", got, want)
+	}
+	b, _ := os.ReadFile(count)
+	if n := strings.Count(string(b), "x"); n != 1 {
+		t.Fatalf("spawns=%d want 1", n)
+	}
+}
