@@ -323,6 +323,7 @@ func loadStored(dir string) (storedState, error) {
 		}
 		d.Stats, d.Expires = m.Stats, m.Expires
 	}
+	stampSeq(d.Decisions) // legacy decisions get a stable order before anything newer is recorded
 	return storedState{data: d, legacy: d.Version == 1}, nil
 }
 
