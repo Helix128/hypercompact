@@ -426,6 +426,10 @@ func (r *Coordinator) RecordResponse(compactEndpoint bool, parsed ParsedResponse
 			if parsed.Usage.InputTokens != nil {
 				v.InputTokens += *parsed.Usage.InputTokens
 			}
+			if v.CacheReportedInputTokens == 0 && v.CachedInputTokens > 0 {
+				// State written before cache_reported_input_tokens existed: all its input counted toward the ratio.
+				v.CacheReportedInputTokens = v.InputTokens - inputDelta(parsed.Usage.InputTokens)
+			}
 			if parsed.Usage.CachedInputTokens != nil {
 				v.CachedInputTokens += *parsed.Usage.CachedInputTokens
 				if parsed.Usage.InputTokens != nil {
@@ -483,4 +487,11 @@ func (r *Coordinator) RecordResponse(compactEndpoint bool, parsed ParsedResponse
 			r.hasCacheBaseline = false
 		}
 	}
+}
+
+func inputDelta(p *int64) int64 {
+	if p == nil {
+		return 0
+	}
+	return *p
 }

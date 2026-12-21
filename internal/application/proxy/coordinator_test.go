@@ -320,3 +320,14 @@ func TestCacheHitRatioIgnoresUnreportedTurns(t *testing.T) {
 		t.Fatalf("expected 0.5, got %.6f", store.stats.CacheHitRatio)
 	}
 }
+
+// State from before cache_reported_input_tokens existed keeps a sane ratio after the first new turn.
+func TestCacheHitRatioUpgradeSeedsDenominator(t *testing.T) {
+	store := &stubStore{}
+	store.stats.InputTokens, store.stats.CachedInputTokens = 4000, 2000
+	coord := New(store, nil, "compact", "gpt-6.2-sol")
+	coord.RecordResponse(false, usageResp(2000, 1000, ""))
+	if math.Abs(store.stats.CacheHitRatio-0.5) > 1e-9 {
+		t.Fatalf("expected 0.5, got %.6f", store.stats.CacheHitRatio)
+	}
+}
