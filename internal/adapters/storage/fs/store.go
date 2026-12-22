@@ -1186,7 +1186,7 @@ func stampSeq(decisions map[string]decision) {
 }
 
 // RecentRefs returns up to limit recovery reference IDs in recording order, newest last.
-// A repeated ID keeps its latest position. Legacy state without Seq falls back to ID order.
+// A repeated ID keeps its latest position. Decisions from state without Seq are numbered on load, in call ID order.
 func (s *Store) RecentRefs(limit int) ([]string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

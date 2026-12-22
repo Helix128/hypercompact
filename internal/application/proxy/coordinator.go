@@ -61,6 +61,7 @@ type Coordinator struct {
 	pinnedConfig      string
 	pinnedTools       string
 	toolsPinned       bool
+	guardBoundary     string
 	lastPressurePlan  trajectory.PressurePlan
 }
 
@@ -348,23 +349,32 @@ func extractConfigFingerprint(body []byte) string {
 	return probe.Reasoning.Effort + "|" + probe.Text.Format.Type
 }
 
-// extractToolsFingerprint hashes the raw `tools` bytes (already canonical after
-// Prepare). Missing tools hash as empty; ok is false only for unparsable bodies.
+// extractToolsFingerprint hashes `tools` with sorted keys, because bodies that
+// skip Prepare keep the client's key order. ok is false only for unparsable bodies.
 func extractToolsFingerprint(body []byte) (string, bool) {
 	var probe struct {
-		Tools json.RawMessage `json:"tools"`
+		Tools any `json:"tools"`
 	}
 	if err := json.Unmarshal(body, &probe); err != nil {
 		return "", false
 	}
-	return fmt.Sprintf("%x", sha256.Sum256(probe.Tools)), true
+	canonical, err := json.Marshal(probe.Tools)
+	if err != nil {
+		return "", false
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(canonical)), true
 }
 
 func (r *Coordinator) checkOutboundCacheGuards(body []byte, info RequestInfo) {
 	toolBurst := len(info.Results) > 20 && info.CompactionBoundary == ""
+	// The compaction item stays in every later request, so only a new one re-pins.
+	newBoundary := info.CompactionBoundary != "" && info.CompactionBoundary != r.guardBoundary
+	if newBoundary {
+		r.guardBoundary = info.CompactionBoundary
+	}
 	configFlip := false
 	if fp := extractConfigFingerprint(body); fp != "" {
-		if info.CompactionBoundary != "" {
+		if newBoundary {
 			r.pinnedConfig = fp
 		} else if r.pinnedConfig == "" {
 			r.pinnedConfig = fp
@@ -375,7 +385,7 @@ func (r *Coordinator) checkOutboundCacheGuards(body []byte, info RequestInfo) {
 	}
 	toolsChange := false
 	if fp, ok := extractToolsFingerprint(body); ok {
-		if info.CompactionBoundary != "" || !r.toolsPinned {
+		if newBoundary || !r.toolsPinned {
 			r.pinnedTools, r.toolsPinned = fp, true
 		} else if fp != r.pinnedTools {
 			toolsChange = true

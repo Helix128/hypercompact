@@ -241,10 +241,19 @@ func TestPrepareOutboundToolsChangeWarnings(t *testing.T) {
 	if warns() != 1 {
 		t.Fatalf("change with boundary: want still 1, got %d", warns())
 	}
+	// The compaction item stays in later requests: changes still count.
+	send(`[{"name":"d","type":"function"}]`)
+	if warns() != 2 {
+		t.Fatalf("change under the same boundary: want 2, got %d", warns())
+	}
+	send(`[{"type":"function","name":"d"}]`)
+	if warns() != 2 {
+		t.Fatalf("reordered keys: want still 2, got %d", warns())
+	}
 	codec.info.CompactionBoundary = ""
-	send(`[{"name":"c"}]`)
-	if warns() != 1 {
-		t.Fatalf("after re-pin: want still 1, got %d", warns())
+	send(`[{"name":"d","type":"function"}]`)
+	if warns() != 2 {
+		t.Fatalf("after re-pin: want still 2, got %d", warns())
 	}
 	for _, p := range store.pols[1:] {
 		if p != store.pols[0] {
