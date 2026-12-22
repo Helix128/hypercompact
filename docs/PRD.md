@@ -86,3 +86,4 @@ Some tests skip themselves when the host cannot run them. Each skip is a platfor
 - `TestWindowsHookPathWithSpaces` (`internal/adapters/installer/install_test.go`) runs only on Windows, because it checks the Windows hook command form.
 - The POSIX fixture tests in `internal/adapters/storage/fs/store_test.go` and `internal/adapters/cli/hookscli/hooks_test.go` skip on hosts without POSIX permission bits or shells, and the permission test skips under root, where `chmod 000` does not block reads.
 - `internal/adapters/installer/opencode_plugin_test.go` and `opencode_plugin_mcp_test.go` skip when `node` is missing or on Windows.
+- `TestUninstallProgramFailureKeepsData` (`internal/adapters/cli/maincli/uninstall_test.go`) skips on Windows, where a running program is moved aside instead of failing to be deleted. `TestUninstallPurgeDeletesOnlyStoredDataAndFollowsNoLink` and `TestUninstallPurgeLeavesLinkedFolderAlone` skip where the host does not allow creating links.
