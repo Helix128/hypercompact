@@ -17,6 +17,7 @@ const (
 )
 
 var (
+	ansiColor    = regexp.MustCompile("\x1b\\[[0-9;]*m")
 	goPackageEnd = regexp.MustCompile(`^(?:ok|FAIL)\s+\S+(?:\s+(?:\(cached\)|[0-9.]+s|\[).*)?$`)
 	goFailedTest = regexp.MustCompile(`^\s*--- FAIL: (\S+)`)
 
@@ -31,15 +32,17 @@ var (
 
 	// Explanations printed after the failure.
 	cargoStdout = regexp.MustCompile(`^---- .+ stdout ----$`)
-	cargoPanic  = regexp.MustCompile(`^thread '.*' .*panicked at `)
+	cargoPanic  = regexp.MustCompile(`^thread '(.*)' .*panicked at `)
 	pytestHead  = regexp.MustCompile(`^_{3,} .+ _{3,}$`)
+	cargoShould = regexp.MustCompile(`^test (\S+) - should panic \.\.\. `)
 	specFail    = regexp.MustCompile(`^\s*✖ `)
 	tapFail     = regexp.MustCompile(`^\s*not ok \d+ `)
 
 	// A runner's markers count only when its own frame is in the output too;
 	// ordinary logs use the same shapes.
 	cargoFrame  = regexp.MustCompile(`^running \d+ tests?$`)
-	pytestFrame = regexp.MustCompile(`^=+ (?:FAILURES|ERRORS) =+$`)
+	cargoFail   = regexp.MustCompile(`^(?:test result: FAILED\.|(?:test \S.* \.\.\. )?FAILED$)`)
+	pytestFrame = regexp.MustCompile(`^=+ (?:FAILURES|ERRORS|(?:\d+ \w+, )*[1-9]\d* (?:failed|errors?)\b.* in [0-9.]+s.*) =+$`)
 	ctestFrame  = regexp.MustCompile(`^\s*\d+/\d+ Test +#\d+: `)
 	specFrame   = regexp.MustCompile(`^ℹ fail [1-9]`)
 	tapPlan     = regexp.MustCompile(`^(?:TAP version \d|1\.\.\d+$)`)
@@ -51,7 +54,7 @@ var (
 func markFailedBlocks(lines []string, mark []bool) {
 	text := make([]string, len(lines))
 	for i, l := range lines {
-		text[i] = strings.TrimRight(l, "\r\n")
+		text[i] = ansiColor.ReplaceAllString(strings.TrimRight(l, "\r\n"), "")
 	}
 	blocks := append(goFailedBlocks(text), runnerFailedBlocks(text)...)
 	slices.SortStableFunc(blocks, func(a, b []int) int { return a[0] - b[0] })
@@ -152,8 +155,15 @@ func runnerFailedBlocks(lines []string) [][]int {
 		return j
 	}
 	has := func(re *regexp.Regexp) bool { return slices.ContainsFunc(lines, re.MatchString) }
-	cargo, pytest, ctest := has(cargoFrame), has(pytestFrame), has(ctestFrame)
+	cargo, pytest, ctest := has(cargoFrame) && has(cargoFail), has(pytestFrame), has(ctestFrame)
 	spec, tap := has(specFrame), has(tapPlan) && has(tapCount)
+	// The panic a `should_panic` test expects explains no failure.
+	expected := map[string]bool{}
+	for _, l := range lines {
+		if m := cargoShould.FindStringSubmatch(l); cargo && m != nil {
+			expected[m[1]] = !strings.HasSuffix(l, " FAILED")
+		}
+	}
 	open, explained := -1, 0
 	for i, l := range lines {
 		// The unanchored result patterns run only while a test is open.
@@ -187,7 +197,7 @@ func runnerFailedBlocks(lines []string) [][]int {
 		switch {
 		case cargo && cargoStdout.MatchString(l):
 			end = until(i, func(s string) bool { return s == "failures:" || cargoStdout.MatchString(s) })
-		case cargo && cargoPanic.MatchString(l):
+		case cargo && cargoPanic.MatchString(l) && !expected[cargoPanic.FindStringSubmatch(l)[1]]:
 			end = until(i, func(s string) bool {
 				return s == "" || strings.HasPrefix(s, "test ") || strings.HasPrefix(s, "note: ") || cargoPanic.MatchString(s)
 			})

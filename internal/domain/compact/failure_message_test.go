@@ -98,6 +98,18 @@ func pytestLive(n int, name func(int) string, msg map[int]string) string {
 	}) + "\n=================================== FAILURES ===================================\n"
 }
 
+// pytestNoTraceback is `--tb=no --no-summary`: only the last line reports the failure.
+func pytestNoTraceback(n int, name func(int) string, msg map[int]string) string {
+	body, _, _ := strings.Cut(pytestLive(n, name, msg), "\n====")
+	return body + fmt.Sprintf("\n======================== %d failed, %d passed in 0.47s =========================\n", len(msg), n-len(msg))
+}
+
+// pytestColor is the same run with `--color=yes`.
+func pytestColor(n int, name func(int) string, msg map[int]string) string {
+	return strings.NewReplacer("\nPASSED\n", "\n\x1b[32mPASSED\x1b[0m\n", "\nFAILED\n", "\n\x1b[31mFAILED\x1b[0m\n",
+		"= 1 failed, ", "= \x1b[31m\x1b[1m1 failed\x1b[0m, ").Replace(pytestNoTraceback(n, name, msg))
+}
+
 func ctestVerbose(n int, name func(int) string, msg map[int]string) string {
 	return numbered(n, func(b *strings.Builder, i int) {
 		result := "   Passed"
@@ -150,7 +162,8 @@ func nodeTAP(n int, name func(int) string, msg map[int]string) string {
 var runners = map[string]runner{
 	"go serial": goSerial, "go parallel": goParallel,
 	"cargo serial": cargoSerial, "cargo captured": cargoCaptured, "cargo panic": cargoParallel,
-	"pytest": pytestLive, "ctest": ctestVerbose, "ctest on failure": ctestOnFailure, "node spec": nodeSpec, "node tap": nodeTAP,
+	"pytest": pytestLive, "pytest no traceback": pytestNoTraceback, "pytest color": pytestColor,
+	"ctest": ctestVerbose, "ctest on failure": ctestOnFailure, "node spec": nodeSpec, "node tap": nodeTAP,
 }
 
 func sameName(i int) string { return fmt.Sprintf("case_%04d", i) }
@@ -256,6 +269,55 @@ func TestChattyFailingTestShowsItsEnds(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// shouldPanic is a parallel --nocapture run with an expected panic in every
+// tenth test; the test numbered bad, if any, fails.
+func shouldPanic(n, bad int, message string) string {
+	result := "ok"
+	return fmt.Sprintf("\nrunning %d tests\n", n) + numbered(n, func(b *strings.Builder, i int) {
+		panicked := func(text string) {
+			fmt.Fprintf(b, "\nthread 't::%s' (22969) panicked at src/lib.rs:2:68:\n%s\n", sameName(i), text)
+		}
+		switch {
+		case i == bad:
+			result = "FAILED"
+			panicked(message)
+			fmt.Fprintf(b, "test t::%s ... FAILED\n", sameName(i))
+		case i%10 == 3:
+			panicked("bad value\n")
+			fmt.Fprintf(b, "test t::%s - should panic ... ok\n", sameName(i))
+		case i%10 == 6: // caught by the test itself
+			fmt.Fprintf(b, "\nthread '<unnamed>' (22970) panicked at src/lib.rs:3:9:\ncaught\n\ntest t::%s ... ok\n", sameName(i))
+		default:
+			fmt.Fprintf(b, "checking quantity\ntest t::%s ... ok\n", sameName(i))
+		}
+	}) + "\ntest result: " + result + ". 1000 passed\n"
+}
+
+func TestExpectedPanicsAreNotFailures(t *testing.T) {
+	lines := strings.SplitAfter(shouldPanic(1000, -1, ""), "\n")
+	mark := make([]bool, len(lines))
+	markFailedBlocks(lines, mark)
+	if i := slices.Index(mark, true); i >= 0 {
+		t.Errorf("passing run: marked %q", lines[i])
+	}
+	// They must not use up the budget of a later, real failure either.
+	run := func(bad int) string {
+		lines := strings.SplitAfter(shouldPanic(1000, bad, "prices differ\nitem 7 costs 1000"), "\n")
+		mark := make([]bool, len(lines))
+		markFailedBlocks(lines, mark)
+		var kept strings.Builder
+		for i, m := range mark {
+			if m {
+				kept.WriteString(lines[i])
+			}
+		}
+		return kept.String()
+	}
+	if kept := run(400); !strings.Contains(kept, "prices differ\nitem 7 costs 1000\n") || strings.Contains(kept, "bad value") {
+		t.Errorf("failing run: marked %q", kept)
 	}
 }
 
