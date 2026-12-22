@@ -8,7 +8,7 @@ The user manual is on the HyperAI site. This repository keeps contributor, desig
 - [Install](https://helix128.github.io/hyperai/docs/compact/install/) and [daily use](https://helix128.github.io/hyperai/docs/compact/usage/)
 - Clients: [Claude Code](https://helix128.github.io/hyperai/docs/compact/clients/claude/), [Codex CLI](https://helix128.github.io/hyperai/docs/compact/clients/codex/), [OpenCode](https://helix128.github.io/hyperai/docs/compact/clients/opencode/), [Antigravity](https://helix128.github.io/hyperai/docs/compact/clients/antigravity/)
 - Reference: [commands](https://helix128.github.io/hyperai/docs/compact/reference/hooks-cli/), [API relay](https://helix128.github.io/hyperai/docs/compact/reference/proxy/), [Claude Code hook events](https://helix128.github.io/hyperai/docs/compact/reference/claude-hooks/)
-- [Security](https://helix128.github.io/hyperai/docs/compact/security/), [alternatives](https://helix128.github.io/hyperai/docs/compact/alternatives/) and [troubleshooting](https://helix128.github.io/hyperai/docs/compact/troubleshooting/)
+- [Security](https://helix128.github.io/hyperai/docs/compact/security/) and [troubleshooting](https://helix128.github.io/hyperai/docs/compact/troubleshooting/)
 
 ## Contributors
 
