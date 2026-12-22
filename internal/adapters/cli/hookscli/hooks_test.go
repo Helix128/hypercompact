@@ -488,6 +488,28 @@ func TestGenericCommandEligibilityAndShellExec(t *testing.T) {
 	}
 }
 
+func TestExecFilteredCommandKeepsExitStatusAndErrors(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell-script fixture")
+	}
+	t.Setenv("HC_HOOKS_STATE_DIR", filepath.Join(t.TempDir(), "state"))
+
+	cmd := `awk 'BEGIN{for(i=0;i<400;i++){printf "[12:00:00] step %03d ok\n",i; if(i==250)print "error: filtered_sentinel"}}' 2>&1 | tail -n 300; sh -c 'exit 7'`
+	argv, _, useShell, ok := policy.ShouldWrapCommand(cmd)
+	if !ok || !useShell {
+		t.Fatalf("expected shell wrapping for %q", cmd)
+	}
+	var out, errOut bytes.Buffer
+	err := runner.Exec(append([]string{"--agent", "codex", "--session", "0123456789abcdef0123456789abcdef", "--call-id", "c_pipe", "--mode", "compact", "--shell", "--"}, argv...), &out, &errOut)
+	var exitErr *runner.ExitError
+	if !errors.As(err, &exitErr) || exitErr.Code != 7 {
+		t.Fatalf("expected exit code 7, got %v", err)
+	}
+	if !strings.Contains(out.String(), "hypercomp show ") || !strings.Contains(out.String(), "error: filtered_sentinel") {
+		t.Fatalf("expected a shortened view that keeps the error line, got %q", out.String())
+	}
+}
+
 func TestClaudePreToolUseWrapsEligibleBash(t *testing.T) {
 	work := t.TempDir()
 	origDir, err := os.Getwd()
