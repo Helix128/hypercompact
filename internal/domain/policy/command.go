@@ -161,6 +161,14 @@ func hasRawOutputFlag(bin, sub string, fields []string) bool {
 	return false
 }
 
+var (
+	// trailingFilter is a final head or tail on a pipe with at most one count.
+	// The first group is the character before the pipe, which rules out ||, \| and >|.
+	trailingFilter = regexp.MustCompile(`(^|[^|\\>])\|&?[ \t]*(?:head|tail)(?:[ \t]+(?:-[0-9]+|-[nc][ \t]*\+?[0-9]+|--(?:lines|bytes)=\+?[0-9]+))?$`)
+	// printsFiles names the programs that keep a filtered command whole.
+	printsFiles = regexp.MustCompile(`\b(?:cat|head|tail|sed|nl|bat|xxd|hexdump|base64|diff|show)\b`)
+)
+
 // CanCompactBashCommand reports whether a shell command is safe to wrap or compact generically.
 func CanCompactBashCommand(cmd string) bool {
 	trimmed := strings.TrimSpace(cmd)
@@ -175,8 +183,16 @@ func CanCompactBashCommand(cmd string) bool {
 		return false
 	}
 
+	rest := trimmed
+	for m := trailingFilter.FindStringSubmatchIndex(rest); m != nil; m = trailingFilter.FindStringSubmatchIndex(rest) {
+		rest = strings.TrimSpace(rest[:m[3]])
+	}
+	if rest != trimmed && printsFiles.MatchString(rest) {
+		return false
+	}
+
 	hasRealCmd := false
-	for _, seg := range splitShellSegments(trimmed) {
+	for _, seg := range splitShellSegments(rest) {
 		fields := strings.Fields(seg)
 		idx := 0
 		for idx < len(fields) && isEnvAssign(fields[idx]) {
