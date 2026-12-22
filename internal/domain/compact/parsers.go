@@ -13,7 +13,11 @@ import (
 )
 
 func compactEnough(original, view string) bool {
-	return strings.Contains(view, "recover: ") && len(view)+512 <= len(original) && len(view)*5 <= len(original)*4
+	return strings.Contains(view, "recover: ") && smallEnough(original, len(view))
+}
+
+func smallEnough(original string, size int) bool {
+	return size+512 <= len(original) && size*5 <= len(original)*4
 }
 
 func Compact(kind, original, id, recoverCmd string) string {
@@ -662,9 +666,12 @@ var (
 // uniqueKeyLines lists, per omitted line, the identifier-like tokens (file
 // names, pod names, PIDs, hashes) that occur in no other line of the run, so a
 // similar-line collapse does not erase them. Timestamps, short counters and
-// hex/hash/uuid noise tokens are not listed. If the list would cost more than half of the omitted bytes
+// hex/hash/uuid noise tokens are not listed, and neither is anything on a line
+// that passed marks as a passed test's. If the list would cost more than half of the omitted bytes
 // it is dropped and the lines stay recoverable only through the pointer.
-func uniqueKeyLines(omitted, head, tail []string) string {
+//
+// unlisted is how much longer the list would be with those lines in it.
+func uniqueKeyLines(omitted []string, passed []bool, head, tail []string) (list string, unlisted int) {
 	count := map[string]int{}
 	fields := make([][]string, len(omitted))
 	omittedBytes := 0
@@ -687,7 +694,8 @@ func uniqueKeyLines(omitted, head, tail []string) string {
 		}
 	}
 	var out strings.Builder
-	for _, fs := range fields {
+	all := 0
+	for i, fs := range fields {
 		var keys []string
 		for _, f := range fs {
 			if count[f] == 1 && !stampTok.MatchString(f) && !noiseTok.MatchString(f) && (hasAlpha.MatchString(f) || pidTok.MatchString(f)) {
@@ -695,13 +703,20 @@ func uniqueKeyLines(omitted, head, tail []string) string {
 			}
 		}
 		if len(keys) > 0 {
-			out.WriteString("~ " + strings.Join(keys, " ") + "\n")
+			line := "~ " + strings.Join(keys, " ") + "\n"
+			all += len(line)
+			if !passed[i] {
+				out.WriteString(line)
+			}
 		}
 	}
-	if out.Len()*2 > omittedBytes {
-		return ""
+	if all*2 > omittedBytes {
+		all = 0
 	}
-	return out.String()
+	if list = out.String(); len(list)*2 > omittedBytes {
+		list = ""
+	}
+	return list, all - len(list)
 }
 
 // foldGeneric never returns a changed view without a recover pointer: blank/CR
@@ -751,6 +766,8 @@ func foldGenericRaw(original, id, recoverCmd string) string {
 	// Failed tests' lines are kept as they are, without the diagnostic context.
 	context := slices.Clone(diag)
 	markFailedBlocks(cleaned, diag)
+	var passed []bool // found when the first similar run needs it
+	unlisted := 0     // bytes of passed names left out of p1
 
 	for i := 0; i < len(cleaned); {
 		if strings.TrimSpace(cleaned[i]) == "" {
@@ -790,7 +807,12 @@ func foldGenericRaw(original, id, recoverCmd string) string {
 				p1.WriteString(cleaned[i+1])
 				fmt.Fprintf(&p1, "[hypercompact: omitted %d similar lines, original lines %d-%d; recover: %s %s --lines %d:%d]\n",
 					k-i-4, i+3, k-2, recoverCmd, id, i+3, k-2)
-				p1.WriteString(uniqueKeyLines(cleaned[i+2:k-2], cleaned[i:i+2], cleaned[k-2:k]))
+				if passed == nil {
+					passed = passedLines(cleaned)
+				}
+				list, more := uniqueKeyLines(cleaned[i+2:k-2], passed[i+2:k-2], cleaned[i:i+2], cleaned[k-2:k])
+				p1.WriteString(list)
+				unlisted += more
 				p1.WriteString(cleaned[k-2])
 				p1.WriteString(cleaned[k-1])
 				i = k
@@ -802,14 +824,16 @@ func foldGenericRaw(original, id, recoverCmd string) string {
 		i++
 	}
 
-	best := original
+	// size is what best would take with passed names listed. It decides between
+	// the passes, so that leaving the names out changes nothing else.
+	best, size := original, len(original)
 	if p1Changed && p1.Len() < len(best) {
-		best = p1.String()
+		best, size = p1.String(), p1.Len()+unlisted
 	}
-	if blk := foldDiagBlocks(original, id, recoverCmd); len(blk) < len(best) {
-		best = blk
+	if blk := foldDiagBlocks(original, id, recoverCmd); len(blk) < size {
+		best, size = blk, len(blk)
 	}
-	if compactEnough(original, best) {
+	if strings.Contains(best, "recover: ") && smallEnough(original, size) {
 		return best
 	}
 
@@ -857,7 +881,7 @@ func foldGenericRaw(original, id, recoverCmd string) string {
 			}
 			i = j
 		}
-		if p2.Len() < len(best) {
+		if p2.Len() < min(size, len(original)) {
 			best = p2.String()
 		}
 	}

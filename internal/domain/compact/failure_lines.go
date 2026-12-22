@@ -49,13 +49,19 @@ var (
 	tapCount    = regexp.MustCompile(`^# fail +[1-9]`)
 )
 
-// markFailedBlocks sets mark on the first and last lines of each failed test's
-// block, earliest blocks first, until the budget is spent.
-func markFailedBlocks(lines []string, mark []bool) {
+// plainLines drops line endings and colours, which no marker includes.
+func plainLines(lines []string) []string {
 	text := make([]string, len(lines))
 	for i, l := range lines {
 		text[i] = ansiColor.ReplaceAllString(strings.TrimRight(l, "\r\n"), "")
 	}
+	return text
+}
+
+// markFailedBlocks sets mark on the first and last lines of each failed test's
+// block, earliest blocks first, until the budget is spent.
+func markFailedBlocks(lines []string, mark []bool) {
+	text := plainLines(lines)
 	blocks := append(goFailedBlocks(text), runnerFailedBlocks(text)...)
 	slices.SortStableFunc(blocks, func(a, b []int) int { return a[0] - b[0] })
 	left := blockBudget
@@ -213,4 +219,111 @@ func runnerFailedBlocks(lines []string) [][]int {
 		}
 	}
 	return blocks
+}
+
+// Lines that name a test together with its outcome, or start its output.
+var (
+	goStarted    = regexp.MustCompile(`^\s*=== (?:RUN|PAUSE|CONT|NAME) +(\S+)$`)
+	goEnded      = regexp.MustCompile(`^\s*--- (PASS|SKIP|FAIL): (\S+)`)
+	specStarted  = regexp.MustCompile(`^\s*▶ (.+)$`)
+	specEnded    = regexp.MustCompile(`^\s*(✔|﹣|✖) (.+?) \([0-9.]+ms\)(?: # .*)?$`)
+	tapStarted   = regexp.MustCompile(`^\s*# Subtest: (.+)$`)
+	tapEnded     = regexp.MustCompile(`^\s*(ok|not ok) \d+ - (.+?)(?: # .*)?$`)
+	ctestStarted = regexp.MustCompile(`^\s*Start +(\d+): `)
+	ctestPassed  = regexp.MustCompile(`^\s*\d+/\d+ Test +#(\d+): .*(?:Passed|\*\*\*Skipped) +[0-9.]+ sec$`)
+
+	// cargo and pytest put the outcome on the test's line, or alone later.
+	lineStatus = `(?:ok|ignored(?:, .*)?|PASSED|SKIPPED|XFAIL|XPASS)(?: \(.*\))?(?:\s+\[ *\d+%\])?$`
+	ownStatus  = regexp.MustCompile(`^` + lineStatus)
+	cargoEnded = regexp.MustCompile(`^test \S.*? \.\.\. ` + lineStatus)
+	pytestDone = regexp.MustCompile(`^\S+\.py::(?:[^ \[]|\[[^\]]*\])+ ` + lineStatus)
+)
+
+// passedLines marks the lines that a runner's own format gives to a passed or
+// skipped test, in output that holds that runner's frame and a failure. A line
+// whose outcome is unclear stays unmarked.
+func passedLines(lines []string) []bool {
+	text := plainLines(lines)
+	mark := make([]bool, len(text))
+	has := func(re *regexp.Regexp) bool { return slices.ContainsFunc(text, re.MatchString) }
+
+	if slices.ContainsFunc(text, func(l string) bool { return l == "FAIL" || strings.HasPrefix(l, "FAIL\t") }) {
+		// The same name may fail in another package.
+		for start, end := 0, 0; start < len(text); start = end + 1 {
+			for end = start; end < len(text) && !goPackageEnd.MatchString(text[end]); end++ {
+			}
+			markNamed(text[start:end], mark[start:end], goStarted, goEnded, "FAIL")
+		}
+	}
+	if has(specFrame) {
+		markNamed(text, mark, specStarted, specEnded, "✖")
+	}
+	if has(tapPlan) && has(tapCount) {
+		markNamed(text, mark, tapStarted, tapEnded, "not ok")
+	}
+	if has(ctestFail) {
+		passed := map[string]bool{}
+		for i, l := range text {
+			if m := ctestPassed.FindStringSubmatch(l); m != nil {
+				mark[i], passed[m[1]] = true, true
+			}
+		}
+		for i, l := range text {
+			if m := ctestStarted.FindStringSubmatch(l); m != nil && passed[m[1]] {
+				mark[i] = true
+			}
+		}
+	}
+	if has(cargoFrame) && has(cargoFail) {
+		markOpened(text, mark, cargoStart, cargoEnded, "failures:")
+	}
+	if has(pytestFrame) {
+		markOpened(text, mark, pytestStart, pytestDone, "===")
+	}
+	return mark
+}
+
+// markNamed handles runners that repeat a test's name with its outcome.
+func markNamed(text []string, mark []bool, started, ended *regexp.Regexp, failure string) {
+	passed, failed := map[string]bool{}, map[string]bool{}
+	for i, l := range text {
+		if m := ended.FindStringSubmatch(l); m != nil {
+			if m[1] == failure {
+				failed[m[2]] = true
+			} else {
+				mark[i], passed[m[2]] = true, true
+			}
+		}
+	}
+	for i, l := range text {
+		if m := started.FindStringSubmatch(l); m != nil && passed[m[1]] && !failed[m[1]] {
+			mark[i] = true
+		}
+	}
+}
+
+// markOpened handles runners that name a test once, on the line that opens its
+// output. Its outcome is on that line or alone on a later one.
+func markOpened(text []string, mark []bool, start, done *regexp.Regexp, closing string) {
+	open, passed, failed := -1, false, false
+	settle := func() {
+		if open >= 0 && passed && !failed {
+			mark[open] = true
+		}
+		open = -1
+	}
+	for i, l := range text {
+		switch {
+		case start.MatchString(l):
+			settle()
+			open, passed, failed = i, done.MatchString(l), false
+		case strings.HasPrefix(l, closing):
+			settle()
+		case ownStatus.MatchString(l):
+			passed = true
+		case testFail.MatchString(l):
+			failed = true
+		}
+	}
+	settle()
 }
