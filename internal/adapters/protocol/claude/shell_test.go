@@ -97,18 +97,22 @@ func TestEveryBashOutcomeCounts(t *testing.T) {
 			if call(t, work, tool("Grep", "g", "agent-a")) == "{}\n" {
 				t.Fatal("Bash call was not counted")
 			}
-			before, err := os.Stat(stateFile(stateDir, work))
-			if err != nil {
-				t.Fatal(err)
+			stat := func() os.FileInfo {
+				info, err := os.Stat(stateFile(stateDir, work))
+				if err != nil {
+					t.Fatal(err)
+				}
+				os.SameFile(info, info) // Windows reads the identity on first use
+				return info
 			}
+			before := stat()
 			call(t, work, bash("cat notes.txt", "a\n", 0)) // first call of the main agent writes
-			recorded, _ := os.Stat(stateFile(stateDir, work))
+			recorded := stat()
 			if os.SameFile(before, recorded) {
 				t.Fatal("new agent was not written")
 			}
 			call(t, work, bash("cat notes.txt", "a\n", 0))
-			again, _ := os.Stat(stateFile(stateDir, work))
-			if !os.SameFile(recorded, again) {
+			if !os.SameFile(recorded, stat()) {
 				t.Fatal("known agent caused another state write")
 			}
 		})
@@ -150,12 +154,17 @@ func TestUnreadableOrOlderStateKeepsResultsWhole(t *testing.T) {
 		t.Fatalf("shortened with unreadable state: %s", got)
 	}
 
-	// State that cannot be opened at all, so neither read nor written.
-	if err := os.Remove(path); err != nil {
-		t.Fatal(err)
+	// State that can be neither read nor moved aside, so nor written.
+	aside := path + ".corrupt"
+	for _, p := range []string{path, aside} {
+		if err := os.RemoveAll(p); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := os.Mkdir(path, 0700); err != nil {
-		t.Fatal(err)
+	for _, p := range []string{path, filepath.Join(aside, "taken")} {
+		if err := os.MkdirAll(p, 0700); err != nil {
+			t.Fatal(err)
+		}
 	}
 	call(t, work, bash("ls", "a\n", 0))
 	if got := call(t, work, tool("Grep", "dir", "")); got != "{}\n" {

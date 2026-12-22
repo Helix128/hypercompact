@@ -432,7 +432,12 @@ class HypercompUpdateTests(unittest.TestCase):
             self.assertEqual(no_tty.returncode, 1, no_tty.stderr)
             self.assertTrue((bin_dir / "hypercomp").exists())
 
-            ok = subprocess.run([launcher, "uninstall", "all"], input="y\n", capture_output=True, text=True, env=env)
+            # An answer counts only from a terminal; without one, --yes gives it.
+            piped = subprocess.run([launcher, "uninstall", "all"], input="y\n", capture_output=True, text=True, env=env)
+            self.assertNotEqual(piped.returncode, 0)
+            self.assertTrue((bin_dir / "hypercomp").exists())
+
+            ok = subprocess.run([launcher, "uninstall", "all", "--yes"], capture_output=True, text=True, env=env)
             self.assertEqual(ok.returncode, 0, ok.stderr)
             for name in ("hypercomp", "hc-hooks", "hc-proxy"):
                 self.assertFalse((bin_dir / name).exists(), name)
