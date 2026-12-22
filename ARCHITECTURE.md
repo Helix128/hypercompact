@@ -74,6 +74,22 @@ Domain packages import only other domain packages. Application packages import f
 
 ---
 
+## Hook surfaces and recovery details
+
+| Client | Events handled |
+| --- | --- |
+| Claude Code | `SessionStart`, `PreToolUse` (`Bash`), `PostToolUse`, `PostToolUseFailure`, `PreCompact`, `PostCompact` |
+| Codex CLI | `SessionStart`, `SubagentStart`, `PreToolUse`, `PreCompact`, `PostCompact` |
+| Antigravity | `SessionStart`, `PreToolUse` (`run_command`), `PostInvocation` (activity badge) |
+| OpenCode | tool `execute.after`, session `context`, session `compaction` |
+
+- Claude Code `PostToolUse` leaves a passing test suite literal when the command wrote to a separate stderr.
+- Hook sessions mint 12-hex recovery IDs. A lookup accepts any unique prefix of at least 8 hex digits, and older 32-hex IDs still verify.
+- `search --related` ranks original lines by distinct query terms and gives rarer terms more weight.
+- A relative `--evidence-workspace` resolves against the MCP server's working directory. `artifact_evidence` reads the hook store; relay artifacts are read through `hypercomp proxy`.
+
+---
+
 ## Claude Code PostToolUse
 
 The diagram follows a successful Bash result. Other recognized tools take the same projection path once their protocol-specific output has been extracted.
