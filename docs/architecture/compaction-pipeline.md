@@ -26,7 +26,7 @@ flowchart TD
 Each kind of output is risky to shorten in a different way:
 
 - Repeated build progress: identical contiguous progress lines fold to the first and last occurrence, and every diagnostic stays.
-- Successful persistent-effect commands (installs, builds, `git add`/`commit`; Claude Code `PostToolUse` only): one status line plus a recovery pointer, keeping diagnostic, exit-status and final summary lines. The effect is on disk and the original stays recoverable. If that view is not clearly smaller or fails `VerifyProtectedInvariants`, the regular fold applies.
+- Successful persistent-effect commands (installs, builds, `git add`/`commit`; all four clients, off in the experimental router): one status line plus a recovery pointer, keeping diagnostic, exit-status and final summary lines. The effect is on disk and the original stays recoverable. If that view is not clearly smaller or fails `VerifyProtectedInvariants`, the regular fold applies.
 - Exit status: compacted views of known non-zero exits include `exit=N`. Codes of 128 and above carry a partial-output warning. After native compaction, `SessionStart` can restore recent local references and non-zero exits.
 - Test reports: `codec/v1/passing-groups` groups identifiers in complete successful pytest and Vitest suites while preserving order, multiplicity and totals. Mixed or failed reports keep their existing failure-aware path. A later identical passing report can refer to prior evidence in the same session when the repeat cost estimate favors it.
 - Uniform structured data: `codec/v1/json-columns` preserves ordered keys, values and types for eligible homogeneous arrays. The experimental router also considers table/schema factoring (`codec/v1/table-schema`).

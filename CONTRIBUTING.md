@@ -26,6 +26,8 @@ python3 tests/hooks_smoke.py /tmp/hypercompact-bin/hypercomp
 python3 tests/codex_transport_smoke.py
 ```
 
+The Claude Code smoke test uses a local Messages API fixture with temporary configuration and credentials, and compares native, observe and compact output. The Codex proxy smoke test also covers replay, HTTP 429, cancellation and state guards. The hook smoke test covers command wrapping and the read-only sandbox fallback.
+
 For local hook measurements, run `python3 tests/hooks_bench.py /tmp/hypercompact-bin/hypercomp`. It feeds synthetic hook events, and both the benchmark and the hook smoke test exercise the Antigravity adapter through local fixtures.
 
 ---
@@ -37,6 +39,26 @@ Every compactor must keep the original output recoverable. Recovery recomputes t
 - Add or update focused tests in the package that owns the logic, including unchanged and ineligible inputs.
 - Keep the existing eligibility gates.
 - Keep the fail-open behavior of `hypercomp exec`.
+
+---
+
+## Proposed relay release gates
+
+These are proposed criteria. No results have been measured against them. The [evaluation protocol](docs/benchmarks/evaluation.md) covers how to run comparisons.
+
+The plan starts with 24 reproducible tasks in six groups (logs, structured data, code search, tools and skills, long sessions, controls with no eligible content), with at least one held-out task per group, three runs per pair, separate cold and warm caches, and fixed model, effort, permissions and budget.
+
+| Gate | Proposed criterion |
+| --- | --- |
+| Protocol | All fixtures pass, including live tools, interruption and supported resumption. |
+| Evidence | Every transformed original is recoverable and exact, and critical diagnostics are preserved. |
+| Quality | No critical regressions or confirmed new holdout failures; publish paired task success and uncertainty. |
+| Savings | At least 10% median total-token reduction in eligible tasks and at most 2% median regression in controls. |
+| Latency | p95 replay overhead at most 25 ms for the gateway and 75 ms for hooks; at most 5% median slowdown on live tasks. |
+| Isolation | No cross-session access, untrusted requests, repeated upstream attempts, exposed keys or sandbox changes. |
+| Caveman | Claim improvement only in a matched client, version, mode and corpus, and report the effect of combining them. |
+
+Still to verify before release: error, streaming and cancellation paths with a live first-party API; boundaries, encoding, concurrent calls and malformed content; and real CLI behavior on errors, reconnects, native compaction, permissions and rollback. Linux x86-64 and WSL2 are the initial targets.
 
 ---
 
