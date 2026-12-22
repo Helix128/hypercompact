@@ -197,6 +197,31 @@ func TestLegacyHcHooksDetectionAndReplacement(t *testing.T) {
 	}
 }
 
+func TestReinstallReplacesTheWebMatcher(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	cfg := filepath.Join(home, ".claude", "settings.json")
+	if err := os.MkdirAll(filepath.Dir(cfg), 0700); err != nil {
+		t.Fatal(err)
+	}
+	old := `{"hooks":{"PostToolUse":[{"matcher":"Bash|Grep|Glob|WebFetch|WebSearch|mcp__.*","hooks":[{"type":"command","command":"/old/bin/hypercomp handle claude --mode compact"}]}]}}`
+	if err := os.WriteFile(cfg, []byte(old), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Install("claude", "user", ".", "compact", "/usr/local/bin/hypercomp"); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := string(b); strings.Contains(s, "Web") || strings.Contains(s, "/old/bin") || !strings.Contains(s, `"Bash|Grep|Glob|mcp__.*"`) {
+		t.Fatalf("old matcher not replaced: %s", s)
+	}
+}
+
 func TestConfigRewritePreservesBigIntsAndSymlink(t *testing.T) {
 	dir := t.TempDir()
 	real := filepath.Join(dir, "real.json")

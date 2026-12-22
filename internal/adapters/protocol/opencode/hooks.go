@@ -156,8 +156,6 @@ func handleOther(root, sid, mode string, router bool, semantic app.SemanticProje
 	switch {
 	case ev.Tool == "grep" || ev.Tool == "glob":
 		kind = "search"
-	case ev.Tool == "webfetch" || ev.Tool == "websearch":
-		kind = "web"
 	case ev.MCP:
 		kind = "mcp"
 	default:

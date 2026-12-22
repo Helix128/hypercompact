@@ -258,6 +258,12 @@ func TestExpandedEventsAcrossClaudeCodexAndAgy(t *testing.T) {
 		mcpPayload.WriteString("    {\"id\": " + string(rune('0'+(i%10))) + ", \"name\": \"row_long_name_value\"}" + comma + "\n")
 	}
 	mcpPayload.WriteString("  ]\n}\n")
+	// MCP results are shortened only once the agent has run a shell command.
+	shellIn, _ := json.Marshal(map[string]any{"hook_event_name": "PostToolUseFailure", "tool_name": "Bash", "tool_use_id": "call_sh_1", "session_id": "cl_1", "cwd": work})
+	out.Reset()
+	if err := claude.Handle("/usr/local/bin/hc-hooks", "compact", bytes.NewReader(shellIn), &out); err != nil {
+		t.Fatal(err)
+	}
 	mcpIn, _ := json.Marshal(map[string]any{
 		"hook_event_name": "PostToolUse",
 		"tool_name":       "mcp__demo__list",

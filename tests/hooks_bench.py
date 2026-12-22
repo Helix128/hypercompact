@@ -328,6 +328,24 @@ def run_shell_case(exe_cmd, agent: str, cmd: str, original: str, expected_rc: in
 
 
 def run_claude_tool_case(exe_cmd, tool_name: str, original: str, work: Path, env: dict):
+    # Grep, Glob and MCP results are shortened only for an agent that has run Bash.
+    subprocess.run(
+        exe_cmd + ["handle", "claude", "--mode", "compact"],
+        input=json.dumps({
+            "hook_event_name": "PostToolUse",
+            "tool_name": "Bash",
+            "tool_use_id": "toolu_shell",
+            "session_id": "bench_claude_session",
+            "cwd": str(work),
+            "tool_input": {"command": "true"},
+            "tool_response": {"stdout": "", "stderr": "", "exitCode": 0, "interrupted": False},
+        }),
+        cwd=work,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
     t0 = time.perf_counter()
     if tool_name.startswith("mcp__"):
         tool_resp = [{"type": "text", "text": original}]
@@ -387,7 +405,7 @@ def main():
     claude_tool_cases = [
         ("mcp-json", "mcp__github__list_issues", True),
         ("grep-hits", "Grep", True),
-        ("web-boilerplate", "WebFetch", True),
+        ("web-boilerplate", "WebFetch", False),
     ]
 
     results = []
@@ -445,9 +463,11 @@ def main():
             if expect_compacted:
                 assert after_b < before_b, f"expected compaction for {case_name}/claude: {before_b}->{after_b}"
                 assert recovered is True
+            else:
+                assert after_b == before_b, f"{case_name}/claude unexpectedly changed: {before_b}->{after_b}"
             results.append({
                 "case": case_name,
-                "kind": "claude_tool",
+                "kind": "claude_tool" if expect_compacted else "control",
                 "agent": "claude",
                 "before_bytes": before_b,
                 "after_bytes": after_b,

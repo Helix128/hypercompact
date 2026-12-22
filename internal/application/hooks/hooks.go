@@ -201,6 +201,12 @@ type FailureLog interface {
 	Failures() ([]session.Failure, error)
 }
 
+// ShellLog is an optional Handle capability that remembers which agents have a shell.
+type ShellLog interface {
+	HasShell(agent string) bool
+	RecordShell(agent string) error
+}
+
 // RecordFailure stores one non-zero exit; it is best-effort and never blocks a hook.
 func RecordFailure(open Open, exit int) {
 	if exit == 0 {

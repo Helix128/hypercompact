@@ -168,3 +168,26 @@ func TestSessionTextIsConstantAcrossSessions(t *testing.T) {
 		t.Fatalf("missing shell-less recovery hint: %s", a)
 	}
 }
+
+func TestWebResultsStayWholeAndSearchNeedsNoShell(t *testing.T) {
+	work := setup(t)
+	var b strings.Builder
+	for i := range 200 {
+		fmt.Fprintf(&b, "internal/very/long/package/path/sub_%d/file_%03d.go\n", i%6, i)
+	}
+	event := func(tool string) map[string]any {
+		return map[string]any{
+			"hook_event_name": "PostToolUse", "tool_name": tool, "tool_use_id": "id_" + tool,
+			"tool_response": map[string]any{"content": []any{map[string]any{"type": "text", "text": b.String()}}},
+		}
+	}
+	// An older installed plugin still sends web results to the hook.
+	for _, tool := range []string{"webfetch", "websearch"} {
+		if resp := call(t, work, event(tool)); len(resp) != 0 {
+			t.Fatalf("%s was changed: %v", tool, resp)
+		}
+	}
+	if len(parts(t, call(t, work, event("grep")))) != 1 {
+		t.Fatal("search result not shortened without a shell call")
+	}
+}

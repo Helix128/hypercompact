@@ -112,7 +112,7 @@ func TestStructuredSearchWebAndRecentRefs(t *testing.T) {
 
 	// Web boilerplate
 	webOut := strings.Repeat("Navigation Menu\n\n\n\n\n\n\n\n", 250) + strings.Repeat("Footer Link\n", 100) + "Actual article body\n"
-	viewWeb, err := s.ProjectWeb("web_1", webOut)
+	viewWeb, err := s.ProjectKind("web_1", "web", webOut)
 	if err != nil {
 		t.Fatal(err)
 	}
