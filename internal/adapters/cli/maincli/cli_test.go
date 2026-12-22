@@ -82,12 +82,8 @@ func TestInstallAndUninstallRouting(t *testing.T) {
 }
 
 func TestUninstallAllPromptAndLegacyCleanup(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	t.Setenv("CODEX_HOME", "")
-	t.Setenv("CLAUDE_CONFIG_DIR", "")
-
+	newSandbox(t)
+	asTerminal(t)
 	binDir := t.TempDir()
 	fakeExe := filepath.Join(binDir, release.ExecutableName())
 	for _, name := range []string{release.ExecutableName(), "hc-hooks", "hc-proxy", "hc-claude"} {

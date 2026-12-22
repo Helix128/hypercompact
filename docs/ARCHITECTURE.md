@@ -25,6 +25,8 @@ Go 1.24 (run through `mise x go@1.24.13 -- go`), stdlib only plus existing deps,
 
 Session store (`storage/fs`) holds verified originals keyed by short ID plus per-session state and statistics. Folded views are deterministic functions of the original and a versioned codec (`codec/v1/*`). A `codec/v2` must read v1 originals and never invalidate existing store entries.
 
+Full uninstall removes every client setup (one failure does not stop the others, but keeps the program), then the program, and only then, with `--purge`, the stored sessions. Purge deletes by the file names the session store writes, in the hooks and relay state folders, never through a link; folders named by `HC_HOOKS_STATE_DIR` or `HC_CODEX_STATE_DIR` stay.
+
 ## API/CLI Contracts
 
 - `hypercomp` subcommands: hooks, proxy, install, uninstall, update, status, doctor, show, search, around, facts, stats, sessions, handle, exec, skills, claude, codex, agy, opencode, version. The MCP server `hypercompact-skills` exposes `skill_search` and `skill_open`, and `artifact_evidence` when started with `--evidence-workspace` (`internal/adapters/protocol/mcp/server.go:202-203`). Behavior and flags stay backward compatible unless a task explicitly records a breaking change in the README.

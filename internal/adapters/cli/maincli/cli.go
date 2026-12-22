@@ -25,8 +25,10 @@ const help = `Usage: hypercomp <command> [options] [--] [arguments]
 
   install    Interactive TUI to install hooks, MCP, and skill (or pass claude|codex|agy|opencode|all).
   uninstall  Remove hooks, MCP, and skill from a client (claude|codex|agy|opencode).
-             With no target or 'all' it asks for confirmation (-y/--yes to skip) and
-             also deletes the hypercomp binary.
+             With no target or 'all' it removes them for Claude Code, Codex CLI,
+             Antigravity, and OpenCode and deletes the hypercomp binary, after a
+             question (-y/--yes to skip). Stored outputs and statistics are kept
+             unless you add --purge.
   status     Show hook installation status and paths.
   doctor     Inspect installed clients, hooks, and state directory.
   show       Recover exact original output for a compacted reference ID.
@@ -67,6 +69,7 @@ var (
 	execCommand = exec.CommandContext
 	lookPath    = exec.LookPath
 	executable  = os.Executable
+	interactive = isTTY
 )
 
 // Run dispatches all hypercomp CLI commands.

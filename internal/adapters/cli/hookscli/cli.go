@@ -32,6 +32,9 @@ Usage:
   hypercomp status [--scope user|project] [--dir PATH] [--json]
   hypercomp install [claude|codex|agy|opencode|all] [--scope user|project] [--dir PATH] [--mode observe|compact] [--skill] [--tui]
   hypercomp uninstall <claude|codex|agy|opencode|all> [--scope user|project] [--dir PATH]
+      Removes the setup of one client, or of Claude Code, Codex CLI, Antigravity, and OpenCode.
+  hypercomp uninstall [all] [-y|--yes] [--purge]
+      Also deletes hypercomp. Stored outputs and statistics are kept unless you add --purge.
   hypercomp doctor [--json]
   hypercomp show <REF_ID> [--lines FIRST:LAST] [--session ID] [--agent claude|codex|agy|opencode] [--dir PATH]
   hypercomp search <REF_ID> [--dir PATH] [--regex|--related] [--kind diagnostics|paths|symbols] [--limit N] [--after LINE] [--] [QUERY]
@@ -230,6 +233,8 @@ func installCmd(args []string, out io.Writer) error {
 	return nil
 }
 
+var clientNames = map[string]string{"claude": "Claude Code", "codex": "Codex CLI", "agy": "Antigravity", "opencode": "OpenCode"}
+
 func uninstallCmd(args []string, out io.Writer) error {
 	target, flagArgs := parseTargetAndFlags(args)
 	if target == "" {
@@ -245,15 +250,19 @@ func uninstallCmd(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	// One client that cannot be removed does not stop the others.
+	var failed bool
 	for _, a := range targets {
 		path, err := installer.Uninstall(a, *scope, *dir)
-		if err != nil {
-			return err
-		}
-		if err := installer.UninstallSkill(a, *scope, *dir); err != nil {
-			return err
+		if err = errors.Join(err, installer.UninstallSkill(a, *scope, *dir)); err != nil {
+			failed = true
+			fmt.Fprintf(out, "Could not remove the %s setup: %v\n", clientNames[a], err)
+			continue
 		}
 		fmt.Fprintf(out, "uninstalled %s (%s): %s\n", a, *scope, path)
+	}
+	if failed {
+		return &runner.ExitError{Code: 1}
 	}
 	return nil
 }

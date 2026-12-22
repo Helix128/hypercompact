@@ -46,6 +46,9 @@ func (e *ExitError) Error() string {
 	return fmt.Sprintf("exit status %d", e.Code)
 }
 
+// StateRoot is where the relay stores its sessions.
+func StateRoot() (string, error) { return stateRoot() }
+
 func stateRoot() (string, error) {
 	if root := os.Getenv("HC_CODEX_STATE_DIR"); root != "" {
 		if !filepath.IsAbs(root) {
