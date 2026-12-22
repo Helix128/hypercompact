@@ -334,3 +334,113 @@ func TestCodexKeysInOurTableAreEdits(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+func TestCodexByteOrderMarkSurvivesARoundTrip(t *testing.T) {
+	for _, text := range []string{"", "\n", "# c\n", "a = 1\n", "[t]\nb = 2\n", "a = 1\n\n\n[t]\nb = 2"} {
+		for _, eol := range []string{"\n", "\r\n"} {
+			h := newHome(t)
+			path := filepath.Join(h.codex, "config.toml")
+			before := bom + strings.ReplaceAll(text, "\n", eol)
+			put(t, path, before)
+			install(t, "codex")
+			uninstall(t, "codex")
+			if got := read(t, path); got != before {
+				t.Errorf("%q came back as %q", before, got)
+			}
+		}
+	}
+	// The user deletes everything before our table; the mark stays.
+	for _, before := range []string{bom + "a = 1\n", bom, ""} {
+		h := newHome(t)
+		path := filepath.Join(h.codex, "config.toml")
+		if before != "" {
+			put(t, path, before)
+		}
+		install(t, "codex")
+		text := read(t, path)
+		put(t, path, bom+text[strings.Index(text, codexMCPBeginTag):])
+		uninstall(t, "codex")
+		if before == "" {
+			// We created the file and nothing else is in it.
+			if !missing(path) {
+				t.Errorf("created file left: %q", read(t, path))
+			}
+		} else if got := read(t, path); got != bom {
+			t.Errorf("%q came back as %q", before, got)
+		}
+	}
+}
+
+// What the user had under our name before setup is kept and named.
+func TestEntriesUnderOurNameAreNotLost(t *testing.T) {
+	toml, js := filepath.Join(".codex", "config.toml"), `{"mcpServers": {"hypercompact-skills": {"env": {"A": "1"}}}}`+"\n"
+	for name, c := range map[string]struct{ agent, file, text string }{
+		"subtable":        {"codex", toml, "[mcp_servers.hypercompact-skills.env]\nA = \"1\"\n"},
+		"dotted":          {"codex", toml, "mcp_servers.hypercompact-skills.env.A = \"1\"\n"},
+		"inline":          {"codex", toml, "mcp_servers.hypercompact-skills = { env = { A = \"1\" } }\n"},
+		"array of tables": {"codex", toml, "[[mcp_servers.hypercompact-skills]]\nA = \"1\"\n"},
+		"nested array":    {"codex", toml, "[[mcp_servers.hypercompact-skills.x]]\nA = \"1\"\n"},
+		"claude":          {"claude", ".claude.json", js},
+		"gemini":          {"agy", filepath.Join(".gemini", "settings.json"), js},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHome(t)
+			path := filepath.Join(h.home, c.file)
+			put(t, path, c.text)
+			install(t, c.agent)
+			if got := read(t, path); got != c.text {
+				t.Fatalf("install: %q", got)
+			}
+			if c.agent != "agy" && !strings.Contains(strings.Join(Notes(c.agent, "user", "."), "\n"), path) {
+				t.Fatalf("not named: %v", Notes(c.agent, "user", "."))
+			}
+			uninstall(t, c.agent)
+			if got := read(t, path); got != c.text {
+				t.Fatalf("uninstall: %q", got)
+			}
+		})
+	}
+}
+
+// A URL is not a comment, also when the closing brace shares its line.
+func TestURLsAndBracesOnOneLineSurviveARoundTrip(t *testing.T) {
+	for _, text := range []string{
+		"{\"u\": \"http://x/#a\"}\n",
+		"{\n  \"u\": \"http://x/#a\"}\n",
+		"{\n  \"u\": \"/* http://x\"}",
+		"{\r\n  \"env\": {\r\n    \"U\": \"https://x//y\"}}\r\n",
+		"{\n  \"hooks\": {\n    \"PreToolUse\": [\n      {\"matcher\": \"Read\", \"hooks\": [{\"type\": \"command\", \"command\": \"curl http://x\"}]}]}}\n",
+		"{\n  \"mcpServers\": {\n    \"other\": {\"url\": \"http://x\"}}}\n",
+	} {
+		h := newHome(t)
+		files := []string{filepath.Join(h.claude, "settings.json"), filepath.Join(h.home, ".claude.json"),
+			filepath.Join(h.codex, "hooks.json"), filepath.Join(h.home, ".gemini", "settings.json")}
+		for _, path := range files {
+			put(t, path, text)
+		}
+		install(t, "claude", "codex", "agy")
+		uninstall(t, "claude", "codex", "agy")
+		for _, path := range files {
+			if got := read(t, path); got != text {
+				t.Errorf("%s: %q came back as %q", path, text, got)
+			}
+		}
+	}
+}
+
+func TestEntryStartsAProgramHoweverItIsQuoted(t *testing.T) {
+	const program = "/opt/my tools/hypercomp"
+	for command, want := range map[string]bool{
+		program:                                  true,
+		"'" + program + "' handle claude":        true,
+		`"` + program + `" handle claude`:        true,
+		"& '" + program + "' handle claude":      true,
+		program + "-wrapper handle claude":       false,
+		"env X=1 '" + program + "' handle codex": false,
+		"/opt/wrapper '" + program + "'":         false,
+	} {
+		if got := (Entry{commands: []string{command}}).Starts(program); got != want {
+			t.Errorf("%q: %v", command, got)
+		}
+	}
+}

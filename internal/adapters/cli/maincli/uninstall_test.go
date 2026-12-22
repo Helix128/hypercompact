@@ -3,6 +3,7 @@ package maincli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -426,7 +427,8 @@ func TestUninstallSaysAnEditedHookWillFailOnlyWhenTheProgramGoes(t *testing.T) {
 		s := newSandbox(t)
 		settings := filepath.Join(s.home, ".claude", "settings.json")
 		writeFile(t, settings)
-		if err := os.WriteFile(settings, []byte(`{"hooks":{"PreToolUse":[{"matcher":"Read","hooks":[{"type":"command","command":"/x/hypercomp handle claude"}]}]}}`), 0o600); err != nil {
+		command, _ := json.Marshal(s.exe + " handle claude")
+		if err := os.WriteFile(settings, []byte(`{"hooks":{"PreToolUse":[{"matcher":"Read","hooks":[{"type":"command","command":`+string(command)+`}]}]}}`), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		out, code, err := uninstall("", c.args...)
@@ -436,5 +438,42 @@ func TestUninstallSaysAnEditedHookWillFailOnlyWhenTheProgramGoes(t *testing.T) {
 		if !strings.Contains(out, "it was edited") || strings.Contains(out, "will fail until you remove it, because hypercomp is gone") != c.gone || exists(s.exe) == c.gone {
 			t.Errorf("%v:\n%s", c.args, out)
 		}
+	}
+}
+
+func TestUninstallClaimsFailureOnlyForEntriesThatStartTheProgram(t *testing.T) {
+	const claim = "will fail until you remove it, because hypercomp is gone"
+	for name, c := range map[string]struct {
+		command func(exe string) string
+		claimed bool
+	}{
+		"the program":    {func(exe string) string { return exe }, true},
+		"bare name":      {func(string) string { return "hypercomp" }, true},
+		"own server":     {func(string) string { return "/opt/my-own-server" }, false},
+		"wrapper":        {func(exe string) string { return exe + "-wrapper" }, false},
+		"other location": {func(string) string { return "/x/hypercomp" }, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for agent, file := range map[string]string{"codex": filepath.Join(".codex", "config.toml"), "claude": ".claude.json"} {
+				s := newSandbox(t)
+				command, _ := json.Marshal(c.command(s.exe))
+				text := `{"mcpServers": {"hypercompact-skills": {"command": ` + string(command) + `, "args": ["serve"]}}}`
+				if agent == "codex" {
+					text = "[mcp_servers.hypercompact-skills]\ncommand = " + string(command) + "\nargs = [\"serve\"]\n"
+				}
+				path := filepath.Join(s.home, file)
+				writeFile(t, path)
+				if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				out, code, err := uninstall("", "--yes")
+				if code != 0 {
+					t.Fatalf("%s: %v\n%s", agent, err, out)
+				}
+				if !strings.Contains(out, path+": it was edited") || strings.Contains(out, claim) != c.claimed {
+					t.Errorf("%s:\n%s", agent, out)
+				}
+			}
+		})
 	}
 }

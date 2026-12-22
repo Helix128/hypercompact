@@ -14,10 +14,12 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
 
+	"hypercompact/internal/domain/policy"
 	"hypercompact/skills"
 )
 
@@ -333,31 +335,74 @@ func removeClaudePlugin() error {
 	return nil
 }
 
-// EditedEntries names the hooks and server of ours that the user edited, which
-// no install or uninstall touches.
-func EditedEntries(agent, scope, projectDir string) []string {
-	var entries []string
+// Entry is a hook or server of ours that the user edited, which no install or
+// uninstall touches.
+type Entry struct {
+	Name     string
+	commands []string
+}
+
+// Starts reports whether one of the entry's commands runs program, which may be
+// quoted the way a hook's shell reads it.
+func (e Entry) Starts(program string) bool {
+	native := func(s string) string {
+		if runtime.GOOS == "windows" {
+			return strings.ToLower(filepath.FromSlash(s))
+		}
+		return s
+	}
+	forms := []string{program, policy.ShellQuote(program), policy.ShellQuotePowerShell(program), `"` + program + `"`}
+	for _, command := range e.commands {
+		command = native(strings.TrimPrefix(command, "& "))
+		for _, form := range forms {
+			if form = native(form); command == form || strings.HasPrefix(command, form+" ") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// EditedEntries lists the edited hooks and server of an agent.
+func EditedEntries(agent, scope, projectDir string) []Entry {
+	var entries []Entry
 	settings, err := configPath(agent, scope, projectDir)
 	if err != nil || agent != "claude" && agent != "codex" {
 		return nil
 	}
 	hooks, _ := readJSONMap(settings)
 	for _, ev := range editedEvents(hooks, "handle "+agent) {
-		entries = append(entries, fmt.Sprintf("the hook under hooks.%s in %s", ev, settings))
+		e := Entry{Name: fmt.Sprintf("the hook under hooks.%s in %s", ev, settings)}
+		events, _ := hooks["hooks"].(map[string]any)
+		groups, _ := events[ev].([]any)
+		for _, g := range groups {
+			gm, _ := g.(map[string]any)
+			list, _ := gm["hooks"].([]any)
+			for _, h := range list {
+				hm, _ := h.(map[string]any)
+				command, _ := hm["command"].(string)
+				e.commands = append(e.commands, command)
+			}
+		}
+		entries = append(entries, e)
 	}
 	mcp, err := mcpConfigPath(agent, scope, projectDir)
 	if err != nil {
 		return entries
 	}
+	var server any
 	edited := false
 	if agent == "codex" {
-		edited = editedCodexServer(mcp)
+		server, edited = editedCodexServer(mcp)
 	} else {
-		servers, _ := readJSONMap(mcp)
-		edited = editedServer(servers)
+		m, _ := readJSONMap(mcp)
+		servers, _ := m["mcpServers"].(map[string]any)
+		server, edited = servers[skillsMCPName], editedServer(m)
 	}
 	if edited {
-		entries = append(entries, fmt.Sprintf("the server %s in %s", skillsMCPName, mcp))
+		table, _ := server.(map[string]any)
+		command, _ := table["command"].(string)
+		entries = append(entries, Entry{fmt.Sprintf("the server %s in %s", skillsMCPName, mcp), []string{command}})
 	}
 	return entries
 }
@@ -370,7 +415,7 @@ func Notes(agent, scope, projectDir string) []string {
 		return nil
 	}
 	for _, entry := range EditedEntries(agent, scope, projectDir) {
-		notes = append(notes, "kept "+entry+": it was edited")
+		notes = append(notes, "kept "+entry.Name+": it was edited")
 	}
 	if agent != "claude" || scope != "user" {
 		return notes

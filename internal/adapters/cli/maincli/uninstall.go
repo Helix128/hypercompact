@@ -113,7 +113,10 @@ func uninstallCmd(ctx context.Context, args []string, in io.Reader, out, errOut 
 	fmt.Fprintf(out, "Removed hypercomp from %s\n", binDir)
 	for _, agent := range policy.Agents {
 		for _, entry := range installer.EditedEntries(agent, *scope, *dir) {
-			fmt.Fprintf(out, "%s: %s will fail until you remove it, because hypercomp is gone.\n", agent, entry)
+			// Others were named as kept and still work.
+			if startsRemoved(entry, selfBin) {
+				fmt.Fprintf(out, "%s: %s will fail until you remove it, because hypercomp is gone.\n", agent, entry.Name)
+			}
 		}
 	}
 
@@ -194,4 +197,17 @@ func (d dataDirs) purge() (left []string, err error) {
 		}
 	}
 	return left, nil
+}
+
+// startsRemoved reports whether entry runs one of the programs removeBinaries
+// deletes, named by its path or found on PATH.
+func startsRemoved(entry installer.Entry, selfBin string) bool {
+	for _, name := range []string{filepath.Base(selfBin), "hypercomp", "hc-hooks", "hc-proxy", "hc-claude"} {
+		for _, file := range []string{name, name + ".exe"} {
+			if entry.Starts(file) || entry.Starts(filepath.Join(filepath.Dir(selfBin), file)) {
+				return true
+			}
+		}
+	}
+	return false
 }

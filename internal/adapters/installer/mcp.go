@@ -307,7 +307,8 @@ func removeCodexTOMLMCP(path string) error {
 			if atEnd && r.found && len(r.text) > 0 && out == string(r.text)+lineEnding(string(orig)) {
 				out = string(r.text)
 			}
-			return []byte(out), r.absent && out == "", nil
+			// A file we created goes when nothing but a byte order mark is left.
+			return []byte(out), r.absent && strings.TrimPrefix(out, bom) == "", nil
 		},
 		check:    checkTOML,
 		ours:     hasTOMLBlock,
@@ -371,18 +372,18 @@ func releaseTable(v any, lines []tomlLine) bool {
 	return releaseServer(own)
 }
 
-func editedCodexServer(path string) bool {
+func editedCodexServer(path string) (any, bool) {
 	b, _, err := readFile(path)
 	if err != nil {
-		return false
+		return nil, false
 	}
 	lines, err := tomlLines(string(b))
 	if err != nil {
-		return false
+		return nil, false
 	}
 	m, err := decodeTOML(b)
 	server, found := codexServer(m)
-	return err == nil && found && !releaseTable(server, lines)
+	return server, err == nil && found && !releaseTable(server, lines)
 }
 
 // inlineServers reports mcp_servers defined as a value of the root table. TOML
@@ -455,12 +456,9 @@ func joinTOML(lines []tomlLine) string {
 	return b.String()
 }
 
-// trimTOML is a line without its indent, ending and byte order mark.
-func trimTOML(line string) string { return strings.TrimSpace(strings.TrimPrefix(line, bom)) }
-
 // isOurHeader reports a header of our table, whoever wrote it.
 func isOurHeader(l tomlLine) bool {
-	return !l.inString && strings.HasPrefix(trimTOML(l.text), "[mcp_servers."+skillsMCPName+"]")
+	return !l.inString && strings.HasPrefix(strings.TrimSpace(l.text), "[mcp_servers."+skillsMCPName+"]")
 }
 
 // scanTOML reads one line that starts inside the multi-line string opened by
@@ -508,6 +506,10 @@ func tomlLines(s string) ([]tomlLine, error) {
 	var lines []tomlLine
 	var brackets []int // left open by each line
 	open := ""
+	// A byte order mark is a line of its own, so that removing ours keeps it.
+	if rest, ok := strings.CutPrefix(s, bom); ok {
+		s, lines, brackets = rest, []tomlLine{{text: bom}}, []int{0}
+	}
 	for _, text := range strings.SplitAfter(s, "\n") {
 		if text == "" {
 			continue
@@ -523,7 +525,7 @@ func tomlLines(s string) ([]tomlLine, error) {
 	}
 	inTable, depth := false, 0
 	for i, l := range lines {
-		line := trimTOML(l.text)
+		line := strings.TrimSpace(l.text)
 		if !l.inString {
 			switch {
 			case line == codexMCPBeginTag || line == codexMCPEndTag:
