@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 )
 
@@ -12,6 +14,8 @@ const (
 	skillsMCPName    = "hypercompact-skills"
 	codexMCPBeginTag = "# BEGIN hypercompact-skills MCP"
 	codexMCPEndTag   = "# END hypercompact-skills MCP"
+	// noHooks is a command marker that matches nothing: only the server is ours.
+	noHooks = "no hooks"
 )
 
 func mcpConfigPath(agent, scope, projectDir string) (string, error) {
@@ -63,7 +67,8 @@ func installMCP(agent, scope, projectDir, selfBin string) error {
 	case "claude":
 		return upsertJSONMCP(path, selfBin)
 	case "agy":
-		if err := upsertJSONMCP(path, selfBin); err != nil {
+		// The plugin folder is ours, so its file is written whole.
+		if err := writeAtomicJSON(path, map[string]any{"mcpServers": map[string]any{skillsMCPName: mcpServer(selfBin)}}); err != nil {
 			return err
 		}
 		if scope == "user" {
@@ -145,38 +150,34 @@ func isMCPInstalled(agent, scope, projectDir string) bool {
 	return false
 }
 
+func mcpServer(selfBin string) map[string]any {
+	return map[string]any{"type": "stdio", "command": selfBin, "args": []any{"skills", "mcp"}}
+}
+
 func upsertJSONMCP(path, selfBin string) error {
-	return modifyJSON(path, func(rootDoc map[string]any) error {
-		servers, ok := rootDoc["mcpServers"].(map[string]any)
-		if !ok || servers == nil {
-			servers = map[string]any{}
+	want := mcpServer(selfBin)
+	return insertJSON(path, noHooks, "", func(b []byte, doc *node, m map[string]any) ([]byte, error) {
+		v, has := m["mcpServers"]
+		servers, ok := v.(map[string]any)
+		if has && !ok {
+			return nil, errors.New(`"mcpServers" is not an object`)
 		}
-		servers[skillsMCPName] = map[string]any{
-			"type":    "stdio",
-			"command": selfBin,
-			"args":    []string{"skills", "mcp"},
+		// One that the user edited stays.
+		if editedServer(m) || reflect.DeepEqual(servers[skillsMCPName], any(want)) {
+			return b, nil
 		}
-		rootDoc["mcpServers"] = servers
-		return nil
+		n := doc.lookup("mcpServers")
+		switch {
+		case n == nil:
+			return appendItem(b, nil, doc, "mcpServers", map[string]any{skillsMCPName: want}), nil
+		case n.member(skillsMCPName) < 0:
+			return appendItem(b, doc, n, skillsMCPName, want), nil
+		}
+		return replaceValue(b, n.lookup(skillsMCPName), want), nil
 	})
 }
 
-func removeJSONMCP(path string) error {
-	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	return modifyJSON(path, func(rootDoc map[string]any) error {
-		servers, ok := rootDoc["mcpServers"].(map[string]any)
-		if _, exists := servers[skillsMCPName]; !ok || !exists {
-			return errNoChange
-		}
-		delete(servers, skillsMCPName)
-		if len(servers) == 0 {
-			delete(rootDoc, "mcpServers")
-		}
-		return nil
-	})
-}
+func removeJSONMCP(path string) error { return cleanJSON(path, noHooks) }
 
 func hasJSONMCP(path string) bool {
 	rootDoc, err := readJSONMap(path)
@@ -192,15 +193,6 @@ func hasJSONMCP(path string) bool {
 }
 
 func upsertCodexTOMLMCP(path, selfBin string) error {
-	var existing string
-	eol := "\n"
-	if b, err := os.ReadFile(path); err == nil {
-		existing = stripTOMLBlock(string(b))
-		eol = lineEnding(string(b))
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-
 	for _, r := range selfBin {
 		if r < 0x20 || r == 0x7f {
 			return fmt.Errorf("binary path contains a control character: %q", selfBin)
@@ -208,66 +200,141 @@ func upsertCodexTOMLMCP(path, selfBin string) error {
 	}
 	escaped := strings.ReplaceAll(selfBin, `\`, `\\`)
 	escaped = strings.ReplaceAll(escaped, `"`, `\"`)
-	block := fmt.Sprintf("%s\n[mcp_servers.%s]\ncommand = \"%s\"\nargs = [\"skills\", \"mcp\"]\n%s\n",
-		codexMCPBeginTag, skillsMCPName, escaped, codexMCPEndTag)
-	block = strings.ReplaceAll(block, "\n", eol)
-
-	trimmed := strings.TrimRight(existing, "\r\n")
-	var content string
-	if trimmed == "" {
-		content = block
-	} else {
-		content = trimmed + eol + eol + block
-	}
-	return writeAtomicText(path, content)
+	command := fmt.Sprintf("command = \"%s\"", escaped)
+	return editShared(path, change{
+		edit: func(orig []byte, _ bool, _ record) ([]byte, bool, error) {
+			s := string(orig)
+			eol := lineEnding(s)
+			lines := tomlLines(s)
+			table := false
+			for i, l := range lines {
+				table = table || l.kind == tomlOurs
+				if l.kind == tomlOurs && strings.HasPrefix(strings.TrimSpace(l.text), "command") {
+					if strings.TrimSpace(l.text) != command {
+						lines[i].text = command + eol
+					}
+					return []byte(joinTOML(lines)), false, nil
+				}
+			}
+			if table || strings.Contains(s, "[mcp_servers."+skillsMCPName+"]") {
+				return nil, false, fmt.Errorf("it has a [mcp_servers.%s] that Hypercompact did not write", skillsMCPName)
+			}
+			// Markers left without a table go before the new block.
+			s = joinTOML(slices.DeleteFunc(lines, func(l tomlLine) bool { return l.kind == tomlMarker }))
+			switch {
+			case s == "":
+			case strings.HasSuffix(s, "\n"):
+				s += eol
+			default:
+				s += eol + eol
+			}
+			block := fmt.Sprintf("%s\n[mcp_servers.%s]\n%s\nargs = [\"skills\", \"mcp\"]\n%s\n",
+				codexMCPBeginTag, skillsMCPName, command, codexMCPEndTag)
+			return []byte(s + strings.ReplaceAll(block, "\n", eol)), false, nil
+		},
+		check: checkTOML,
+		ours:  hasTOMLBlock,
+	})
 }
 
 func removeCodexTOMLMCP(path string) error {
-	b, err := os.ReadFile(path)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		return err
-	}
-	orig := string(b)
-	cleaned := stripTOMLBlock(orig)
-	if cleaned == orig {
-		return nil
-	}
-	return writeAtomicText(path, cleaned)
-}
-
-// stripTOMLBlock removes Hypercompact's block and leaves every other line as it
-// is. Text without the block comes back unchanged.
-func stripTOMLBlock(s string) string {
-	if !strings.Contains(s, codexMCPBeginTag) {
-		return s
-	}
-	lines := strings.Split(s, "\n")
-	var out []string
-	inBlock := false
-	for _, ln := range lines {
-		trimmed := strings.TrimSpace(ln)
-		if trimmed == codexMCPBeginTag {
-			inBlock = true
-			continue
-		}
-		if inBlock {
-			if trimmed == codexMCPEndTag {
-				inBlock = false
+	return editShared(path, change{
+		edit: func(orig []byte, existed bool, r record) ([]byte, bool, error) {
+			if !existed {
+				return nil, true, nil
 			}
-			continue
-		}
-		out = append(out, ln)
-	}
-	res := strings.TrimRight(strings.Join(out, "\n"), "\r\n")
-	if res != "" {
-		res += lineEnding(s)
-	}
-	return res
+			var kept []tomlLine
+			removed, atEnd := false, false
+			for _, l := range tomlLines(string(orig)) {
+				if l.kind == tomlOther {
+					kept, atEnd = append(kept, l), false
+					continue
+				}
+				// The empty line before the block is the one install added.
+				if n := len(kept); !removed && strings.TrimSpace(l.text) == codexMCPBeginTag && n > 0 && strings.TrimSpace(kept[n-1].text) == "" {
+					kept = kept[:n-1]
+				}
+				removed, atEnd = true, true
+			}
+			out := joinTOML(kept)
+			if atEnd && r.found && len(r.text) > 0 && out == string(r.text)+lineEnding(string(orig)) {
+				out = string(r.text)
+			}
+			return []byte(out), r.absent && out == "", nil
+		},
+		check:    checkTOML,
+		ours:     hasTOMLBlock,
+		removing: true,
+	})
 }
 
-func writeAtomicText(path, content string) error {
-	return writeAtomicBytes(path, []byte(content))
+func hasTOMLBlock(b []byte) bool {
+	return slices.ContainsFunc(tomlLines(string(b)), func(l tomlLine) bool { return l.kind != tomlOther })
+}
+
+const (
+	tomlOther  = iota // someone else's, comments and empty lines included
+	tomlMarker        // one of our marker comments
+	tomlOurs          // a header or key of our table or its subtables
+)
+
+type tomlLine struct {
+	text string // with its line ending
+	kind int
+}
+
+func joinTOML(lines []tomlLine) string {
+	var b strings.Builder
+	for _, l := range lines {
+		b.WriteString(l.text)
+	}
+	return b.String()
+}
+
+// tomlLines tells our lines from the rest. The markers are only comments, so
+// whatever someone else put between them is theirs. A table with our name is
+// ours when the markers are there or it runs our command.
+func tomlLines(s string) []tomlLine {
+	var lines []tomlLine
+	for _, text := range strings.SplitAfter(s, "\n") {
+		if text != "" {
+			lines = append(lines, tomlLine{text: text})
+		}
+	}
+	ours := strings.Contains(s, codexMCPBeginTag) || strings.Contains(s, `["skills", "mcp"]`)
+	inTable, depth := false, 0
+	for i, l := range lines {
+		line := strings.TrimSpace(l.text)
+		switch {
+		case line == codexMCPBeginTag || line == codexMCPEndTag:
+			lines[i].kind = tomlMarker
+			continue
+		case line == "" || strings.HasPrefix(line, "#"):
+			continue
+		case depth == 0 && strings.HasPrefix(line, "["):
+			inTable = ours && (strings.HasPrefix(line, "[mcp_servers."+skillsMCPName+"]") || strings.HasPrefix(line, "[mcp_servers."+skillsMCPName+"."))
+		}
+		depth = max(0, depth+strings.Count(line, "[")-strings.Count(line, "]"))
+		if inTable {
+			lines[i].kind = tomlOurs
+		}
+	}
+	return lines
+}
+
+// checkTOML compares everything that is not ours, line by line.
+func checkTOML(orig, out []byte) error {
+	others := func(b []byte) string {
+		var kept []string
+		for _, l := range tomlLines(string(b)) {
+			if line := strings.TrimRight(l.text, "\r\n"); l.kind == tomlOther && line != "" {
+				kept = append(kept, line)
+			}
+		}
+		return strings.Join(kept, "\n")
+	}
+	if others(orig) != others(out) {
+		return errors.New("the change would have touched settings that are not Hypercompact's")
+	}
+	return nil
 }

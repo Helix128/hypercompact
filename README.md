@@ -12,6 +12,8 @@ export PATH="$HOME/.local/bin:$PATH"
 hypercomp status
 ```
 
+For Claude Code, `hypercomp install claude` adds one folder of its own, `~/.claude/skills/hypercompact/`, and leaves your settings files alone. It asks `claude plugin list` whether that folder loads and, if it does not, adds its entries to `settings.json` and `.claude.json` instead; `--in-settings` and `--scope project` always do that. Entries are added to shared files without reformatting them, and `hypercomp uninstall` takes out only what Hypercompact wrote. Entries or files you edited stay and are named. A private copy of each shared file, taken before the first change, is kept in Hypercompact's data folder until the file has been cleaned. Without `--mode`, a new install keeps the installed mode.
+
 This is the Linux installer. For Windows, a single client or a single repository, see [install](https://helix128.github.io/hyperai/docs/compact/install/). Saved output may contain sensitive data; read [SECURITY.md](SECURITY.md) before using it on private work.
 
 ## Example

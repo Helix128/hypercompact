@@ -66,7 +66,7 @@ func TestInstallAndUninstallRegistersMCPPreservingExisting(t *testing.T) {
 		t.Fatalf("unexpected codex config.toml: %s", codexTOML)
 	}
 	geminiCfg, _ := os.ReadFile(filepath.Join(home, ".gemini", "settings.json"))
-	if !strings.Contains(string(geminiCfg), `"theme": "dark"`) || !strings.Contains(string(geminiCfg), `"hypercompact-skills"`) {
+	if !strings.Contains(string(geminiCfg), `"theme":"dark"`) || !strings.Contains(string(geminiCfg), `"hypercompact-skills"`) {
 		t.Fatalf("unexpected gemini settings.json: %s", geminiCfg)
 	}
 
@@ -95,7 +95,7 @@ func TestInstallAndUninstallRegistersMCPPreservingExisting(t *testing.T) {
 		t.Fatalf("expected only hypercompact-skills removed from codex: %s", codexTOML)
 	}
 	geminiCfg, _ = os.ReadFile(filepath.Join(home, ".gemini", "settings.json"))
-	if !strings.Contains(string(geminiCfg), `"theme": "dark"`) || strings.Contains(string(geminiCfg), `hypercompact-skills`) {
+	if !strings.Contains(string(geminiCfg), `"theme":"dark"`) || strings.Contains(string(geminiCfg), `hypercompact-skills`) {
 		t.Fatalf("expected only hypercompact-skills removed from gemini: %s", geminiCfg)
 	}
 }
@@ -257,27 +257,26 @@ func TestConfigRewritePreservesBigIntsAndSymlink(t *testing.T) {
 	}
 }
 
-func TestModifyJSONRetriesOnConcurrentChange(t *testing.T) {
+func TestEditSharedRetriesOnConcurrentChange(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "c.json")
 	if err := os.WriteFile(p, []byte(`{"a":1}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	calls := 0
-	err := modifyJSON(p, func(m map[string]any) error {
+	err := insertJSON(p, noHooks, "", func(b []byte, doc *node, m map[string]any) ([]byte, error) {
 		calls++
 		if calls == 1 { // concurrent writer sneaks in
 			if err := os.WriteFile(p, []byte(`{"a":1,"other":2}`), 0o600); err != nil {
 				t.Fatal(err)
 			}
 		}
-		m["mine"] = true
-		return nil
+		return appendItem(b, nil, doc, "mcpServers", map[string]any{skillsMCPName: mcpServer("hypercomp")}), nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	b, _ := os.ReadFile(p)
-	if !strings.Contains(string(b), `"other"`) || !strings.Contains(string(b), `"mine"`) || calls != 2 {
+	if !strings.Contains(string(b), `"other"`) || !strings.Contains(string(b), skillsMCPName) || calls != 2 {
 		t.Fatalf("calls=%d content=%s", calls, b)
 	}
 }

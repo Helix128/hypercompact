@@ -84,10 +84,11 @@ func UninstallSkill(agent, scope, projectDir string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := os.Stat(path); err != nil {
-		if os.IsNotExist(err) {
-			return nil
-		}
+	b, err := os.ReadFile(path)
+	if os.IsNotExist(err) || err == nil && !ourSkill(b) {
+		return nil
+	}
+	if err != nil {
 		return err
 	}
 	// Remove only the file we own; keep the directory if the user added files.

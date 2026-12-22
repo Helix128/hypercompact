@@ -1,0 +1,404 @@
+package installer
+
+// Claude Code loads a folder under skills/ that has a plugin manifest at the
+// start of each session, so a user install there needs no settings entry.
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"time"
+
+	"hypercompact/skills"
+)
+
+// LookPath finds a client program. Tests replace it so none is ever started.
+var LookPath = exec.LookPath
+
+const (
+	pluginID = "hypercompact@skills-dir"
+	// The plugin's server gets a longer tool prefix than a configured one.
+	oldToolPrefix = "mcp__hypercompact-skills"
+	newToolPrefix = "mcp__plugin_hypercompact_hypercompact-skills"
+)
+
+func binaryVersion(name string) (version string, found bool) {
+	path, err := LookPath(name)
+	if err != nil {
+		return "", false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	b, err := exec.CommandContext(ctx, path, "--version").Output()
+	if err != nil {
+		return "", true
+	}
+	return strings.TrimSpace(strings.Split(string(b), "\n")[0]), true
+}
+
+var errNoClaude = errors.New("claude cannot be run")
+
+// ListPlugins asks Claude Code which plugins it loads. A claude too old to
+// answer lists nothing. Tests replace it.
+var ListPlugins = func() ([]byte, error) {
+	path, err := LookPath("claude")
+	if err != nil {
+		return nil, errNoClaude
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, path, "plugin", "list", "--json")
+	// From the home folder, so no project's settings decide a user install.
+	cmd.Dir, _ = os.UserHomeDir()
+	cmd.WaitDelay = time.Second
+	out, err := cmd.Output()
+	var exit *exec.ExitError
+	switch {
+	case ctx.Err() != nil:
+		return nil, errNoClaude
+	case errors.As(err, &exit):
+		return nil, nil
+	case err != nil:
+		return nil, errNoClaude
+	}
+	return out, nil
+}
+
+// lists reports whether some object in the JSON is named after our plugin.
+func lists(v any) bool {
+	switch v := v.(type) {
+	case []any:
+		return slices.ContainsFunc(v, lists)
+	case map[string]any:
+		if v["id"] == pluginID || v["name"] == pluginID {
+			return true
+		}
+		for _, child := range v {
+			if lists(child) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func claudeDir() (string, error) {
+	settings, err := configPath("claude", "user", ".")
+	return filepath.Dir(settings), err
+}
+
+func claudePluginDir() (string, error) {
+	dir, err := claudeDir()
+	return filepath.Join(dir, "skills", "hypercompact"), err
+}
+
+// ClaudePluginDisabledIn names a settings file of the user that turns the
+// plugin off.
+func ClaudePluginDisabledIn() string {
+	dir, err := claudeDir()
+	if err != nil {
+		return ""
+	}
+	for _, name := range []string{"settings.json", "settings.local.json"} {
+		file := filepath.Join(dir, name)
+		m, err := readJSONMap(file)
+		if err != nil {
+			continue
+		}
+		if enabled, ok := m["enabledPlugins"].(map[string]any); ok && enabled[pluginID] == false {
+			return file
+		}
+	}
+	return ""
+}
+
+func holdsOurs(path, marker string) bool {
+	b, err := os.ReadFile(path)
+	return err == nil && hasOurJSON(marker)(b)
+}
+
+var pluginManifest = map[string]any{
+	"name":        "hypercompact",
+	"version":     "0.1.0",
+	"description": "Reversible local compaction and lifecycle hooks for eligible build, test, and tool output.",
+}
+
+// pluginFiles are what the folder holds, in the order of removal: without its
+// manifest, which comes first, Claude Code loads nothing.
+var pluginFiles = []struct {
+	name    string
+	written func(m map[string]any) bool // as a release wrote it
+}{
+	{filepath.Join(".claude-plugin", "plugin.json"), func(m map[string]any) bool { return reflect.DeepEqual(m, pluginManifest) }},
+	{filepath.Join("hooks", "hooks.json"), func(m map[string]any) bool {
+		_, ok := m["hooks"].(map[string]any)
+		// withoutOurs empties m, so the check for edits comes first.
+		return ok && len(m) == 1 && len(editedEvents(m, "handle claude")) == 0 && len(withoutOurs(m, "handle claude")) == 0
+	}},
+	{".mcp.json", func(m map[string]any) bool {
+		return len(m) == 1 && !editedServer(m) && len(withoutOurs(m, noHooks)) == 0
+	}},
+}
+
+// editedPluginFiles lists the files in the folder that are not as we wrote them.
+func editedPluginFiles(dir string) []string {
+	var edited []string
+	for _, f := range pluginFiles {
+		path := filepath.Join(dir, f.name)
+		if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if m, err := readJSONMap(path); err != nil || !f.written(m) {
+			edited = append(edited, path)
+		}
+	}
+	return edited
+}
+
+// ownFolder reports whether the plugin folder is missing or one we wrote.
+func ownFolder(dir string) bool {
+	info, err := os.Lstat(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return true
+	}
+	if err != nil || !info.IsDir() || len(editedPluginFiles(dir)) > 0 {
+		return false
+	}
+	if _, err := os.Stat(filepath.Join(dir, pluginFiles[0].name)); err == nil {
+		return true
+	}
+	// Without a manifest, only the skill that --skill writes may be here.
+	b, err := os.ReadFile(filepath.Join(dir, "SKILL.md"))
+	return errors.Is(err, os.ErrNotExist) || err == nil && ourSkill(b)
+}
+
+// ourSkill recognises the SKILL.md of this and earlier releases.
+func ourSkill(b []byte) bool {
+	return bytes.Equal(b, skills.HypercompactSkillMD) || bytes.Contains(b, []byte("description: Reduce reply and coding-session tokens"))
+}
+
+func writeClaudePlugin(dir, mode, selfBin string) error {
+	docs := []map[string]any{
+		pluginManifest,
+		{"hooks": hookGroups("claude", mode, selfBin)},
+		{"mcpServers": map[string]any{skillsMCPName: mcpServer(selfBin)}},
+	}
+	// The manifest goes last: until then there is no plugin.
+	for i := len(pluginFiles) - 1; i >= 0; i-- {
+		if err := writeAtomicJSON(filepath.Join(dir, pluginFiles[i].name), docs[i]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// editedClaudeEntries reports entries of ours in the user's settings that were
+// edited. They stay, and then there is no folder that would run them twice.
+func editedClaudeEntries(settings string) (bool, error) {
+	mcp, err := mcpConfigPath("claude", "user", ".")
+	if err != nil {
+		return false, err
+	}
+	// A file that cannot be parsed is reported by whoever has to change it.
+	hooks, _ := readJSONMap(settings)
+	servers, _ := readJSONMap(mcp)
+	return len(editedEvents(hooks, "handle claude")) > 0 || editedServer(servers), nil
+}
+
+// installClaudeUser leaves one form: the plugin folder when Claude Code lists
+// it, entries in the settings files otherwise.
+func installClaudeUser(mode, selfBin, settings string, inSettings bool) (string, error) {
+	dir, err := claudePluginDir()
+	if err != nil {
+		return "", err
+	}
+	if !inSettings {
+		if !ownFolder(dir) {
+			return "", fmt.Errorf("%s was not written by Hypercompact, or was edited; it was left alone, move it before installing", dir)
+		}
+		edited, err := editedClaudeEntries(settings)
+		if err != nil {
+			return "", err
+		}
+		if !edited {
+			installed, err := tryClaudePlugin(dir, mode, selfBin)
+			if err != nil || installed {
+				return dir, err
+			}
+		}
+	}
+	if err := removeClaudePlugin(); err != nil {
+		return "", err
+	}
+	return installClaudeCodex("claude", "user", ".", mode, selfBin, settings)
+}
+
+func tryClaudePlugin(dir, mode, selfBin string) (bool, error) {
+	present := holdsOurs(filepath.Join(dir, "hooks", "hooks.json"), "handle claude")
+	if _, err := LookPath("claude"); err != nil && !present {
+		return false, nil
+	}
+	if err := writeClaudePlugin(dir, mode, selfBin); err != nil {
+		return false, errors.Join(err, removeClaudePlugin())
+	}
+	out, err := ListPlugins()
+	var list any
+	listed := err == nil && json.Unmarshal(out, &list) == nil && lists(list)
+	// When claude cannot be run, the form already there is kept.
+	if !listed && !(errors.Is(err, errNoClaude) && present) {
+		return false, removeClaudePlugin()
+	}
+	// The folder is in place; now take out what an earlier version inserted.
+	if err := removeClaudeEntries(); err != nil {
+		return false, errors.Join(err, removeClaudePlugin())
+	}
+	return true, nil
+}
+
+// removeClaudeEntries cleans the settings files that mention us. The others are
+// not even parsed: a folder install has no business with them.
+func removeClaudeEntries() error {
+	settings, err := configPath("claude", "user", ".")
+	if err != nil {
+		return err
+	}
+	mcp, err := mcpConfigPath("claude", "user", ".")
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, f := range []struct{ path, marker, sign string }{{settings, "handle claude", " handle claude"}, {mcp, noHooks, skillsMCPName}} {
+		b, _, err := readFile(f.path)
+		if err != nil {
+			errs = append(errs, err)
+		} else if strings.Contains(string(b), f.sign) {
+			errs = append(errs, cleanJSON(f.path, f.marker))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// removeClaudePlugin removes the files as we wrote them, the manifest first,
+// then the folders left empty. A linked folder is not ours.
+func removeClaudePlugin() error {
+	dir, err := claudePluginDir()
+	if err != nil {
+		return err
+	}
+	if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
+		return nil
+	}
+	edited := editedPluginFiles(dir)
+	for _, f := range pluginFiles {
+		path := filepath.Join(dir, f.name)
+		if slices.Contains(edited, path) {
+			continue
+		}
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	for _, d := range []string{filepath.Join(dir, "hooks"), filepath.Join(dir, ".claude-plugin"), dir} {
+		_ = os.Remove(d) // fails, keeping the folder, when anything is left in it
+	}
+	return nil
+}
+
+// Notes says what an install or uninstall left for the user to look at.
+func Notes(agent, scope, projectDir string) []string {
+	var notes []string
+	settings, err := configPath(agent, scope, projectDir)
+	if err != nil || agent != "claude" && agent != "codex" {
+		return nil
+	}
+	hooks, _ := readJSONMap(settings)
+	for _, ev := range editedEvents(hooks, "handle "+agent) {
+		notes = append(notes, fmt.Sprintf("kept the hook under hooks.%s in %s: it was edited", ev, settings))
+	}
+	if agent != "claude" {
+		return notes
+	}
+	mcp, err := mcpConfigPath(agent, scope, projectDir)
+	if err != nil {
+		return notes
+	}
+	if servers, _ := readJSONMap(mcp); editedServer(servers) {
+		notes = append(notes, fmt.Sprintf("kept the server %s in %s: it was edited", skillsMCPName, mcp))
+	}
+	if scope != "user" {
+		return notes
+	}
+	dir, err := claudePluginDir()
+	if err != nil {
+		return notes
+	}
+	for _, path := range editedPluginFiles(dir) {
+		notes = append(notes, fmt.Sprintf("kept %s: it is not as Hypercompact wrote it", path))
+	}
+	if file := ClaudePluginDisabledIn(); file != "" {
+		notes = append(notes, fmt.Sprintf("%s sets %s to false under enabledPlugins; the plugin stays turned off", file, pluginID))
+	}
+	if _, err := os.Stat(filepath.Join(dir, pluginFiles[0].name)); err == nil {
+		for _, name := range []string{"settings.json", "settings.local.json"} {
+			file := filepath.Join(filepath.Dir(settings), name)
+			if b, err := os.ReadFile(file); err == nil && bytes.Contains(b, []byte(oldToolPrefix)) {
+				notes = append(notes, fmt.Sprintf("%s names %s; the plugin's tools are called %s", file, oldToolPrefix, newToolPrefix))
+			}
+		}
+	}
+	return notes
+}
+
+// SettingsHaveHook reports whether the user, project or local settings run a
+// Hypercompact hook for event. The plugin's copy then stays quiet, because the
+// client would run both.
+func SettingsHaveHook(event, cwd string) bool {
+	if root := os.Getenv("CLAUDE_PROJECT_DIR"); root != "" {
+		cwd = root
+	}
+	user, err := configPath("claude", "user", ".")
+	if err != nil {
+		return false
+	}
+	files := []string{user}
+	if cwd != "" {
+		files = append(files, filepath.Join(cwd, ".claude", "settings.json"), filepath.Join(cwd, ".claude", "settings.local.json"))
+	}
+	for _, file := range files {
+		b, err := os.ReadFile(file)
+		if err != nil || !bytes.Contains(b, []byte("handle claude")) {
+			continue
+		}
+		m, err := decodeJSON(b)
+		if err != nil {
+			continue
+		}
+		hooks, _ := m["hooks"].(map[string]any)
+		groups, _ := hooks[event].([]any)
+		if found, _ := findInstalledMode(groups, "handle claude"); found {
+			return true
+		}
+	}
+	return false
+}
+
+// PluginHookShadowed reports whether a hook started from the plugin folder has
+// nothing to do, given the event the client sent.
+func PluginHookShadowed(input []byte) bool {
+	var event struct {
+		Name string `json:"hook_event_name"`
+		Cwd  string `json:"cwd"`
+	}
+	if os.Getenv("CLAUDE_PLUGIN_ROOT") == "" || json.Unmarshal(input, &event) != nil {
+		return false
+	}
+	return SettingsHaveHook(event.Name, event.Cwd)
+}

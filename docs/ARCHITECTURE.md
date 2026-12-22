@@ -27,6 +27,8 @@ Session store (`storage/fs`) holds verified originals keyed by short ID plus per
 
 Client setup (`adapters/installer`) prefers a folder that belongs to Hypercompact: the OpenCode plugin file, the Antigravity plugin folder, and for Claude Code a skills-directory plugin. Where a client only reads a shared file, the installer edits its text at the offsets of its own entries and never re-encodes the document. One function does every shared edit: copy once, edit, compare the parsed documents, replace atomically.
 
+The editor lives in `jsonedit.go` and the shared edit in `shared.go`; `claude.go` owns the plugin folder. Only entries shaped exactly as a release wrote them are changed or removed. The private copy under `<state>/hypercompact/backups` (with an `.absent` marker for a file that did not exist) is also the record of which files and groups Hypercompact created. Codex `config.toml` is edited line by line: our table, its subtables and the marker comments are ours, everything else stays.
+
 Full uninstall removes every client setup (one failure does not stop the others, but keeps the program), then the program, and only then, with `--purge`, the stored sessions. Purge deletes by the file names the session store writes, in the hooks and relay state folders, never through a link; folders named by `HC_HOOKS_STATE_DIR` or `HC_CODEX_STATE_DIR` stay.
 
 ## API/CLI Contracts

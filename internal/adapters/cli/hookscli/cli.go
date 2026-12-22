@@ -1,6 +1,7 @@
 package hookscli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -30,7 +31,9 @@ const help = `hypercomp hooks — official lifecycle hooks CLI for Claude Code, 
 
 Usage:
   hypercomp status [--scope user|project] [--dir PATH] [--json]
-  hypercomp install [claude|codex|agy|opencode|all] [--scope user|project] [--dir PATH] [--mode observe|compact] [--skill] [--tui]
+  hypercomp install [claude|codex|agy|opencode|all] [--scope user|project] [--dir PATH] [--mode observe|compact] [--skill] [--tui] [--in-settings]
+      Claude Code gets a plugin folder of its own when it lists it; --in-settings edits its settings files instead.
+      Without --mode, the installed mode is kept.
   hypercomp uninstall <claude|codex|agy|opencode|all> [--scope user|project] [--dir PATH]
       Removes the setup of one client, or of Claude Code, Codex CLI, Antigravity, and OpenCode.
   hypercomp uninstall [all] [-y|--yes] [--purge]
@@ -119,6 +122,9 @@ func dispatch(ctx context.Context, verb string, rest []string, in io.Reader, out
 	}
 }
 
+// executable names the program that installed hooks will run.
+var executable = os.Executable
+
 var errMissingTarget = errors.New("specify target: claude, codex, agy, opencode, or all")
 
 func expandTargets(target string) ([]string, error) {
@@ -168,7 +174,26 @@ func statusCmd(args []string, out io.Writer) error {
 		}
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", st.Agent, cli, inst, mcpSt, mode, st.HookSurface, st.ConfigPath)
 	}
-	return tw.Flush()
+	if err := tw.Flush(); err != nil {
+		return err
+	}
+	writeDisabled(out, list)
+	return nil
+}
+
+// writeDisabled says which installed plugins the user's settings turn off.
+func writeDisabled(out io.Writer, list []installer.AgentStatus) {
+	for _, st := range list {
+		if st.DisabledIn != "" {
+			fmt.Fprintf(out, "%s: the plugin is disabled by hypercompact@skills-dir in %s\n", st.Agent, st.DisabledIn)
+		}
+	}
+}
+
+func writeNotes(out io.Writer, agent, scope, dir string) {
+	for _, note := range installer.Notes(agent, scope, dir) {
+		fmt.Fprintf(out, "%s: %s\n", agent, note)
+	}
 }
 
 func parseTargetAndFlags(args []string) (target string, flagArgs []string) {
@@ -193,9 +218,10 @@ func installCmd(args []string, out io.Writer) error {
 	f := flag.NewFlagSet("install", flag.ContinueOnError)
 	scope := f.String("scope", "user", "user or project")
 	dir := f.String("dir", ".", "project directory when --scope project")
-	mode := f.String("mode", "compact", "observe or compact")
+	mode := f.String("mode", "", "observe or compact; default: keep the installed one")
 	withSkill := f.Bool("skill", false, "also install the Hypercompact SKILL.md for target agents")
 	useTUI := f.Bool("tui", false, "launch interactive installer TUI")
+	inSettings := f.Bool("in-settings", false, "add entries to Claude Code's settings files instead of a plugin folder")
 	if err := f.Parse(flagArgs); err != nil {
 		return err
 	}
@@ -212,16 +238,21 @@ func installCmd(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	selfBin, err := os.Executable()
+	selfBin, err := executable()
 	if err != nil {
 		return err
 	}
 	for _, a := range targets {
-		path, err := installer.Install(a, *scope, *dir, *mode, selfBin)
+		mode := *mode
+		if mode == "" {
+			mode = installer.InstalledMode(a, *scope, *dir)
+		}
+		path, err := installer.Install(a, *scope, *dir, mode, selfBin, *inSettings)
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(out, "installed %s (%s, mode=%s): %s\n", a, *scope, *mode, path)
+		fmt.Fprintf(out, "installed %s (%s, mode=%s): %s\n", a, *scope, mode, path)
+		writeNotes(out, a, *scope, *dir)
 		if *withSkill {
 			skillPath, err := installer.InstallSkill(a, *scope, *dir)
 			if err != nil {
@@ -254,6 +285,7 @@ func uninstallCmd(args []string, out io.Writer) error {
 	var failed bool
 	for _, a := range targets {
 		path, err := installer.Uninstall(a, *scope, *dir)
+		writeNotes(out, a, *scope, *dir)
 		if err = errors.Join(err, installer.UninstallSkill(a, *scope, *dir)); err != nil {
 			failed = true
 			fmt.Fprintf(out, "Could not remove the %s setup: %v\n", clientNames[a], err)
@@ -296,6 +328,7 @@ func doctorCmd(args []string, out io.Writer) error {
 		}
 		fmt.Fprintf(out, "- %-8s | cli=%v (%s) | hooks=%s | surface=%s\n", st.Agent, st.BinaryFound, st.Version, state, st.HookSurface)
 	}
+	writeDisabled(out, userSt)
 	return nil
 }
 
@@ -316,6 +349,14 @@ func handleCmd(ctx context.Context, args []string, in io.Reader, out io.Writer) 
 	selfBin, err := os.Executable()
 	if err != nil {
 		return err
+	}
+	// A plugin's hook is not deduplicated against the same one in settings.
+	if target == "claude" && os.Getenv("CLAUDE_PLUGIN_ROOT") != "" {
+		body, err := hookenv.ReadBounded(in)
+		if err == nil && installer.PluginHookShadowed(body) {
+			return nil
+		}
+		in = io.MultiReader(bytes.NewReader(body), in)
 	}
 	switch target {
 	case "claude":

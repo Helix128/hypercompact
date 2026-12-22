@@ -117,6 +117,19 @@ func StateRoot() (string, error) {
 	return filepath.Join(root, "hypercompact", "hooks"), nil
 }
 
+// BackupDir holds the private copies of settings files from before the first
+// change. It sits beside the session folders, so their cleanup never reaches it.
+func BackupDir() (string, error) {
+	root, err := StateBase()
+	if err != nil {
+		return "", err
+	}
+	if !filepath.IsAbs(root) {
+		return "", errors.New("the state directory must be absolute")
+	}
+	return filepath.Join(root, "hypercompact", "backups"), nil
+}
+
 // StateBase selects the platform's per-user state directory.
 func StateBase() (string, error) {
 	if root := os.Getenv("XDG_STATE_HOME"); root != "" {

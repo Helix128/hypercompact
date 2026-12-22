@@ -2,19 +2,16 @@ package installer
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
 	"slices"
 	"strings"
-	"time"
 
 	"hypercompact/internal/domain/policy"
 )
@@ -28,6 +25,8 @@ type AgentStatus struct {
 	Installed    bool   `json:"installed"`
 	MCPInstalled bool   `json:"mcp_installed"`
 	Mode         string `json:"mode,omitempty"`
+	// DisabledIn is the settings file that turns the Claude Code plugin off.
+	DisabledIn string `json:"disabled_in,omitempty"`
 }
 
 func configPath(agent, scope, projectDir string) (string, error) {
@@ -125,20 +124,6 @@ func writeAtomicBytes(path string, b []byte) error {
 	return os.Rename(tmp, path)
 }
 
-// errNoChange lets a mutation skip the write.
-var errNoChange = errors.New("no change")
-
-func marshalJSON(v any) ([]byte, error) {
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	enc.SetIndent("", "  ")
-	if err := enc.Encode(v); err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
-}
-
 // lineEnding is CRLF for text that uses it throughout, LF otherwise.
 func lineEnding(s string) string {
 	if n := strings.Count(s, "\r\n"); n > 0 && n == strings.Count(s, "\n") {
@@ -148,76 +133,14 @@ func lineEnding(s string) string {
 }
 
 func writeAtomicJSON(path string, v any) error {
-	b, err := marshalJSON(v)
-	if err != nil {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(v); err != nil {
 		return err
 	}
-	return writeAtomicBytes(path, b)
-}
-
-func parseJSONMap(path string, b []byte) (map[string]any, error) {
-	if len(bytes.TrimSpace(b)) == 0 {
-		return map[string]any{}, nil
-	}
-	var m map[string]any
-	dec := json.NewDecoder(bytes.NewReader(b))
-	dec.UseNumber()
-	if err := dec.Decode(&m); err != nil {
-		return nil, fmt.Errorf("parse %s: %w", path, err)
-	}
-	if m == nil {
-		m = map[string]any{}
-	}
-	return m, nil
-}
-
-func readJSONMap(path string) (map[string]any, error) {
-	b, err := os.ReadFile(path)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return map[string]any{}, nil
-		}
-		return nil, err
-	}
-	return parseJSONMap(path, b)
-}
-
-// modifyJSON is a read-modify-write of a JSON config. If the file changed on disk
-// between read and write (e.g. the agent rewrote it) the mutation is re-applied.
-// ponytail: a small window between the final compare and rename remains; flock
-// would not help because the agents do not take it.
-func modifyJSON(path string, mutate func(m map[string]any) error) error {
-	for attempt := 0; ; attempt++ {
-		orig, err := os.ReadFile(path)
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-		m, err := parseJSONMap(path, orig)
-		if err != nil {
-			return err
-		}
-		if err := mutate(m); err != nil {
-			if errors.Is(err, errNoChange) {
-				return nil
-			}
-			return err
-		}
-		out, err := marshalJSON(m)
-		if err != nil {
-			return err
-		}
-		out = bytes.ReplaceAll(out, []byte("\n"), []byte(lineEnding(string(orig))))
-		cur, err := os.ReadFile(path)
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-		if bytes.Equal(cur, orig) {
-			return writeAtomicBytes(path, out)
-		}
-		if attempt >= 3 {
-			return fmt.Errorf("%s keeps changing; giving up", path)
-		}
-	}
+	return writeAtomicBytes(path, buf.Bytes())
 }
 
 // isHypercompactCmd matches only commands whose executable is hypercomp (or the
@@ -287,7 +210,9 @@ func findInstalledMode(groups []any, marker string) (bool, string) {
 }
 
 // Install registers official hooks for claude, codex, agy, or opencode without overwriting user hooks.
-func Install(agent, scope, projectDir, mode, selfBin string) (string, error) {
+// Claude Code gets a plugin folder of its own when it lists it; inSettings asks
+// for entries in its settings files instead.
+func Install(agent, scope, projectDir, mode, selfBin string, inSettings ...bool) (string, error) {
 	if !policy.ValidMode(mode) {
 		return "", errors.New("mode must be observe or compact")
 	}
@@ -314,6 +239,9 @@ func Install(agent, scope, projectDir, mode, selfBin string) (string, error) {
 			return "", fmt.Errorf("%s was not written by Hypercompact; move it before installing", path)
 		}
 		return path, writeAtomicBytes(path, opencodePlugin(selfBin, mode))
+	}
+	if agent == "claude" && scope == "user" {
+		return installClaudeUser(mode, selfBin, path, slices.Contains(inSettings, true))
 	}
 	return installClaudeCodex(agent, scope, projectDir, mode, selfBin, path)
 }
@@ -369,62 +297,160 @@ func HookEntry(selfBin, agent, mode string) map[string]any {
 	return entry
 }
 
-func installClaudeCodex(agent, scope, projectDir, mode, selfBin, path string) (string, error) {
-
-	prev, prevErr := os.ReadFile(path)
-	marker := "handle " + agent
+// hookGroups lists the hook groups installed for claude or codex, by event.
+func hookGroups(agent, mode, selfBin string) map[string]any {
 	entry := HookEntry(selfBin, agent, mode)
-	err := modifyJSON(path, func(rootDoc map[string]any) error {
-		hooksMap, ok := rootDoc["hooks"].(map[string]any)
-		if !ok || hooksMap == nil {
-			hooksMap = map[string]any{}
+	group := func(matcher string) []any {
+		g := map[string]any{"hooks": []any{entry}}
+		if matcher != "" {
+			g["matcher"] = matcher
 		}
+		return []any{g}
+	}
+	groups := map[string]any{
+		"SessionStart": group(""),
+		"PreToolUse":   group("Bash"),
+		"PreCompact":   group(""),
+		"PostCompact":  group(""),
+	}
+	if agent == "claude" {
+		groups["PostToolUse"] = group("Bash|Grep|Glob|mcp__.*")
+		groups["PostToolUseFailure"] = group("")
+	} else {
+		groups["SubagentStart"] = group("")
+	}
+	return groups
+}
 
-		for _, ev := range []string{"SessionStart", "SubagentStart", "PreToolUse", "PostToolUse", "PostToolUseFailure", "PreCompact", "PostCompact"} {
-			if existing, ok := hooksMap[ev].([]any); ok {
-				cleaned := stripHookGroups(existing, marker)
-				if len(cleaned) == 0 {
-					delete(hooksMap, ev)
-				} else {
-					hooksMap[ev] = cleaned
+var hookEvents = []string{"SessionStart", "SubagentStart", "PreToolUse", "PostToolUse", "PostToolUseFailure", "PreCompact", "PostCompact"}
+
+// hasGroups reports whether the release hooks in m are exactly the wanted ones.
+func hasGroups(m map[string]any, marker string, want map[string]any) bool {
+	hooks, _ := m["hooks"].(map[string]any)
+	found := 0
+	for ev, v := range hooks {
+		groups, _ := v.([]any)
+		for _, g := range groups {
+			gm, _ := g.(map[string]any)
+			list, _ := gm["hooks"].([]any)
+			for _, h := range list {
+				if !releaseEntry(marker, ev, gm, h) {
+					continue
+				}
+				wanted, _ := want[ev].([]any)
+				if len(wanted) == 0 {
+					return false
+				}
+				w := wanted[0].(map[string]any)
+				a, _ := json.Marshal([]any{gm["matcher"], h})
+				b, _ := json.Marshal([]any{w["matcher"], w["hooks"].([]any)[0]})
+				if string(a) != string(b) {
+					return false
+				}
+				found++
+			}
+		}
+	}
+	return found == len(want)
+}
+
+func insertHooks(path, marker string, all map[string]any) error {
+	// Every group runs the same command.
+	added := all["SessionStart"].([]any)[0].(map[string]any)["hooks"].([]any)[0].(map[string]any)["command"].(string)
+	return insertJSON(path, marker, added, func(b []byte, doc *node, m map[string]any) ([]byte, error) {
+		// An event where the user edited our hook keeps theirs and gets no second one.
+		want := maps.Clone(all)
+		for _, ev := range editedEvents(m, marker) {
+			delete(want, ev)
+		}
+		if hasGroups(m, marker, want) {
+			return b, nil
+		}
+		if v, ok := m["hooks"]; ok {
+			hooks, ok := v.(map[string]any)
+			if !ok {
+				return nil, errors.New(`"hooks" is not an object`)
+			}
+			for ev := range want {
+				if v, ok := hooks[ev]; ok {
+					if _, ok := v.([]any); !ok {
+						return nil, fmt.Errorf("hooks.%s is not a list", ev)
+					}
 				}
 			}
 		}
-
-		addGroup := func(ev string, group map[string]any) {
-			existing, _ := hooksMap[ev].([]any)
-			hooksMap[ev] = append(existing, group)
+		b, emptied, err := removeHandlers(b, marker)
+		if err != nil {
+			return nil, err
 		}
-		addGroup("SessionStart", map[string]any{"hooks": []any{entry}})
-		if agent == "claude" {
-			addGroup("PreToolUse", map[string]any{"matcher": "Bash", "hooks": []any{entry}})
-			addGroup("PostToolUse", map[string]any{"matcher": "Bash|Grep|Glob|mcp__.*", "hooks": []any{entry}})
-			addGroup("PostToolUseFailure", map[string]any{"hooks": []any{entry}})
-		} else {
-			addGroup("PreToolUse", map[string]any{"matcher": "Bash", "hooks": []any{entry}})
-			addGroup("SubagentStart", map[string]any{"hooks": []any{entry}})
+		for _, ev := range hookEvents {
+			groups, ok := want[ev].([]any)
+			if !ok {
+				continue
+			}
+			if doc, err = parseDoc(b); err != nil {
+				return nil, err
+			}
+			hooks := doc.lookup("hooks")
+			if hooks == nil {
+				b = appendItem(b, nil, doc, "hooks", want)
+				break
+			}
+			if hooks.member(ev) < 0 {
+				b = appendItem(b, doc, hooks, ev, groups)
+			} else {
+				b = appendItem(b, hooks, hooks.lookup(ev), "", groups[0])
+			}
 		}
-		addGroup("PreCompact", map[string]any{"hooks": []any{entry}})
-		addGroup("PostCompact", map[string]any{"hooks": []any{entry}})
-
-		rootDoc["hooks"] = hooksMap
-		return nil
+		for _, ev := range emptied {
+			if want[ev] == nil {
+				b = prune(b, record{}, "hooks", ev)
+			}
+		}
+		return b, nil
 	})
+}
+
+func installClaudeCodex(agent, scope, projectDir, mode, selfBin, path string) (string, error) {
+	prev, existed, err := readFile(path)
+	if err != nil {
+		return "", err
+	}
+	marker := "handle " + agent
+	if err := insertHooks(path, marker, hookGroups(agent, mode, selfBin)); err != nil {
+		return "", err
+	}
+	written, _, err := readFile(path)
 	if err != nil {
 		return "", err
 	}
 	if err := installMCP(agent, scope, projectDir, selfBin); err != nil {
 		// Roll back the hooks so a failed install is not left half-applied.
-		if prevErr == nil {
-			err = errors.Join(err, writeAtomicBytes(path, prev))
-		} else if errors.Is(prevErr, os.ErrNotExist) {
-			if target, rerr := resolveTarget(path); rerr == nil {
-				err = errors.Join(err, os.Remove(target))
-			}
-		}
-		return "", err
+		return "", errors.Join(err, rollback(path, marker, prev, written, existed))
 	}
 	return path, nil
+}
+
+// rollback puts a file back as it was before a failed install, or takes our
+// entries out if someone else has changed it since.
+func rollback(path, marker string, prev, written []byte, existed bool) error {
+	if existed && bytes.Equal(prev, written) {
+		return nil
+	}
+	return editShared(path, change{
+		edit: func(orig []byte, stillThere bool, r record) ([]byte, bool, error) {
+			switch {
+			case !bytes.Equal(orig, written):
+				return removeOurs(orig, stillThere, r, marker)
+			case !existed:
+				return nil, true, nil
+			}
+			return prev, false, nil
+		},
+		check:    checkJSON(marker, ""),
+		ours:     hasOurJSON(marker),
+		removing: !hasOurJSON(marker)(prev),
+	})
 }
 
 // Uninstall removes only Hypercompact's hook entries/plugin for the target agent.
@@ -466,35 +492,12 @@ func Uninstall(agent, scope, projectDir string) (string, error) {
 		}
 		return path, os.Remove(path)
 	}
-	if err := uninstallMCP(agent, scope, projectDir); err != nil {
-		return "", err
+	// Every place is cleaned even if another one cannot be.
+	err = uninstallMCP(agent, scope, projectDir)
+	if agent == "claude" && scope == "user" {
+		err = errors.Join(err, removeClaudePlugin())
 	}
-	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
-		return path, nil
-	}
-	marker := "handle " + agent
-	return path, modifyJSON(path, func(rootDoc map[string]any) error {
-		hooksMap, ok := rootDoc["hooks"].(map[string]any)
-		if !ok || hooksMap == nil {
-			return nil
-		}
-		for _, ev := range []string{"SessionStart", "SubagentStart", "PreToolUse", "PostToolUse", "PostToolUseFailure", "PreCompact", "PostCompact"} {
-			if existing, ok := hooksMap[ev].([]any); ok {
-				cleaned := stripHookGroups(existing, marker)
-				if len(cleaned) == 0 {
-					delete(hooksMap, ev)
-				} else {
-					hooksMap[ev] = cleaned
-				}
-			}
-		}
-		if len(hooksMap) == 0 {
-			delete(rootDoc, "hooks")
-		} else {
-			rootDoc["hooks"] = hooksMap
-		}
-		return nil
-	})
+	return path, errors.Join(err, cleanJSON(path, "handle "+agent))
 }
 
 // InspectStatus checks binary availability and hook installation for every agent.
@@ -509,55 +512,86 @@ func InspectStatus(scope, projectDir string) ([]AgentStatus, error) {
 			Agent:      agent,
 			ConfigPath: cfgPath,
 		}
-		if _, err := exec.LookPath(agent); err == nil {
-			st.BinaryFound = true
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			b, err := exec.CommandContext(ctx, agent, "--version").Output()
-			cancel()
-			if err == nil {
-				st.Version = strings.TrimSpace(strings.Split(string(b), "\n")[0])
-			}
+		st.Version, st.BinaryFound = binaryVersion(agent)
+		if err := inspectSetup(&st, scope, projectDir); err != nil {
+			return nil, err
 		}
-		if agent == "agy" {
-			st.HookSurface = "SessionStart, PreToolUse (run_command overwrite), PostInvocation"
-			if b, err := os.ReadFile(filepath.Join(cfgPath, "hooks.json")); err == nil && (strings.Contains(string(b), "hypercomp") || strings.Contains(string(b), "hc-hooks")) {
-				st.Installed = true
-				if strings.Contains(string(b), "--mode observe") {
-					st.Mode = "observe"
-				} else {
-					st.Mode = "compact"
-				}
-			}
-		} else if agent == "opencode" {
-			if b, err := os.ReadFile(cfgPath); err == nil && bytes.Contains(b, []byte(opencodeMarker)) {
-				st.Installed = true
-				st.HookSurface = "tool execute.after, session context, session compaction"
-				st.Mode = "compact"
-				if bytes.Contains(b, []byte(`const MODE = "observe"`)) {
-					st.Mode = "observe"
-				}
-			}
-		} else if rootDoc, err := readJSONMap(cfgPath); err == nil {
-			if hooksMap, ok := rootDoc["hooks"].(map[string]any); ok {
-				primary := "PostToolUse"
-				if agent == "codex" {
-					primary = "PreToolUse"
-				}
-				var installed []string
-				for _, event := range slices.Sorted(maps.Keys(hooksMap)) {
-					groups, _ := hooksMap[event].([]any)
-					if found, mode := findInstalledMode(groups, "handle "+agent); found {
-						installed = append(installed, event)
-						if !st.Installed || event == primary {
-							st.Installed, st.Mode = true, mode
-						}
-					}
-				}
-				st.HookSurface = strings.Join(installed, ", ")
-			}
-		}
-		st.MCPInstalled = isMCPInstalled(agent, scope, projectDir)
 		out = append(out, st)
 	}
 	return out, nil
+}
+
+// inspectSetup fills in what is installed for st.Agent.
+func inspectSetup(st *AgentStatus, scope, projectDir string) error {
+	agent := st.Agent
+	// The plugin folder wins over the settings file when it holds our hooks.
+	hooksPath, plugin := st.ConfigPath, false
+	if agent == "claude" && scope == "user" {
+		dir, err := claudePluginDir()
+		if err != nil {
+			return err
+		}
+		if file := filepath.Join(dir, "hooks", "hooks.json"); holdsOurs(file, "handle claude") {
+			if _, err := os.Stat(filepath.Join(dir, ".claude-plugin", "plugin.json")); err == nil {
+				hooksPath, plugin, st.ConfigPath = file, true, dir
+				st.DisabledIn = ClaudePluginDisabledIn()
+			}
+		}
+	}
+	if agent == "agy" {
+		st.HookSurface = "SessionStart, PreToolUse (run_command overwrite), PostInvocation"
+		if b, err := os.ReadFile(filepath.Join(st.ConfigPath, "hooks.json")); err == nil && (strings.Contains(string(b), "hypercomp") || strings.Contains(string(b), "hc-hooks")) {
+			st.Installed = true
+			if strings.Contains(string(b), "--mode observe") {
+				st.Mode = "observe"
+			} else {
+				st.Mode = "compact"
+			}
+		}
+	} else if agent == "opencode" {
+		if b, err := os.ReadFile(st.ConfigPath); err == nil && bytes.Contains(b, []byte(opencodeMarker)) {
+			st.Installed = true
+			st.HookSurface = "tool execute.after, session context, session compaction"
+			st.Mode = "compact"
+			if bytes.Contains(b, []byte(`const MODE = "observe"`)) {
+				st.Mode = "observe"
+			}
+		}
+	} else if rootDoc, err := readJSONMap(hooksPath); err == nil {
+		if hooksMap, ok := rootDoc["hooks"].(map[string]any); ok {
+			primary := "PostToolUse"
+			if agent == "codex" {
+				primary = "PreToolUse"
+			}
+			var installed []string
+			for _, event := range slices.Sorted(maps.Keys(hooksMap)) {
+				groups, _ := hooksMap[event].([]any)
+				if found, mode := findInstalledMode(groups, "handle "+agent); found {
+					installed = append(installed, event)
+					if !st.Installed || event == primary {
+						st.Installed, st.Mode = true, mode
+					}
+				}
+			}
+			st.HookSurface = strings.Join(installed, ", ")
+		}
+	}
+	st.MCPInstalled = isMCPInstalled(agent, scope, projectDir)
+	if plugin {
+		st.MCPInstalled = hasJSONMCP(filepath.Join(st.ConfigPath, ".mcp.json"))
+	}
+	return nil
+}
+
+// InstalledMode is the mode of the current setup, so a new install keeps it.
+func InstalledMode(agent, scope, projectDir string) string {
+	path, err := configPath(agent, scope, projectDir)
+	if err != nil {
+		return "compact"
+	}
+	st := AgentStatus{Agent: agent, ConfigPath: path}
+	if err := inspectSetup(&st, scope, projectDir); err != nil || st.Mode == "" {
+		return "compact"
+	}
+	return st.Mode
 }
