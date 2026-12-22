@@ -25,6 +25,8 @@ Go 1.24 (run through `mise x go@1.24.13 -- go`), stdlib only plus existing deps,
 
 Session store (`storage/fs`) holds verified originals keyed by short ID plus per-session state and statistics. Folded views are deterministic functions of the original and a versioned codec (`codec/v1/*`). A `codec/v2` must read v1 originals and never invalidate existing store entries.
 
+Client setup (`adapters/installer`) prefers a folder that belongs to Hypercompact: the OpenCode plugin file, the Antigravity plugin folder, and for Claude Code a skills-directory plugin. Where a client only reads a shared file, the installer edits its text at the offsets of its own entries and never re-encodes the document. One function does every shared edit: copy once, edit, compare the parsed documents, replace atomically.
+
 Full uninstall removes every client setup (one failure does not stop the others, but keeps the program), then the program, and only then, with `--purge`, the stored sessions. Purge deletes by the file names the session store writes, in the hooks and relay state folders, never through a link; folders named by `HC_HOOKS_STATE_DIR` or `HC_CODEX_STATE_DIR` stay.
 
 ## API/CLI Contracts
