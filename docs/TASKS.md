@@ -60,4 +60,4 @@ required_sections:
 - [x] T050: Leave web results whole and shorten other tool results only for agents that have used a shell | depends: - | accepts: AC-022, AC-031 | files: internal, tests/hooks_bench.py, docs/ARCHITECTURE.md, docs/architecture | class: impl
 - [x] T051: Shorten commands whose output only passes through a filter, and keep commands that open files whole | depends: - | accepts: AC-032 | files: internal/domain/policy, internal/adapters/cli/hookscli/hooks_test.go | class: impl
 - [ ] T052: Keep a failed test's message visible among near-identical passing lines | depends: - | accepts: AC-033 | files: internal/domain/compact | class: impl
-- [ ] T053: Name every client and the stored data when uninstalling, and offer to delete that data | depends: - | accepts: AC-034 | files: internal/adapters/cli, internal/adapters/hookenv, docs/ARCHITECTURE.md | class: impl
+- [x] T053: Name every client and the stored data when uninstalling, and offer to delete that data | depends: - | accepts: AC-034 | files: internal/adapters/cli, internal/adapters/hookenv, docs/ARCHITECTURE.md | class: impl
