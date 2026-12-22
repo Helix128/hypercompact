@@ -68,12 +68,12 @@ func (r record) save(text []byte, existed bool) (record, error) {
 	if err := os.MkdirAll(filepath.Dir(name), 0700); err != nil {
 		return r, err
 	}
-	return r, os.WriteFile(name, text, 0600)
+	return r, writeAtomicBytes(name, text)
 }
 
 func (r record) drop() {
-	_ = os.Remove(r.path)
-	_ = os.Remove(r.path + absentSuffix)
+	_ = removeFile(r.path)
+	_ = removeFile(r.path + absentSuffix)
 	_ = os.Remove(filepath.Dir(r.path)) // only when no other copy is left
 }
 
@@ -143,7 +143,7 @@ func editShared(path string, c change) (err error) {
 			continue
 		}
 		if remove {
-			err = os.Remove(target)
+			err = removeFile(target)
 		} else {
 			err = writeAtomicBytes(target, out)
 		}

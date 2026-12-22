@@ -404,7 +404,7 @@ func TestCodexBlockKeepsWhatIsNotOurs(t *testing.T) {
 	put(t, toml, "a = 1\n")
 	install(t, "codex")
 	// The client adds a subtable, and another table lands between the markers.
-	text := strings.Replace(read(t, toml), codexMCPEndTag, "enabled = true\n[mcp_servers.hypercompact-skills.env]\nK = \"v\"\n# theirs\n[other]\nb = [\n  [1],\n]\n"+codexMCPEndTag, 1)
+	text := strings.Replace(read(t, toml), codexMCPEndTag, "[mcp_servers.hypercompact-skills.env]\nK = \"v\"\n# theirs\n[other]\nb = [\n  [1],\n]\n"+codexMCPEndTag, 1)
 	put(t, toml, text)
 	install(t, "codex")
 	if got := read(t, toml); got != text {
@@ -426,10 +426,10 @@ func TestCodexBlockKeepsWhatIsNotOurs(t *testing.T) {
 	if got := read(t, toml); got != "a = 1\n\n" {
 		t.Fatalf("unmarked table: %q", got)
 	}
-	// A table with our name that is not ours is refused and kept.
+	// A table with our name that is not ours is kept.
 	own := "[mcp_servers.hypercompact-skills]\ncommand = \"mine\"\n"
 	put(t, toml, own)
-	if _, err := Install("codex", "user", ".", "compact", testBin); err == nil || read(t, toml) != own {
+	if _, err := Install("codex", "user", ".", "compact", testBin); err != nil || read(t, toml) != own {
 		t.Fatalf("err=%v %q", err, read(t, toml))
 	}
 }

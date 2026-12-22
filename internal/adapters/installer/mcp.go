@@ -3,11 +3,15 @@ package installer
 import (
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
+	"time"
+
+	"github.com/BurntSushi/toml"
 )
 
 const (
@@ -135,8 +139,9 @@ func isMCPInstalled(agent, scope, projectDir string) bool {
 		if err != nil {
 			return false
 		}
-		lines, err := tomlLines(string(b))
-		return err == nil && slices.ContainsFunc(lines, isOurHeader)
+		m, err := decodeTOML(b)
+		_, found := codexServer(m)
+		return err == nil && found
 	}
 	if hasJSONMCP(path) {
 		return true
@@ -204,42 +209,63 @@ func upsertCodexTOMLMCP(path, selfBin string) error {
 	command := fmt.Sprintf("command = \"%s\"", escaped)
 	return editShared(path, change{
 		edit: func(orig []byte, _ bool, _ record) ([]byte, bool, error) {
+			m, err := decodeTOML(orig)
+			if err != nil {
+				return nil, false, err
+			}
 			s := string(orig)
-			eol := lineEnding(s)
 			lines, err := tomlLines(s)
 			if err != nil {
 				return nil, false, err
 			}
-			table := false
-			for i, l := range lines {
-				table = table || isOurHeader(l)
-				if l.kind == tomlOurs && !l.inString && strings.HasPrefix(strings.TrimSpace(l.text), "command") {
-					if strings.TrimSpace(l.text) != command {
+			server, found := codexServer(m)
+			// One that the user wrote or edited stays, and is named.
+			if found && (!releaseTable(server, lines) || server.(map[string]any)["command"] == selfBin) {
+				return orig, false, nil
+			}
+			eol := lineEnding(s)
+			var out []byte
+			if found {
+				for i, l := range lines {
+					if l.kind == tomlOurs && !l.inString && strings.HasPrefix(strings.TrimSpace(l.text), "command") {
 						lines[i].text = command + eol
+						out = []byte(joinTOML(lines))
+						break
 					}
-					return []byte(joinTOML(lines)), false, nil
+				}
+			} else {
+				if _, ok := m["mcp_servers"].(map[string]any); m["mcp_servers"] != nil && !ok || inlineServers(lines) {
+					return nil, false, errors.New("mcp_servers is not written as tables, so nothing can be added to it; write it as [mcp_servers.NAME] tables")
+				}
+				// Markers left without a table go before the new block.
+				s = joinTOML(slices.DeleteFunc(lines, func(l tomlLine) bool { return l.kind == tomlMarker }))
+				switch {
+				case s == "":
+				case strings.HasSuffix(s, "\n"):
+					s += eol
+				default:
+					s += eol + eol
+				}
+				block := fmt.Sprintf("%s\n[mcp_servers.%s]\n%s\nargs = [\"skills\", \"mcp\"]\n%s\n",
+					codexMCPBeginTag, skillsMCPName, command, codexMCPEndTag)
+				out = []byte(s + strings.ReplaceAll(block, "\n", eol))
+			}
+			if m, err = decodeTOML(out); err == nil {
+				if server, _ = codexServer(m); server == nil || server.(map[string]any)["command"] != selfBin {
+					err = errUneditable
 				}
 			}
-			if table {
-				return nil, false, fmt.Errorf("it has a [mcp_servers.%s] that Hypercompact did not write", skillsMCPName)
+			if err != nil {
+				return nil, false, err
 			}
-			// Markers left without a table go before the new block.
-			s = joinTOML(slices.DeleteFunc(lines, func(l tomlLine) bool { return l.kind == tomlMarker }))
-			switch {
-			case s == "":
-			case strings.HasSuffix(s, "\n"):
-				s += eol
-			default:
-				s += eol + eol
-			}
-			block := fmt.Sprintf("%s\n[mcp_servers.%s]\n%s\nargs = [\"skills\", \"mcp\"]\n%s\n",
-				codexMCPBeginTag, skillsMCPName, command, codexMCPEndTag)
-			return []byte(s + strings.ReplaceAll(block, "\n", eol)), false, nil
+			return out, false, nil
 		},
 		check: checkTOML,
 		ours:  hasTOMLBlock,
 	})
 }
+
+var errUneditable = fmt.Errorf("[mcp_servers.%s] is written in a way Hypercompact cannot edit", skillsMCPName)
 
 func removeCodexTOMLMCP(path string) error {
 	return editShared(path, change{
@@ -247,9 +273,16 @@ func removeCodexTOMLMCP(path string) error {
 			if !existed {
 				return nil, true, nil
 			}
+			m, err := decodeTOML(orig)
+			if err != nil {
+				return nil, false, err
+			}
 			lines, err := tomlLines(string(orig))
 			if err != nil {
 				return nil, false, err
+			}
+			if server, found := codexServer(m); found && !releaseTable(server, lines) {
+				return orig, false, nil
 			}
 			var kept []tomlLine
 			removed, atEnd := false, false
@@ -265,6 +298,12 @@ func removeCodexTOMLMCP(path string) error {
 				removed, atEnd = true, true
 			}
 			out := joinTOML(kept)
+			if m, err = decodeTOML([]byte(out)); err != nil {
+				return nil, false, err
+			}
+			if _, found := codexServer(m); found {
+				return nil, false, errUneditable
+			}
 			if atEnd && r.found && len(r.text) > 0 && out == string(r.text)+lineEnding(string(orig)) {
 				out = string(r.text)
 			}
@@ -276,9 +315,123 @@ func removeCodexTOMLMCP(path string) error {
 	})
 }
 
+// hasTOMLBlock reports whether the file holds our markers or a release table.
 func hasTOMLBlock(b []byte) bool {
 	lines, err := tomlLines(string(b))
-	return err == nil && slices.ContainsFunc(lines, func(l tomlLine) bool { return l.kind != tomlOther })
+	if err != nil {
+		return false
+	}
+	m, err := decodeTOML(b)
+	server, found := codexServer(m)
+	return err == nil && found && releaseTable(server, lines) || slices.ContainsFunc(lines, func(l tomlLine) bool { return l.kind == tomlMarker })
+}
+
+func decodeTOML(b []byte) (map[string]any, error) {
+	var m map[string]any
+	_, err := toml.Decode(string(b), &m)
+	return m, err
+}
+
+// codexServer is the server with our name, however it is spelled.
+func codexServer(m map[string]any) (any, bool) {
+	servers, _ := m["mcp_servers"].(map[string]any)
+	v, ok := servers[skillsMCPName]
+	return v, ok
+}
+
+// releaseTable applies the JSON rule to the table's own keys. Its subtables,
+// which the client adds, go with it; a table value written among its own keys
+// does not.
+func releaseTable(v any, lines []tomlLine) bool {
+	table, ok := v.(map[string]any)
+	if !ok {
+		return false
+	}
+	var section strings.Builder
+	inside := false
+	for _, l := range lines {
+		if l.header {
+			inside = isOurHeader(l)
+		}
+		if inside {
+			section.WriteString(l.text)
+		}
+	}
+	if m, err := decodeTOML([]byte(section.String())); err != nil {
+		return false
+	} else if written, found := codexServer(m); found && !releaseServer(written) {
+		return false
+	}
+	own := map[string]any{}
+	for key, v := range table {
+		if _, sub := v.(map[string]any); !sub {
+			own[key] = v
+		}
+	}
+	return releaseServer(own)
+}
+
+func editedCodexServer(path string) bool {
+	b, _, err := readFile(path)
+	if err != nil {
+		return false
+	}
+	lines, err := tomlLines(string(b))
+	if err != nil {
+		return false
+	}
+	m, err := decodeTOML(b)
+	server, found := codexServer(m)
+	return err == nil && found && !releaseTable(server, lines)
+}
+
+// inlineServers reports mcp_servers defined as a value of the root table. TOML
+// forbids adding to it, which the parser does not enforce. Each key is read by
+// the parser, so every spelling of it counts.
+func inlineServers(lines []tomlLine) bool {
+	for _, l := range lines {
+		if l.header {
+			break
+		}
+		for i := 0; !l.inString && i < len(l.text); i++ {
+			if l.text[i] != '=' {
+				continue
+			}
+			if m, err := decodeTOML([]byte(l.text[:i] + "= 0")); err == nil {
+				if v, ok := m["mcp_servers"]; ok {
+					_, table := v.(map[string]any)
+					return !table
+				}
+				break
+			}
+		}
+	}
+	return false
+}
+
+// comparable makes decoded TOML values equal when the text means the same.
+func comparable(v any) any {
+	switch v := v.(type) {
+	case map[string]any:
+		for key, child := range v {
+			v[key] = comparable(child)
+		}
+	case []map[string]any:
+		for _, child := range v {
+			comparable(child)
+		}
+	case []any:
+		for i, child := range v {
+			v[i] = comparable(child)
+		}
+	case float64:
+		if math.IsNaN(v) {
+			return "nan float"
+		}
+	case time.Time:
+		return "time " + v.Format(time.RFC3339Nano) + " " + v.Location().String()
+	}
+	return v
 }
 
 const (
@@ -291,6 +444,7 @@ type tomlLine struct {
 	text     string // with its line ending
 	kind     int
 	inString bool // it starts inside a multi-line string
+	header   bool // it is a table header
 }
 
 func joinTOML(lines []tomlLine) string {
@@ -301,9 +455,12 @@ func joinTOML(lines []tomlLine) string {
 	return b.String()
 }
 
+// trimTOML is a line without its indent, ending and byte order mark.
+func trimTOML(line string) string { return strings.TrimSpace(strings.TrimPrefix(line, bom)) }
+
 // isOurHeader reports a header of our table, whoever wrote it.
 func isOurHeader(l tomlLine) bool {
-	return !l.inString && strings.HasPrefix(strings.TrimSpace(l.text), "[mcp_servers."+skillsMCPName+"]")
+	return !l.inString && strings.HasPrefix(trimTOML(l.text), "[mcp_servers."+skillsMCPName+"]")
 }
 
 // scanTOML reads one line that starts inside the multi-line string opened by
@@ -345,12 +502,12 @@ func scanTOML(line, open string) (string, int) {
 
 // tomlLines tells our lines from the rest. The markers are only comments, so
 // whatever someone else put between them is theirs. A table with our name is
-// ours when the markers are there or it runs our command. Text inside a
-// multi-line string is never a marker or a header.
+// ours to edit; whether it is ours at all is read from the decoded document.
+// Text inside a multi-line string is never a marker or a header.
 func tomlLines(s string) ([]tomlLine, error) {
 	var lines []tomlLine
 	var brackets []int // left open by each line
-	open, ours := "", false
+	open := ""
 	for _, text := range strings.SplitAfter(s, "\n") {
 		if text == "" {
 			continue
@@ -359,9 +516,6 @@ func tomlLines(s string) ([]tomlLine, error) {
 		var left int
 		open, left = scanTOML(text, open)
 		brackets = append(brackets, left)
-		if line := strings.TrimSpace(text); !l.inString {
-			ours = ours || line == codexMCPBeginTag || !strings.HasPrefix(line, "#") && strings.Contains(line, `["skills", "mcp"]`)
-		}
 		lines = append(lines, l)
 	}
 	if open != "" {
@@ -369,7 +523,7 @@ func tomlLines(s string) ([]tomlLine, error) {
 	}
 	inTable, depth := false, 0
 	for i, l := range lines {
-		line := strings.TrimSpace(l.text)
+		line := trimTOML(l.text)
 		if !l.inString {
 			switch {
 			case line == codexMCPBeginTag || line == codexMCPEndTag:
@@ -378,7 +532,8 @@ func tomlLines(s string) ([]tomlLine, error) {
 			case line == "" || strings.HasPrefix(line, "#"):
 				continue
 			case depth == 0 && strings.HasPrefix(line, "["):
-				inTable = ours && (isOurHeader(l) || strings.HasPrefix(line, "[mcp_servers."+skillsMCPName+"."))
+				lines[i].header = true
+				inTable = isOurHeader(l) || strings.HasPrefix(line, "[mcp_servers."+skillsMCPName+".")
 			}
 		}
 		depth = max(0, depth+brackets[i])
@@ -389,8 +544,27 @@ func tomlLines(s string) ([]tomlLine, error) {
 	return lines, nil
 }
 
-// checkTOML compares everything that is not ours, line by line.
+// checkTOML parses both texts and refuses a change to any value but our server,
+// or to any line that is not ours.
 func checkTOML(orig, out []byte) error {
+	var docs [2]map[string]any
+	for i, b := range [][]byte{orig, out} {
+		m, err := decodeTOML(b)
+		if err != nil {
+			return err
+		}
+		if servers, ok := m["mcp_servers"].(map[string]any); ok {
+			delete(servers, skillsMCPName)
+			if len(servers) == 0 {
+				delete(m, "mcp_servers")
+			}
+		}
+		comparable(m)
+		docs[i] = m
+	}
+	if !reflect.DeepEqual(docs[0], docs[1]) {
+		return errors.New("the change would have touched settings that are not Hypercompact's")
+	}
 	var texts [2]string
 	for i, b := range [][]byte{orig, out} {
 		lines, err := tomlLines(string(b))

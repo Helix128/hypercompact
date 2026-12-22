@@ -48,7 +48,8 @@ func TestInwardDependencies(t *testing.T) {
 	}
 }
 
-// TestExternalDependencies restricts dependencies to the Windows system API package.
+// TestExternalDependencies restricts dependencies to the Windows system API
+// package and, in the installer only, a TOML parser.
 func TestExternalDependencies(t *testing.T) {
 	goMod, err := os.ReadFile(filepath.Join("..", "go.mod"))
 	if err != nil {
@@ -56,7 +57,8 @@ func TestExternalDependencies(t *testing.T) {
 	}
 	for _, line := range strings.Split(string(goMod), "\n") {
 		trimmed := strings.TrimSpace(line)
-		if (strings.HasPrefix(trimmed, "require ") && trimmed != "require golang.org/x/sys v0.35.0") || trimmed == "require (" {
+		allowed := trimmed == "require golang.org/x/sys v0.35.0" || trimmed == "require github.com/BurntSushi/toml v1.6.0"
+		if strings.HasPrefix(trimmed, "require ") && !allowed || trimmed == "require (" {
 			t.Fatalf("go.mod contains external require directive: %q", trimmed)
 		}
 	}
@@ -80,7 +82,8 @@ func TestExternalDependencies(t *testing.T) {
 					return err
 				}
 				firstSeg, _, _ := strings.Cut(dep, "/")
-				if strings.Contains(firstSeg, ".") && !strings.HasPrefix(dep, project) && dep != "golang.org/x/sys/windows" {
+				if strings.Contains(firstSeg, ".") && !strings.HasPrefix(dep, project) && dep != "golang.org/x/sys/windows" &&
+					!(dep == "github.com/BurntSushi/toml" && strings.HasPrefix(filepath.ToSlash(path), "../internal/adapters/installer/")) {
 					t.Errorf("%s imports external package %q", path, dep)
 				}
 			}

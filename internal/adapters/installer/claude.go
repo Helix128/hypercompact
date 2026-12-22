@@ -215,7 +215,8 @@ func editedClaudeEntries(settings string) (bool, error) {
 }
 
 // installClaudeUser leaves one form: the plugin folder when Claude Code lists
-// it, entries in the settings files otherwise.
+// it, entries in the settings files otherwise. The form that works is removed
+// only once the other one is in place.
 func installClaudeUser(mode, selfBin, settings string, inSettings bool) (string, error) {
 	dir, err := claudePluginDir()
 	if err != nil {
@@ -236,55 +237,74 @@ func installClaudeUser(mode, selfBin, settings string, inSettings bool) (string,
 			}
 		}
 	}
-	if err := removeClaudePlugin(); err != nil {
+	path, err := installClaudeCodex("claude", "user", ".", mode, selfBin, settings)
+	if err != nil {
 		return "", err
 	}
-	return installClaudeCodex("claude", "user", ".", mode, selfBin, settings)
+	return path, removeClaudePlugin()
 }
 
+// tryClaudePlugin writes the folder and, if Claude Code lists it, takes out
+// what an earlier version inserted.
 func tryClaudePlugin(dir, mode, selfBin string) (bool, error) {
 	present := holdsOurs(filepath.Join(dir, "hooks", "hooks.json"), "handle claude")
 	if _, err := LookPath("claude"); err != nil && !present {
 		return false, nil
 	}
+	old, err := oldClaudeEntries()
+	if err != nil {
+		return false, err
+	}
+	for _, f := range old {
+		if err := editable(f.path); err != nil {
+			return false, err
+		}
+	}
 	if err := writeClaudePlugin(dir, mode, selfBin); err != nil {
-		return false, errors.Join(err, removeClaudePlugin())
+		return false, err
 	}
 	out, err := ListPlugins()
 	var list any
 	listed := err == nil && json.Unmarshal(out, &list) == nil && lists(list)
 	// When claude cannot be run, the form already there is kept.
 	if !listed && !(errors.Is(err, errNoClaude) && present) {
-		return false, removeClaudePlugin()
+		return false, nil
 	}
-	// The folder is in place; now take out what an earlier version inserted.
-	if err := removeClaudeEntries(); err != nil {
-		return false, errors.Join(err, removeClaudePlugin())
+	for _, f := range old {
+		if err := cleanJSON(f.path, f.marker); err != nil {
+			return false, err
+		}
 	}
 	return true, nil
 }
 
-// removeClaudeEntries cleans the settings files that mention us. The others are
-// not even parsed: a folder install has no business with them.
-func removeClaudeEntries() error {
+type sharedEntry struct{ path, marker string }
+
+// oldClaudeEntries lists the settings files that mention us. The others are not
+// even parsed: a folder install has no business with them.
+func oldClaudeEntries() ([]sharedEntry, error) {
 	settings, err := configPath("claude", "user", ".")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	mcp, err := mcpConfigPath("claude", "user", ".")
 	if err != nil {
-		return err
+		return nil, err
 	}
-	var errs []error
-	for _, f := range []struct{ path, marker, sign string }{{settings, "handle claude", " handle claude"}, {mcp, noHooks, skillsMCPName}} {
-		b, _, err := readFile(f.path)
+	var old []sharedEntry
+	for _, f := range []struct {
+		entry sharedEntry
+		sign  string
+	}{{sharedEntry{settings, "handle claude"}, " handle claude"}, {sharedEntry{mcp, noHooks}, skillsMCPName}} {
+		b, _, err := readFile(f.entry.path)
 		if err != nil {
-			errs = append(errs, err)
-		} else if strings.Contains(string(b), f.sign) {
-			errs = append(errs, cleanJSON(f.path, f.marker))
+			return nil, err
+		}
+		if strings.Contains(string(b), f.sign) {
+			old = append(old, f.entry)
 		}
 	}
-	return errors.Join(errs...)
+	return old, nil
 }
 
 // removeClaudePlugin removes the files as we wrote them, the manifest first,
@@ -303,7 +323,7 @@ func removeClaudePlugin() error {
 		if slices.Contains(edited, path) {
 			continue
 		}
-		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := removeFile(path); err != nil {
 			return err
 		}
 	}
@@ -325,13 +345,19 @@ func EditedEntries(agent, scope, projectDir string) []string {
 	for _, ev := range editedEvents(hooks, "handle "+agent) {
 		entries = append(entries, fmt.Sprintf("the hook under hooks.%s in %s", ev, settings))
 	}
-	if agent != "claude" {
+	mcp, err := mcpConfigPath(agent, scope, projectDir)
+	if err != nil {
 		return entries
 	}
-	if mcp, err := mcpConfigPath(agent, scope, projectDir); err == nil {
-		if servers, _ := readJSONMap(mcp); editedServer(servers) {
-			entries = append(entries, fmt.Sprintf("the server %s in %s", skillsMCPName, mcp))
-		}
+	edited := false
+	if agent == "codex" {
+		edited = editedCodexServer(mcp)
+	} else {
+		servers, _ := readJSONMap(mcp)
+		edited = editedServer(servers)
+	}
+	if edited {
+		entries = append(entries, fmt.Sprintf("the server %s in %s", skillsMCPName, mcp))
 	}
 	return entries
 }

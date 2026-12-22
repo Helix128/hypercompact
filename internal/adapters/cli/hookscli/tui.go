@@ -386,7 +386,7 @@ func readKey(in io.Reader) (string, error) {
 	}
 }
 
-func runInstallTUI(scope, dir, asked string, out io.Writer) error {
+func runInstallTUI(scope, dir, asked string, inSettings bool, out io.Writer) error {
 	statuses, err := installer.InspectStatus(scope, dir)
 	if err != nil {
 		return err
@@ -444,7 +444,7 @@ func runInstallTUI(scope, dir, asked string, out io.Writer) error {
 		if asked == "" && !m.modeChosen {
 			mode = installer.InstalledMode(agent, m.scope, m.dir)
 		}
-		hookPath, err := installer.Install(agent, m.scope, m.dir, mode, selfBin)
+		hookPath, err := installer.Install(agent, m.scope, m.dir, mode, selfBin, inSettings)
 		if err != nil {
 			return err
 		}

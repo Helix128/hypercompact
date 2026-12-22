@@ -227,12 +227,12 @@ func installCmd(args []string, out io.Writer) error {
 	}
 	if target == "" {
 		if *useTUI || (isTerminal(os.Stdin) && isTerminal(os.Stdout)) {
-			return runInstallTUI(*scope, *dir, *mode, out)
+			return runInstallTUI(*scope, *dir, *mode, *inSettings, out)
 		}
 		return errMissingTarget
 	}
 	if *useTUI {
-		return runInstallTUI(*scope, *dir, *mode, out)
+		return runInstallTUI(*scope, *dir, *mode, *inSettings, out)
 	}
 	targets, err := expandTargets(target)
 	if err != nil {

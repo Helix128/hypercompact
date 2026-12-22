@@ -216,15 +216,47 @@ func inLineComment(b []byte, i int) bool {
 	return err == nil && i > 0 && blank[i-1] != b[i-1] && !bytes.HasSuffix(b[:i], []byte("*/"))
 }
 
-// removeItem takes member or element i out of the container n.
+// commentsIn returns the comments of a value or member that is valid JSON.
+func commentsIn(b []byte) []string {
+	blank, err := blankComments(b)
+	if err != nil {
+		return nil
+	}
+	var found []string
+	for i := 0; i < len(b); i++ {
+		if b[i] != '/' || blank[i] == b[i] {
+			continue
+		}
+		end := i
+		if b[i+1] == '*' {
+			end = i + 4 + bytes.Index(b[i+2:], []byte("*/"))
+		} else {
+			for end < len(b) && b[end] != '\n' && b[end] != '\r' {
+				end++
+			}
+		}
+		found = append(found, string(b[i:end]))
+		i = end - 1
+	}
+	return found
+}
+
+// removeItem takes member or element i out of the container n. Comments inside
+// it stay where it was: they are not ours.
 func removeItem(b []byte, n *node, i int) []byte {
 	it := n.items[i]
+	comments := commentsIn(b[it.start:it.val.end])
+	eol, indent := lineEnding(string(b)), lineIndent(b, it.start)
 	if i < len(n.items)-1 {
+		kept := ""
+		for _, c := range comments {
+			kept += c + eol + indent
+		}
 		next := n.items[i+1].start
 		if string(bytes.TrimSpace(b[it.val.end:next])) == "," {
-			return splice(b, it.start, next, "")
+			return splice(b, it.start, next, kept)
 		}
-		return splice(b, skipSpaceBack(b, it.start), it.comma+1, "")
+		return splice(b, skipSpaceBack(b, it.start), it.comma+1, kept)
 	}
 	start, end := skipSpaceBack(b, it.start), it.val.end
 	if it.comma >= 0 {
@@ -233,7 +265,14 @@ func removeItem(b []byte, n *node, i int) []byte {
 	if nl := bytes.IndexByte(b[start:it.start], '\n'); nl >= 0 && end < len(b) && b[end] != '\r' && b[end] != '\n' && inLineComment(b, start) {
 		start += nl + 1
 	}
-	b = splice(b, start, end, "")
+	kept := ""
+	for _, c := range comments {
+		kept += eol + indent + c
+	}
+	if len(comments) > 0 && !bytes.HasPrefix(b[end:], []byte("\n")) && !bytes.HasPrefix(b[end:], []byte("\r")) {
+		kept += eol + indent
+	}
+	b = splice(b, start, end, kept)
 	if it.comma < 0 && i > 0 {
 		comma := n.items[i-1].comma
 		b = splice(b, comma, comma+1, "")

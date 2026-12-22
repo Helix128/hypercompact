@@ -91,17 +91,39 @@ func resolveTarget(path string) (string, error) {
 
 // writeAtomicBytes writes b to a temp file in the target directory, fsyncs it and
 // renames it over path, preserving the existing mode (default 0600) and symlinks.
-func writeAtomicBytes(path string, b []byte) error {
-	path, err := resolveTarget(path)
+func writeAtomicBytes(path string, b []byte) (err error) {
+	path, err = resolveTarget(path)
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+	defer func() {
+		if err != nil {
+			err = fmt.Errorf("cannot write %s: %w", path, err)
+		}
+	}()
+	mode := os.FileMode(0600)
+	prev, existed, err := readFile(path)
+	if err != nil {
 		return err
 	}
-	mode := os.FileMode(0600)
-	if fi, err := os.Stat(path); err == nil {
-		mode = fi.Mode().Perm()
+	if existed {
+		if fi, err := os.Stat(path); err == nil {
+			mode = fi.Mode().Perm()
+		}
+	}
+	var missing []string
+	for dir := filepath.Dir(path); ; dir = filepath.Dir(dir) {
+		if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) || dir == filepath.Dir(dir) {
+			break
+		}
+		missing = append(missing, dir)
+	}
+	// Undone last to first: the file, then the deepest folder, then its parents.
+	for _, dir := range slices.Backward(missing) {
+		onUndo(func() error { _ = os.Remove(dir); return nil }) // only when empty
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return err
 	}
 	f, err := os.CreateTemp(filepath.Dir(path), ".hc-tmp-")
 	if err != nil {
@@ -121,7 +143,78 @@ func writeAtomicBytes(path string, b []byte) error {
 	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	if err := rename(tmp, path); err != nil {
+		return err
+	}
+	onUndo(func() error { return restore(path, true, b, prev, existed, mode) })
+	return nil
+}
+
+// removeFile deletes a file in a way a failed install can take back.
+func removeFile(path string) error {
+	prev, existed, err := readFile(path)
+	if err != nil || !existed {
+		return err
+	}
+	mode := os.FileMode(0600)
+	if fi, err := os.Stat(path); err == nil {
+		mode = fi.Mode().Perm()
+	}
+	if err := removePath(path); err != nil {
+		return err
+	}
+	onUndo(func() error { return restore(path, false, nil, prev, true, mode) })
+	return nil
+}
+
+// restore puts a file back, unless someone else has changed it since we did.
+// present is false when we removed it; written may be empty.
+func restore(path string, present bool, written, prev []byte, existed bool, mode os.FileMode) error {
+	now, there, err := readFile(path)
+	if err != nil {
+		return err
+	}
+	if there != present || !bytes.Equal(now, written) {
+		return fmt.Errorf("%s was changed by another program and was not put back", path)
+	}
+	if !existed {
+		return os.Remove(path)
+	}
+	if err := writeAtomicBytes(path, prev); err != nil {
+		return err
+	}
+	return os.Chmod(path, mode)
+}
+
+// The two steps that change a file, replaced by tests to fail them.
+var rename, removePath = os.Rename, os.Remove
+
+// journal holds the way back from every step of the install that is running.
+var journal *[]func() error
+
+func onUndo(f func() error) {
+	if journal != nil {
+		*journal = append(*journal, f)
+	}
+}
+
+// atomically runs fn and takes back its file changes if it fails, so the setup
+// that worked before still works. Undoing stops at the first file that cannot
+// be put back: the earlier steps stay, and with them the form they wrote.
+func atomically(fn func() error) error {
+	var steps []func() error
+	journal = &steps
+	defer func() { journal = nil }()
+	err := fn()
+	journal = nil
+	if err != nil {
+		for _, undo := range slices.Backward(steps) {
+			if failed := undo(); failed != nil {
+				return errors.Join(err, failed)
+			}
+		}
+	}
+	return err
 }
 
 // lineEnding is CRLF for text that uses it throughout, LF otherwise.
@@ -212,7 +305,18 @@ func findInstalledMode(groups []any, marker string) (bool, string) {
 // Install registers official hooks for claude, codex, agy, or opencode without overwriting user hooks.
 // Claude Code gets a plugin folder of its own when it lists it; inSettings asks
 // for entries in its settings files instead.
-func Install(agent, scope, projectDir, mode, selfBin string, inSettings ...bool) (string, error) {
+func Install(agent, scope, projectDir, mode, selfBin string, inSettings ...bool) (path string, err error) {
+	err = atomically(func() error {
+		path, err = installAgent(agent, scope, projectDir, mode, selfBin, slices.Contains(inSettings, true))
+		return err
+	})
+	if err != nil {
+		return "", err
+	}
+	return path, nil
+}
+
+func installAgent(agent, scope, projectDir, mode, selfBin string, inSettings bool) (string, error) {
 	if !policy.ValidMode(mode) {
 		return "", errors.New("mode must be observe or compact")
 	}
@@ -221,15 +325,7 @@ func Install(agent, scope, projectDir, mode, selfBin string, inSettings ...bool)
 		return "", err
 	}
 	if agent == "agy" {
-		_, statErr := os.Stat(path)
-		freshDir := errors.Is(statErr, os.ErrNotExist)
-		if err := os.MkdirAll(path, 0755); err != nil {
-			return "", err
-		}
 		if err := installAgy(path, scope, projectDir, mode, selfBin); err != nil {
-			if freshDir { // only remove a plugin dir we just created
-				err = errors.Join(err, os.RemoveAll(path))
-			}
 			return "", err
 		}
 		return path, nil
@@ -241,7 +337,7 @@ func Install(agent, scope, projectDir, mode, selfBin string, inSettings ...bool)
 		return path, writeAtomicBytes(path, opencodePlugin(selfBin, mode))
 	}
 	if agent == "claude" && scope == "user" {
-		return installClaudeUser(mode, selfBin, path, slices.Contains(inSettings, true))
+		return installClaudeUser(mode, selfBin, path, inSettings)
 	}
 	return installClaudeCodex(agent, scope, projectDir, mode, selfBin, path)
 }
@@ -366,18 +462,8 @@ func insertHooks(path, marker string, all map[string]any) error {
 		if hasGroups(m, marker, want) {
 			return b, nil
 		}
-		if v, ok := m["hooks"]; ok {
-			hooks, ok := v.(map[string]any)
-			if !ok {
-				return nil, errors.New(`"hooks" is not an object`)
-			}
-			for ev := range want {
-				if v, ok := hooks[ev]; ok {
-					if _, ok := v.([]any); !ok {
-						return nil, fmt.Errorf("hooks.%s is not a list", ev)
-					}
-				}
-			}
+		if err := shape(m); err != nil {
+			return nil, err
 		}
 		b, emptied, err := removeHandlers(b, marker)
 		if err != nil {
@@ -412,45 +498,67 @@ func insertHooks(path, marker string, all map[string]any) error {
 }
 
 func installClaudeCodex(agent, scope, projectDir, mode, selfBin, path string) (string, error) {
-	prev, existed, err := readFile(path)
+	// Every file is checked before the first one is changed.
+	mcp, err := mcpConfigPath(agent, scope, projectDir)
 	if err != nil {
 		return "", err
 	}
-	marker := "handle " + agent
-	if err := insertHooks(path, marker, hookGroups(agent, mode, selfBin)); err != nil {
+	if err := errors.Join(editable(path), editable(mcp)); err != nil {
 		return "", err
 	}
-	written, _, err := readFile(path)
-	if err != nil {
+	if err := insertHooks(path, "handle "+agent, hookGroups(agent, mode, selfBin)); err != nil {
 		return "", err
 	}
 	if err := installMCP(agent, scope, projectDir, selfBin); err != nil {
-		// Roll back the hooks so a failed install is not left half-applied.
-		return "", errors.Join(err, rollback(path, marker, prev, written, existed))
+		return "", err
 	}
 	return path, nil
 }
 
-// rollback puts a file back as it was before a failed install, or takes our
-// entries out if someone else has changed it since.
-func rollback(path, marker string, prev, written []byte, existed bool) error {
-	if existed && bytes.Equal(prev, written) {
-		return nil
+// editable reports why a shared file could not take our entries.
+func editable(path string) error {
+	target, err := resolveTarget(path)
+	if err != nil {
+		return err
 	}
-	return editShared(path, change{
-		edit: func(orig []byte, stillThere bool, r record) ([]byte, bool, error) {
-			switch {
-			case !bytes.Equal(orig, written):
-				return removeOurs(orig, stillThere, r, marker)
-			case !existed:
-				return nil, true, nil
+	b, existed, err := readFile(target)
+	if err != nil || !existed {
+		return err
+	}
+	if filepath.Ext(path) == ".toml" {
+		_, err = decodeTOML(b)
+	} else {
+		var m map[string]any
+		if m, err = decodeJSON(b); err == nil {
+			err = shape(m)
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("%s was left alone: %w", path, err)
+	}
+	return nil
+}
+
+// shape refuses containers of our entries that hold something else.
+func shape(m map[string]any) error {
+	if v, ok := m["mcpServers"]; ok {
+		if _, ok := v.(map[string]any); !ok {
+			return errors.New(`"mcpServers" is not an object`)
+		}
+	}
+	v, ok := m["hooks"]
+	hooks, isMap := v.(map[string]any)
+	if ok && !isMap {
+		return errors.New(`"hooks" is not an object`)
+	}
+	for _, ev := range hookEvents {
+		if v, ok := hooks[ev]; ok {
+			if _, ok := v.([]any); !ok {
+				return fmt.Errorf("hooks.%s is not a list", ev)
 			}
-			return prev, false, nil
-		},
-		check:    checkJSON(marker, ""),
-		ours:     hasOurJSON(marker),
-		removing: !hasOurJSON(marker)(prev),
-	})
+		}
+	}
+	return nil
 }
 
 // Uninstall removes only Hypercompact's hook entries/plugin for the target agent.
