@@ -15,7 +15,7 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	os.Setenv("XDG_STATE_HOME", state)
-	for _, name := range []string{"CLAUDE_PLUGIN_ROOT", "CLAUDE_PROJECT_DIR"} {
+	for _, name := range []string{"CLAUDE_PLUGIN_ROOT", "CLAUDE_PROJECT_DIR", LauncherEnv} {
 		os.Unsetenv(name)
 	}
 	LookPath = func(string) (string, error) { return "", exec.ErrNotFound }

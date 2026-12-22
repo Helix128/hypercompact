@@ -713,3 +713,92 @@ func TestListPluginsReadsClaude(t *testing.T) {
 		t.Errorf("no claude: %v", err)
 	}
 }
+
+func TestCodexTextInsideStringsIsNotOurs(t *testing.T) {
+	sample := "# BEGIN hypercompact-skills MCP\n[mcp_servers.hypercompact-skills]\ncommand = \"x\"\nargs = [\"skills\", \"mcp\"]\n# END hypercompact-skills MCP\n"
+	for name, text := range map[string]string{
+		"basic":   "developer_instructions = \"\"\"\nsay \\\"\"\" then:\n" + sample + "\n\"\"\"\n",
+		"literal": "developer_instructions = '''\n" + sample + "'''\n",
+		"quotes":  "a = \"'''\" # \"\"\"\nb = '\"\"\"'\nc = \"\"\"one line\"\"\"\"\nd = \"\"\"\n[mcp_servers.hypercompact-skills]\n\"\"\"\n",
+	} {
+		for eol, end := range map[string]string{"lf": "\n", "crlf": "\r\n"} {
+			t.Run(name+" "+eol, func(t *testing.T) {
+				h := newHome(t)
+				toml := filepath.Join(h.codex, "config.toml")
+				want := strings.ReplaceAll(text, "\n", end)
+				put(t, toml, want)
+				if isMCPInstalled("codex", "user", ".") {
+					t.Fatal("a sample counts as installed")
+				}
+				uninstall(t, "codex")
+				if got := read(t, toml); got != want {
+					t.Fatalf("uninstall before install: %q", got)
+				}
+				install(t, "codex")
+				if got := read(t, toml); !strings.HasPrefix(got, want) || strings.Count(got, codexMCPBeginTag) != strings.Count(want, codexMCPBeginTag)+1 || !isMCPInstalled("codex", "user", ".") {
+					t.Fatalf("installed: %q", got)
+				}
+				uninstall(t, "codex")
+				if got := read(t, toml); got != want {
+					t.Fatalf("want %q\ngot  %q", want, got)
+				}
+			})
+		}
+	}
+	h := newHome(t)
+	toml := filepath.Join(h.codex, "config.toml")
+	broken := "a = \"\"\"\n" + sample
+	put(t, toml, broken)
+	for what, run := range map[string]func() error{
+		"install":   func() error { _, err := Install("codex", "user", ".", "compact", testBin); return err },
+		"uninstall": func() error { _, err := Uninstall("codex", "user", "."); return err },
+	} {
+		if err := run(); err == nil || !strings.Contains(err.Error(), toml) || read(t, toml) != broken {
+			t.Errorf("%s: err=%v file=%q", what, err, read(t, toml))
+		}
+	}
+}
+
+func TestLauncherShadowsOnlyWhatItRuns(t *testing.T) {
+	newHome(t)
+	plugin := hookGroups("claude", "compact", testBin)
+	launcher := LauncherHooks(testBin, "compact")
+	for event := range plugin {
+		if launcher[event] == nil {
+			t.Errorf("%s is not in the launcher's list", event)
+		}
+	}
+	input := func(event, source, tool string) []byte {
+		return []byte(fmt.Sprintf(`{"hook_event_name":%q,"source":%q,"tool_name":%q}`, event, source, tool))
+	}
+	cases := []struct {
+		event, source, tool string
+		launched            bool
+	}{
+		{"SessionStart", "compact", "", true},
+		{"SessionStart", "startup", "", false},
+		{"PreToolUse", "", "Bash", true},
+		{"PostToolUse", "", "mcp__a__b", true},
+		{"PostToolUseFailure", "", "Bash", true},
+		{"PostToolUseFailure", "", "Read", false},
+		{"PreCompact", "", "", true},
+		{"PostCompact", "", "", true},
+		{"Stop", "", "", false},
+	}
+	t.Setenv("CLAUDE_PLUGIN_ROOT", "x")
+	for _, c := range cases {
+		t.Setenv(LauncherEnv, "1")
+		if got := PluginHookShadowed(input(c.event, c.source, c.tool)); got != c.launched {
+			t.Errorf("%+v: %v", c, got)
+		}
+		t.Setenv(LauncherEnv, "")
+		if PluginHookShadowed(input(c.event, c.source, c.tool)) {
+			t.Errorf("%+v: shadowed without the launcher", c)
+		}
+	}
+	t.Setenv("CLAUDE_PLUGIN_ROOT", "")
+	t.Setenv(LauncherEnv, "1")
+	if PluginHookShadowed(input("PreCompact", "", "")) {
+		t.Error("a hook that is not the plugin's is never shadowed")
+	}
+}

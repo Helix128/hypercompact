@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"hypercompact/internal/adapters/cli/hookscli"
@@ -238,29 +239,7 @@ func claudeCmd(ctx context.Context, args []string, in io.Reader, out, errOut io.
 			return err
 		}
 		extraDir = filepath.Dir(selfBin)
-		hookEntry := installer.HookEntry(selfBin, "claude", mode)
-		settingsDoc := map[string]any{
-			"hooks": map[string]any{
-				"SessionStart": []any{
-					map[string]any{"matcher": "compact", "hooks": []any{hookEntry}},
-				},
-				"PreToolUse": []any{
-					map[string]any{"matcher": "Bash", "hooks": []any{hookEntry}},
-				},
-				"PostToolUse": []any{
-					map[string]any{"matcher": "Bash|Grep|Glob|mcp__.*", "hooks": []any{hookEntry}},
-				},
-				"PostToolUseFailure": []any{
-					map[string]any{"matcher": "Bash", "hooks": []any{hookEntry}},
-				},
-				"PreCompact": []any{
-					map[string]any{"hooks": []any{hookEntry}},
-				},
-				"PostCompact": []any{
-					map[string]any{"hooks": []any{hookEntry}},
-				},
-			},
-		}
+		settingsDoc := map[string]any{"hooks": installer.LauncherHooks(selfBin, mode)}
 		settingsBytes, err := json.Marshal(settingsDoc)
 		if err != nil {
 			return err
@@ -274,7 +253,12 @@ func claudeCmd(ctx context.Context, args []string, in io.Reader, out, errOut io.
 	}
 	launchArgs = append(launchArgs, rest...)
 
-	return runClient(ctx, claudeBin, launchArgs, extraDir, in, out, errOut)
+	// Only a launch that passes hooks silences the plugin's copy of them.
+	launcher := ""
+	if mode != "" {
+		launcher = installer.LauncherEnv + "=1"
+	}
+	return runClient(ctx, claudeBin, launchArgs, extraDir, in, out, errOut, launcher)
 }
 
 func codexCmd(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer) error {
@@ -411,13 +395,23 @@ func opencodeCmd(ctx context.Context, args []string, in io.Reader, out, errOut i
 	return runClient(ctx, opencodeBin, args, "", in, out, errOut)
 }
 
-func runClient(ctx context.Context, bin string, args []string, prependPath string, in io.Reader, out, errOut io.Writer) error {
+func runClient(ctx context.Context, bin string, args []string, prependPath string, in io.Reader, out, errOut io.Writer, extraEnv ...string) error {
 	cmd := execCommand(ctx, bin, args...)
 	cmd.Stdin = in
 	cmd.Stdout = out
 	cmd.Stderr = errOut
 	if prependPath != "" {
 		cmd.Env = prependPathEnv(os.Environ(), prependPath)
+	}
+	if len(extraEnv) > 0 {
+		if cmd.Env == nil {
+			cmd.Env = os.Environ()
+		}
+		// An outer launch's mark does not describe this client.
+		cmd.Env = slices.DeleteFunc(cmd.Env, func(e string) bool { return strings.HasPrefix(e, installer.LauncherEnv+"=") })
+		if extraEnv[0] != "" {
+			cmd.Env = append(cmd.Env, extraEnv...)
+		}
 	}
 	if err := cmd.Run(); err != nil {
 		var exitErr *exec.ExitError

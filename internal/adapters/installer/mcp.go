@@ -135,7 +135,8 @@ func isMCPInstalled(agent, scope, projectDir string) bool {
 		if err != nil {
 			return false
 		}
-		return strings.Contains(string(b), "[mcp_servers."+skillsMCPName+"]")
+		lines, err := tomlLines(string(b))
+		return err == nil && slices.ContainsFunc(lines, isOurHeader)
 	}
 	if hasJSONMCP(path) {
 		return true
@@ -205,18 +206,21 @@ func upsertCodexTOMLMCP(path, selfBin string) error {
 		edit: func(orig []byte, _ bool, _ record) ([]byte, bool, error) {
 			s := string(orig)
 			eol := lineEnding(s)
-			lines := tomlLines(s)
+			lines, err := tomlLines(s)
+			if err != nil {
+				return nil, false, err
+			}
 			table := false
 			for i, l := range lines {
-				table = table || l.kind == tomlOurs
-				if l.kind == tomlOurs && strings.HasPrefix(strings.TrimSpace(l.text), "command") {
+				table = table || isOurHeader(l)
+				if l.kind == tomlOurs && !l.inString && strings.HasPrefix(strings.TrimSpace(l.text), "command") {
 					if strings.TrimSpace(l.text) != command {
 						lines[i].text = command + eol
 					}
 					return []byte(joinTOML(lines)), false, nil
 				}
 			}
-			if table || strings.Contains(s, "[mcp_servers."+skillsMCPName+"]") {
+			if table {
 				return nil, false, fmt.Errorf("it has a [mcp_servers.%s] that Hypercompact did not write", skillsMCPName)
 			}
 			// Markers left without a table go before the new block.
@@ -243,9 +247,13 @@ func removeCodexTOMLMCP(path string) error {
 			if !existed {
 				return nil, true, nil
 			}
+			lines, err := tomlLines(string(orig))
+			if err != nil {
+				return nil, false, err
+			}
 			var kept []tomlLine
 			removed, atEnd := false, false
-			for _, l := range tomlLines(string(orig)) {
+			for _, l := range lines {
 				if l.kind == tomlOther {
 					kept, atEnd = append(kept, l), false
 					continue
@@ -269,7 +277,8 @@ func removeCodexTOMLMCP(path string) error {
 }
 
 func hasTOMLBlock(b []byte) bool {
-	return slices.ContainsFunc(tomlLines(string(b)), func(l tomlLine) bool { return l.kind != tomlOther })
+	lines, err := tomlLines(string(b))
+	return err == nil && slices.ContainsFunc(lines, func(l tomlLine) bool { return l.kind != tomlOther })
 }
 
 const (
@@ -279,8 +288,9 @@ const (
 )
 
 type tomlLine struct {
-	text string // with its line ending
-	kind int
+	text     string // with its line ending
+	kind     int
+	inString bool // it starts inside a multi-line string
 }
 
 func joinTOML(lines []tomlLine) string {
@@ -291,49 +301,111 @@ func joinTOML(lines []tomlLine) string {
 	return b.String()
 }
 
-// tomlLines tells our lines from the rest. The markers are only comments, so
-// whatever someone else put between them is theirs. A table with our name is
-// ours when the markers are there or it runs our command.
-func tomlLines(s string) []tomlLine {
-	var lines []tomlLine
-	for _, text := range strings.SplitAfter(s, "\n") {
-		if text != "" {
-			lines = append(lines, tomlLine{text: text})
+// isOurHeader reports a header of our table, whoever wrote it.
+func isOurHeader(l tomlLine) bool {
+	return !l.inString && strings.HasPrefix(strings.TrimSpace(l.text), "[mcp_servers."+skillsMCPName+"]")
+}
+
+// scanTOML reads one line that starts inside the multi-line string opened by
+// open, or outside one if open is empty. It returns the string still open at
+// the end of the line and how many brackets the line left open.
+func scanTOML(line, open string) (string, int) {
+	depth := 0
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+		switch {
+		case open != "":
+			if c == '\\' && open == `"""` {
+				i++
+			} else if strings.HasPrefix(line[i:], open) {
+				// Up to two more quotes may belong to the string itself.
+				for i += 2; i+1 < len(line) && line[i+1] == open[0]; i++ {
+				}
+				open = ""
+			}
+		case c == '#':
+			return "", depth
+		case strings.HasPrefix(line[i:], `"""`) || strings.HasPrefix(line[i:], "'''"):
+			open = line[i : i+3]
+			i += 2
+		case c == '"' || c == '\'':
+			for i++; i < len(line) && line[i] != c; i++ {
+				if line[i] == '\\' && c == '"' {
+					i++
+				}
+			}
+		case c == '[':
+			depth++
+		case c == ']':
+			depth--
 		}
 	}
-	ours := strings.Contains(s, codexMCPBeginTag) || strings.Contains(s, `["skills", "mcp"]`)
+	return open, depth
+}
+
+// tomlLines tells our lines from the rest. The markers are only comments, so
+// whatever someone else put between them is theirs. A table with our name is
+// ours when the markers are there or it runs our command. Text inside a
+// multi-line string is never a marker or a header.
+func tomlLines(s string) ([]tomlLine, error) {
+	var lines []tomlLine
+	var brackets []int // left open by each line
+	open, ours := "", false
+	for _, text := range strings.SplitAfter(s, "\n") {
+		if text == "" {
+			continue
+		}
+		l := tomlLine{text: text, inString: open != ""}
+		var left int
+		open, left = scanTOML(text, open)
+		brackets = append(brackets, left)
+		if line := strings.TrimSpace(text); !l.inString {
+			ours = ours || line == codexMCPBeginTag || !strings.HasPrefix(line, "#") && strings.Contains(line, `["skills", "mcp"]`)
+		}
+		lines = append(lines, l)
+	}
+	if open != "" {
+		return nil, fmt.Errorf("it cannot be parsed: a %s string is never closed", open)
+	}
 	inTable, depth := false, 0
 	for i, l := range lines {
 		line := strings.TrimSpace(l.text)
-		switch {
-		case line == codexMCPBeginTag || line == codexMCPEndTag:
-			lines[i].kind = tomlMarker
-			continue
-		case line == "" || strings.HasPrefix(line, "#"):
-			continue
-		case depth == 0 && strings.HasPrefix(line, "["):
-			inTable = ours && (strings.HasPrefix(line, "[mcp_servers."+skillsMCPName+"]") || strings.HasPrefix(line, "[mcp_servers."+skillsMCPName+"."))
+		if !l.inString {
+			switch {
+			case line == codexMCPBeginTag || line == codexMCPEndTag:
+				lines[i].kind = tomlMarker
+				continue
+			case line == "" || strings.HasPrefix(line, "#"):
+				continue
+			case depth == 0 && strings.HasPrefix(line, "["):
+				inTable = ours && (isOurHeader(l) || strings.HasPrefix(line, "[mcp_servers."+skillsMCPName+"."))
+			}
 		}
-		depth = max(0, depth+strings.Count(line, "[")-strings.Count(line, "]"))
+		depth = max(0, depth+brackets[i])
 		if inTable {
 			lines[i].kind = tomlOurs
 		}
 	}
-	return lines
+	return lines, nil
 }
 
 // checkTOML compares everything that is not ours, line by line.
 func checkTOML(orig, out []byte) error {
-	others := func(b []byte) string {
+	var texts [2]string
+	for i, b := range [][]byte{orig, out} {
+		lines, err := tomlLines(string(b))
+		if err != nil {
+			return err
+		}
 		var kept []string
-		for _, l := range tomlLines(string(b)) {
-			if line := strings.TrimRight(l.text, "\r\n"); l.kind == tomlOther && line != "" {
+		for _, l := range lines {
+			if line := strings.TrimRight(l.text, "\r\n"); l.kind == tomlOther && (line != "" || l.inString) {
 				kept = append(kept, line)
 			}
 		}
-		return strings.Join(kept, "\n")
+		texts[i] = strings.Join(kept, "\n")
 	}
-	if others(orig) != others(out) {
+	if texts[0] != texts[1] {
 		return errors.New("the change would have touched settings that are not Hypercompact's")
 	}
 	return nil

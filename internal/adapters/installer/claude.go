@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -312,6 +313,29 @@ func removeClaudePlugin() error {
 	return nil
 }
 
+// EditedEntries names the hooks and server of ours that the user edited, which
+// no install or uninstall touches.
+func EditedEntries(agent, scope, projectDir string) []string {
+	var entries []string
+	settings, err := configPath(agent, scope, projectDir)
+	if err != nil || agent != "claude" && agent != "codex" {
+		return nil
+	}
+	hooks, _ := readJSONMap(settings)
+	for _, ev := range editedEvents(hooks, "handle "+agent) {
+		entries = append(entries, fmt.Sprintf("the hook under hooks.%s in %s", ev, settings))
+	}
+	if agent != "claude" {
+		return entries
+	}
+	if mcp, err := mcpConfigPath(agent, scope, projectDir); err == nil {
+		if servers, _ := readJSONMap(mcp); editedServer(servers) {
+			entries = append(entries, fmt.Sprintf("the server %s in %s", skillsMCPName, mcp))
+		}
+	}
+	return entries
+}
+
 // Notes says what an install or uninstall left for the user to look at.
 func Notes(agent, scope, projectDir string) []string {
 	var notes []string
@@ -319,21 +343,10 @@ func Notes(agent, scope, projectDir string) []string {
 	if err != nil || agent != "claude" && agent != "codex" {
 		return nil
 	}
-	hooks, _ := readJSONMap(settings)
-	for _, ev := range editedEvents(hooks, "handle "+agent) {
-		notes = append(notes, fmt.Sprintf("kept the hook under hooks.%s in %s: it was edited", ev, settings))
+	for _, entry := range EditedEntries(agent, scope, projectDir) {
+		notes = append(notes, "kept "+entry+": it was edited")
 	}
-	if agent != "claude" {
-		return notes
-	}
-	mcp, err := mcpConfigPath(agent, scope, projectDir)
-	if err != nil {
-		return notes
-	}
-	if servers, _ := readJSONMap(mcp); editedServer(servers) {
-		notes = append(notes, fmt.Sprintf("kept the server %s in %s: it was edited", skillsMCPName, mcp))
-	}
-	if scope != "user" {
+	if agent != "claude" || scope != "user" {
 		return notes
 	}
 	dir, err := claudePluginDir()
@@ -390,15 +403,62 @@ func SettingsHaveHook(event, cwd string) bool {
 	return false
 }
 
+// LauncherEnv marks a client that `hypercomp claude --mode` started with hooks
+// of its own.
+// ponytail: commands run in that session inherit it, so a plain claude started
+// from inside one gets no plugin hook for the events below. The hooks need the
+// variable from the same environment, so it cannot be kept from those commands.
+const LauncherEnv = "HYPERCOMP_LAUNCHER_HOOKS"
+
+// launcherMatchers lists the events the launcher hooks, "" meaning every one.
+var launcherMatchers = map[string]string{
+	"SessionStart":       "compact",
+	"PreToolUse":         "Bash",
+	"PostToolUse":        "Bash|Grep|Glob|mcp__.*",
+	"PostToolUseFailure": "Bash",
+	"PreCompact":         "",
+	"PostCompact":        "",
+}
+
+// LauncherHooks are the hooks `hypercomp claude --mode` passes in --settings.
+func LauncherHooks(selfBin, mode string) map[string]any {
+	entry := HookEntry(selfBin, "claude", mode)
+	hooks := map[string]any{}
+	for event, matcher := range launcherMatchers {
+		group := map[string]any{"hooks": []any{entry}}
+		if matcher != "" {
+			group["matcher"] = matcher
+		}
+		hooks[event] = []any{group}
+	}
+	return hooks
+}
+
+// launcherRuns reports whether the launcher's hooks match this event. The
+// plugin keeps the rest, such as a session start that is not a compaction.
+func launcherRuns(event, source, tool string) bool {
+	matcher, ok := launcherMatchers[event]
+	subject := tool
+	if event == "SessionStart" {
+		subject = source
+	}
+	return ok && (matcher == "" || regexp.MustCompile("^(?:"+matcher+")$").MatchString(subject))
+}
+
 // PluginHookShadowed reports whether a hook started from the plugin folder has
 // nothing to do, given the event the client sent.
 func PluginHookShadowed(input []byte) bool {
 	var event struct {
-		Name string `json:"hook_event_name"`
-		Cwd  string `json:"cwd"`
+		Name   string `json:"hook_event_name"`
+		Cwd    string `json:"cwd"`
+		Source string `json:"source"`
+		Tool   string `json:"tool_name"`
 	}
 	if os.Getenv("CLAUDE_PLUGIN_ROOT") == "" || json.Unmarshal(input, &event) != nil {
 		return false
+	}
+	if os.Getenv(LauncherEnv) != "" && launcherRuns(event.Name, event.Source, event.Tool) {
+		return true
 	}
 	return SettingsHaveHook(event.Name, event.Cwd)
 }

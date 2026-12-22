@@ -417,3 +417,24 @@ func TestUninstallSuggestsMovingOwnOpenCodePlugin(t *testing.T) {
 		t.Fatalf("code=%d\n%s", code, out)
 	}
 }
+
+func TestUninstallSaysAnEditedHookWillFailOnlyWhenTheProgramGoes(t *testing.T) {
+	for _, c := range []struct {
+		args []string
+		gone bool
+	}{{[]string{"--yes"}, true}, {[]string{"claude"}, false}} {
+		s := newSandbox(t)
+		settings := filepath.Join(s.home, ".claude", "settings.json")
+		writeFile(t, settings)
+		if err := os.WriteFile(settings, []byte(`{"hooks":{"PreToolUse":[{"matcher":"Read","hooks":[{"type":"command","command":"/x/hypercomp handle claude"}]}]}}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		out, code, err := uninstall("", c.args...)
+		if code != 0 {
+			t.Fatalf("%v: %v\n%s", c.args, err, out)
+		}
+		if !strings.Contains(out, "it was edited") || strings.Contains(out, "will fail until you remove it, because hypercomp is gone") != c.gone || exists(s.exe) == c.gone {
+			t.Errorf("%v:\n%s", c.args, out)
+		}
+	}
+}

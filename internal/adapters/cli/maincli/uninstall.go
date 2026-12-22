@@ -14,6 +14,7 @@ import (
 	"hypercompact/internal/adapters/cli/hookscli"
 	"hypercompact/internal/adapters/cli/proxycli"
 	"hypercompact/internal/adapters/hookenv"
+	"hypercompact/internal/adapters/installer"
 	"hypercompact/internal/adapters/runner"
 	session "hypercompact/internal/adapters/storage/fs"
 	"hypercompact/internal/domain/policy"
@@ -110,6 +111,11 @@ func uninstallCmd(ctx context.Context, args []string, in io.Reader, out, errOut 
 		return fmt.Errorf("could not delete hypercomp from %s: %w", binDir, err)
 	}
 	fmt.Fprintf(out, "Removed hypercomp from %s\n", binDir)
+	for _, agent := range policy.Agents {
+		for _, entry := range installer.EditedEntries(agent, *scope, *dir) {
+			fmt.Fprintf(out, "%s: %s will fail until you remove it, because hypercomp is gone.\n", agent, entry)
+		}
+	}
 
 	switch {
 	case *purge:
