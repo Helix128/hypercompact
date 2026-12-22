@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -44,6 +45,10 @@ const ShortRefLen = 12
 const maxFailures = 8
 const maxFailureCommand = 160
 
+// The shell-agent set is bounded; a dropped or oversized agent keeps whole results.
+const maxShells = 256
+const maxAgentID = 128
+
 var recoverPattern = regexp.MustCompile(`^[a-z0-9._-]+ [a-z0-9._-]+$`)
 var errCorruptMeta = errors.New("invalid session metadata")
 var errCorruptState = errors.New("invalid session state")
@@ -71,10 +76,11 @@ type statePayload struct {
 	Decisions  map[string]decision `json:"decisions"`
 	History    domain.History      `json:"history,omitempty"`
 	Failures   []domain.Failure    `json:"failures,omitempty"`
+	Shells     []string            `json:"shells,omitempty"`
 }
 
 func payload(d state) statePayload {
-	return statePayload{stateVersion, d.Generation, d.Workspace, d.Writer, d.RecoverCmd, d.Calls, d.Decisions, d.History, d.Failures}
+	return statePayload{stateVersion, d.Generation, d.Workspace, d.Writer, d.RecoverCmd, d.Calls, d.Decisions, d.History, d.Failures, d.Shells}
 }
 
 type storedState struct {
@@ -851,6 +857,36 @@ func (s *Store) RecordCalls(calls map[string]string) error {
 	s.data = d
 	return nil
 }
+
+// HasShell reports whether agent has run a shell command in this session.
+func (s *Store) HasShell(agent string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Contains(s.data.Shells, agent)
+}
+
+// RecordShell remembers that agent has a shell; it writes only the first time.
+func (s *Store) RecordShell(agent string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.checkWritable(); err != nil {
+		return err
+	}
+	if len(agent) > maxAgentID || slices.Contains(s.data.Shells, agent) {
+		return nil
+	}
+	d := s.data
+	d.Shells = append(slices.Clone(d.Shells), agent)
+	if len(d.Shells) > maxShells {
+		d.Shells = d.Shells[len(d.Shells)-maxShells:]
+	}
+	if err := s.save(d); err != nil {
+		return err
+	}
+	s.data = d
+	return nil
+}
+
 func (s *Store) Project(id, original string) (string, error) {
 	out, err := s.ProjectBatch(map[string]string{id: original})
 	return out[id], err
@@ -869,11 +905,6 @@ func (s *Store) ProjectStructured(id, original string) (string, error) {
 // ProjectSearch compacts Grep/Glob search output reversibly.
 func (s *Store) ProjectSearch(id, original string) (string, error) {
 	return s.ProjectKind(id, "search", original)
-}
-
-// ProjectWeb compacts WebFetch output reversibly.
-func (s *Store) ProjectWeb(id, original string) (string, error) {
-	return s.ProjectKind(id, "web", original)
 }
 
 // ProjectKind compacts one tool output using the specified compactor family.

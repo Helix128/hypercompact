@@ -23,6 +23,8 @@ type State struct {
 	Calls      map[string]string   `json:"calls"`
 	Decisions  map[string]Decision `json:"decisions"`
 	Failures   []Failure           `json:"failures,omitempty"`
+	// Shells lists the agents that have run a shell command ("" is the main conversation).
+	Shells []string `json:"shells,omitempty"`
 }
 
 // Failure records one non-zero shell exit so it can be restated after native compaction.

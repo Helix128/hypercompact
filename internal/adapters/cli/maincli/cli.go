@@ -317,7 +317,7 @@ func claudeCmd(ctx context.Context, args []string, in io.Reader, out, errOut io.
 					map[string]any{"matcher": "Bash", "hooks": []any{hookEntry}},
 				},
 				"PostToolUse": []any{
-					map[string]any{"matcher": "Bash|Grep|Glob|WebFetch|WebSearch|mcp__.*", "hooks": []any{hookEntry}},
+					map[string]any{"matcher": "Bash|Grep|Glob|mcp__.*", "hooks": []any{hookEntry}},
 				},
 				"PostToolUseFailure": []any{
 					map[string]any{"matcher": "Bash", "hooks": []any{hookEntry}},

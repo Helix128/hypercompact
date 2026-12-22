@@ -389,7 +389,7 @@ func installClaudeCodex(agent, scope, projectDir, mode, selfBin, path string) (s
 		addGroup("SessionStart", map[string]any{"hooks": []any{entry}})
 		if agent == "claude" {
 			addGroup("PreToolUse", map[string]any{"matcher": "Bash", "hooks": []any{entry}})
-			addGroup("PostToolUse", map[string]any{"matcher": "Bash|Grep|Glob|WebFetch|WebSearch|mcp__.*", "hooks": []any{entry}})
+			addGroup("PostToolUse", map[string]any{"matcher": "Bash|Grep|Glob|mcp__.*", "hooks": []any{entry}})
 			addGroup("PostToolUseFailure", map[string]any{"hooks": []any{entry}})
 		} else {
 			addGroup("PreToolUse", map[string]any{"matcher": "Bash", "hooks": []any{entry}})

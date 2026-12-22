@@ -3,6 +3,7 @@ package claude
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"regexp"
 	"strconv"
@@ -10,6 +11,7 @@ import (
 
 	"hypercompact/internal/adapters/hookenv"
 	"hypercompact/internal/adapters/protocol/strictjson"
+	fs "hypercompact/internal/adapters/storage/fs"
 	app "hypercompact/internal/application/hooks"
 	"hypercompact/internal/domain/compact"
 	"hypercompact/internal/domain/policy"
@@ -37,6 +39,7 @@ func HandleWithSemantic(selfBin, mode string, router bool, semantic app.Semantic
 		Name    string `json:"tool_name"`
 		ID      string `json:"tool_use_id"`
 		Session string `json:"session_id"`
+		Agent   string `json:"agent_id"` // set only inside a subagent
 		Cwd     string `json:"cwd"`
 		Input   struct {
 			Command    string `json:"command"`
@@ -64,9 +67,16 @@ func HandleWithSemantic(selfBin, mode string, router bool, semantic app.Semantic
 		return neutral()
 	}
 
+	open := hookenv.OpenSession(root, ".", sid, "claude|"+mode, true)
+	// A Bash call that ran, however it ended, proves its agent can run the recovery command.
+	if event.Name == "Bash" && (event.Event == "PostToolUse" || event.Event == "PostToolUseFailure") {
+		var done func()
+		open, done = noteShell(open, root, sid, event.Agent)
+		defer done()
+	}
+
 	switch event.Event {
 	case "PostCompact", "PostToolUseFailure":
-		open := hookenv.OpenSession(root, ".", sid, "claude|"+mode, true)
 		app.Event(open, event.Event)
 		if event.Event == "PostToolUseFailure" && event.Name == "Bash" {
 			if m := exitCodeText.FindStringSubmatch(event.Error); m != nil {
@@ -97,11 +107,55 @@ func HandleWithSemantic(selfBin, mode string, router bool, semantic app.Semantic
 			return neutral()
 		}
 		if event.Name == "Bash" {
-			return handleClaudeBash(root, sid, mode, router, semantic, event.ID, event.Input.Background, event.Input.Command, event.Response, out)
+			return handleClaudeBash(open, mode, router, semantic, event.ID, event.Input.Background, event.Input.Command, event.Response, out)
 		}
-		return handleClaudeOtherTool(root, sid, mode, router, semantic, event.Name, event.ID, event.Response, out)
+		return handleClaudeOtherTool(requireShell(open, event.Agent), mode, router, semantic, event.Name, event.ID, event.Response, out)
 	default:
 		return neutral()
+	}
+}
+
+// noteShell records agent on the first session opened through the returned
+// function. done covers events that open none: it reads first, so a known agent
+// costs no write.
+func noteShell(open app.Open, root, sid, agent string) (app.Open, func()) {
+	opened := false
+	noting := func() (app.Handle, error) {
+		h, err := open()
+		if err == nil {
+			opened = true
+			if log, ok := h.(app.ShellLog); ok {
+				_ = log.RecordShell(agent) // on failure results stay whole
+			}
+		}
+		return h, err
+	}
+	return noting, func() {
+		if opened {
+			return
+		}
+		if s, err := fs.OpenReadOnly(root, ".", sid); err == nil && s.HasShell(agent) {
+			return
+		}
+		if h, err := noting(); err == nil {
+			_ = h.Close()
+		}
+	}
+}
+
+// requireShell refuses the session, leaving the result whole, unless agent has
+// run Bash: the recovery command needs a shell.
+func requireShell(open app.Open, agent string) app.Open {
+	return func() (app.Handle, error) {
+		h, err := open()
+		if err != nil {
+			return nil, err
+		}
+		if log, ok := h.(app.ShellLog); !ok || !log.HasShell(agent) {
+			_ = h.Close()
+			return nil, errors.New("agent has no shell")
+		}
+		return h, nil
 	}
 }
 
@@ -110,7 +164,7 @@ var exitCodeText = regexp.MustCompile(`(?i)\bexit code:?\s*(-?\d+)`)
 
 const preCompactGuidance = "Follow the user's instructions for this compaction, including any manual focus. Where consistent with that focus, preserve the user goal, decisions, constraints, open Hypercoop task IDs, relevant files, next steps, and tests run with their outcomes. Keep the summary concise and omit secrets and raw logs."
 
-func handleClaudeBash(root, sid, mode string, router bool, semantic app.SemanticProjection, callID string, background bool, command string, rawResp json.RawMessage, out io.Writer) error {
+func handleClaudeBash(open app.Open, mode string, router bool, semantic app.SemanticProjection, callID string, background bool, command string, rawResp json.RawMessage, out io.Writer) error {
 	neutral := func() error { _, e := io.WriteString(out, "{}\n"); return e }
 	if background || !policy.CanCompactBashCommand(command) {
 		return neutral()
@@ -147,7 +201,6 @@ func handleClaudeBash(root, sid, mode string, router bool, semantic app.Semantic
 		string(r["interrupted"]) != "false" || (r["isImage"] != nil && string(r["isImage"]) != "false") {
 		return neutral()
 	}
-	open := hookenv.OpenSession(root, ".", sid, "claude|"+mode, true)
 	app.RecordFailure(open, exit)
 	if mode == "compact" && exit == 0 && stderr != "" {
 		if _, passing := compact.PassingSummary(stdout); passing {
@@ -218,14 +271,12 @@ func extractTextField(raw json.RawMessage) (string, string, bool) {
 	return "", "", false
 }
 
-func handleClaudeOtherTool(root, sid, mode string, router bool, semantic app.SemanticProjection, toolName, callID string, rawResp json.RawMessage, out io.Writer) error {
+func handleClaudeOtherTool(open app.Open, mode string, router bool, semantic app.SemanticProjection, toolName, callID string, rawResp json.RawMessage, out io.Writer) error {
 	neutral := func() error { _, e := io.WriteString(out, "{}\n"); return e }
 	var kind string
 	switch {
 	case toolName == "Grep" || toolName == "Glob":
 		kind = "search"
-	case toolName == "WebFetch" || toolName == "WebSearch":
-		kind = "web"
 	case strings.HasPrefix(toolName, "mcp__"):
 		kind = "mcp"
 	default:
@@ -236,7 +287,7 @@ func handleClaudeOtherTool(root, sid, mode string, router bool, semantic app.Sem
 	if !ok || text == "" {
 		return neutral()
 	}
-	result, err := app.ProjectWithSemantic(hookenv.OpenSession(root, ".", sid, "claude|"+mode, true), mode, callID, kind, text, false, router, semantic)
+	result, err := app.ProjectWithSemantic(open, mode, callID, kind, text, false, router, semantic)
 	if err != nil {
 		return neutral()
 	}

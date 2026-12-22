@@ -5,7 +5,7 @@ import { spawn } from "node:child_process"
 const BIN = __HYPERCOMP_BIN__
 const MODE = __HYPERCOMP_MODE__
 const TIMEOUT_MS = 10000
-const ELIGIBLE = new Set(["shell", "grep", "glob", "webfetch", "websearch"])
+const ELIGIBLE = new Set(["shell", "grep", "glob"])
 
 function call(cwd, payload) {
   return new Promise((resolve) => {

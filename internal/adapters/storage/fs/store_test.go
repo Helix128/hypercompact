@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -1019,5 +1020,24 @@ func TestWorkspaceKeyGitTimeout(t *testing.T) {
 	}
 	if time.Since(start) > 5*time.Second {
 		t.Fatal("git probe not bounded")
+	}
+}
+
+func TestShellAgentSetIsBounded(t *testing.T) {
+	s, _, err := CreateWithRecover(filepath.Join(t.TempDir(), "st"), t.TempDir(), "claude|compact", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for i := range maxShells + 1 {
+		if err := s.RecordShell(strconv.Itoa(i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.RecordShell(strings.Repeat("a", maxAgentID+1)); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.data.Shells) != maxShells || s.HasShell("0") || !s.HasShell(strconv.Itoa(maxShells)) {
+		t.Fatalf("unbounded shell set: %d", len(s.data.Shells))
 	}
 }
