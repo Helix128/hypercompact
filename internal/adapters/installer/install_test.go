@@ -509,3 +509,67 @@ func TestOpenCodePluginInstall(t *testing.T) {
 		t.Fatalf("SkillPath = %s, %v", skill, err)
 	}
 }
+
+func TestSettingsKeepTheirLineEndings(t *testing.T) {
+	for name, eol := range map[string]string{"lf": "\n", "crlf": "\r\n"} {
+		t.Run(name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("USERPROFILE", home)
+			t.Setenv("CLAUDE_CONFIG_DIR", "")
+			t.Setenv("CODEX_HOME", "")
+			files := map[string]string{
+				filepath.Join(home, ".claude", "settings.json"): "{\n  \"theme\": \"dark\"\n}\n",
+				filepath.Join(home, ".claude.json"):             "{\n  \"a\": \"b\"\n}\n",
+				filepath.Join(home, ".codex", "config.toml"):    "# mine\nmodel = \"x\"\n",
+			}
+			for path, text := range files {
+				files[path] = strings.ReplaceAll(text, "\n", eol)
+				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte(files[path]), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for range 2 { // the second install replaces the first
+				for _, agent := range []string{"claude", "codex"} {
+					if _, err := Install(agent, "user", ".", "compact", "/usr/bin/hypercomp"); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			for path, text := range files {
+				got, _ := os.ReadFile(path)
+				if string(got) == text || lineEnding(string(got)) != eol {
+					t.Errorf("installed %s: %q", path, got)
+				}
+			}
+			for _, agent := range []string{"claude", "codex"} {
+				if _, err := Uninstall(agent, "user", "."); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for path, text := range files {
+				if got, _ := os.ReadFile(path); string(got) != text {
+					t.Errorf("uninstalled %s: %q, want %q", path, got, text)
+				}
+			}
+		})
+	}
+}
+
+func TestRemovingCodexMCPLeavesOtherTextAlone(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	for _, text := range []string{"a = 1\r\nb = 2\n\n\n", "a = 1"} {
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := removeCodexTOMLMCP(path); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := os.ReadFile(path); string(got) != text {
+			t.Errorf("%q became %q", text, got)
+		}
+	}
+}

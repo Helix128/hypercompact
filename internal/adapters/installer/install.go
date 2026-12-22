@@ -139,6 +139,14 @@ func marshalJSON(v any) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
+// lineEnding is CRLF for text that uses it throughout, LF otherwise.
+func lineEnding(s string) string {
+	if n := strings.Count(s, "\r\n"); n > 0 && n == strings.Count(s, "\n") {
+		return "\r\n"
+	}
+	return "\n"
+}
+
 func writeAtomicJSON(path string, v any) error {
 	b, err := marshalJSON(v)
 	if err != nil {
@@ -198,6 +206,7 @@ func modifyJSON(path string, mutate func(m map[string]any) error) error {
 		if err != nil {
 			return err
 		}
+		out = bytes.ReplaceAll(out, []byte("\n"), []byte(lineEnding(string(orig))))
 		cur, err := os.ReadFile(path)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err

@@ -193,8 +193,10 @@ func hasJSONMCP(path string) bool {
 
 func upsertCodexTOMLMCP(path, selfBin string) error {
 	var existing string
+	eol := "\n"
 	if b, err := os.ReadFile(path); err == nil {
 		existing = stripTOMLBlock(string(b))
+		eol = lineEnding(string(b))
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
@@ -208,13 +210,14 @@ func upsertCodexTOMLMCP(path, selfBin string) error {
 	escaped = strings.ReplaceAll(escaped, `"`, `\"`)
 	block := fmt.Sprintf("%s\n[mcp_servers.%s]\ncommand = \"%s\"\nargs = [\"skills\", \"mcp\"]\n%s\n",
 		codexMCPBeginTag, skillsMCPName, escaped, codexMCPEndTag)
+	block = strings.ReplaceAll(block, "\n", eol)
 
 	trimmed := strings.TrimRight(existing, "\r\n")
 	var content string
 	if trimmed == "" {
 		content = block
 	} else {
-		content = trimmed + "\n\n" + block
+		content = trimmed + eol + eol + block
 	}
 	return writeAtomicText(path, content)
 }
@@ -232,14 +235,16 @@ func removeCodexTOMLMCP(path string) error {
 	if cleaned == orig {
 		return nil
 	}
-	if strings.TrimSpace(cleaned) != "" && !strings.HasSuffix(cleaned, "\n") {
-		cleaned += "\n"
-	}
 	return writeAtomicText(path, cleaned)
 }
 
+// stripTOMLBlock removes Hypercompact's block and leaves every other line as it
+// is. Text without the block comes back unchanged.
 func stripTOMLBlock(s string) string {
-	lines := strings.Split(strings.ReplaceAll(s, "\r\n", "\n"), "\n")
+	if !strings.Contains(s, codexMCPBeginTag) {
+		return s
+	}
+	lines := strings.Split(s, "\n")
 	var out []string
 	inBlock := false
 	for _, ln := range lines {
@@ -256,10 +261,9 @@ func stripTOMLBlock(s string) string {
 		}
 		out = append(out, ln)
 	}
-	res := strings.Join(out, "\n")
-	res = strings.TrimRight(res, "\n")
+	res := strings.TrimRight(strings.Join(out, "\n"), "\r\n")
 	if res != "" {
-		res += "\n"
+		res += lineEnding(s)
 	}
 	return res
 }
