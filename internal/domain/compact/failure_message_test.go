@@ -108,6 +108,20 @@ func ctestVerbose(n int, name func(int) string, msg map[int]string) string {
 	})
 }
 
+// ctestOnFailure is `ctest --output-on-failure`: output follows the status.
+func ctestOnFailure(n int, name func(int) string, msg map[int]string) string {
+	status := []string{"***Failed", "***Exception: SegFault", "***Timeout", "***Not Run"}
+	failed := 0
+	return "Test project /tmp/b\n" + numbered(n, func(b *strings.Builder, i int) {
+		result, output := "   Passed", ""
+		if msg[i] != "" {
+			result, output = status[failed%len(status)], "checking\n"+msg[i]+"after\n\n"
+			failed++
+		}
+		fmt.Fprintf(b, "      Start %3[1]d: %[2]s\n%3[1]d/%[3]d Test   #%[1]d: %[2]s ........%[4]s    0.00 sec\n%[5]s", i+1, name(i), n, result, output)
+	}) + "\n99% tests passed, 1 tests failed out of 1000\n"
+}
+
 // nodeSpec and nodeTAP carry the explanation after the failure marker.
 func nodeSpec(n int, name func(int) string, msg map[int]string) string {
 	return numbered(n, func(b *strings.Builder, i int) {
@@ -130,13 +144,13 @@ func nodeTAP(n int, name func(int) string, msg map[int]string) string {
 			status, extra = "not ok", "  error: |-\n    "+msg[i]+"  code: 'ERR_TEST_FAILURE'\n"
 		}
 		fmt.Fprintf(b, "# Subtest: %[1]s\n%[2]s %[3]d - %[1]s\n  ---\n  duration_ms: 0.286847\n%[4]s  ...\n", name(i), status, i+1, extra)
-	})
+	}) + fmt.Sprintf("1..%d\n# tests %d\n# fail %d\n", n, n, len(msg))
 }
 
 var runners = map[string]runner{
 	"go serial": goSerial, "go parallel": goParallel,
 	"cargo serial": cargoSerial, "cargo captured": cargoCaptured, "cargo panic": cargoParallel,
-	"pytest": pytestLive, "ctest": ctestVerbose, "node spec": nodeSpec, "node tap": nodeTAP,
+	"pytest": pytestLive, "ctest": ctestVerbose, "ctest on failure": ctestOnFailure, "node spec": nodeSpec, "node tap": nodeTAP,
 }
 
 func sameName(i int) string { return fmt.Sprintf("case_%04d", i) }
@@ -261,6 +275,30 @@ func TestFailedNameIsScopedToItsPackage(t *testing.T) {
 	want := []string{"=== RUN   TestSame\n", "    s_test.go:9: said FAIL\n"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("marked %q, want %q", got, want)
+	}
+}
+
+// Ordinary logs that only look like a runner's output have no runner frame.
+func TestMarkerLikeLogTextStartsNoBlock(t *testing.T) {
+	logs := map[string]func(i int) string{
+		"go":           func(i int) string { return "--- FAIL: x (0.00s)\n    detail row\n" },
+		"tap":          func(i int) string { return fmt.Sprintf("not ok %d - expected by test\n  yaml row\n", i) },
+		"pytest":       func(i int) string { return fmt.Sprintf("___ section %d ___\napp row\n", i) },
+		"pytest start": func(i int) string { return "app.py::load started\nrow\nFAILED\n" },
+		"node":         func(i int) string { return fmt.Sprintf("✖ lint rule %d\n  hint\n", i) },
+		"cargo":        func(i int) string { return fmt.Sprintf("test demo%d ... running\nsim\nFAILED\n", i) },
+		"cargo after":  func(i int) string { return "---- request stdout ----\nbody\nthread 'w' panicked at x\nrow\n" },
+		"ctest":        func(i int) string { return "Start 1: job\nrow\nworker ***Failed\n" },
+	}
+	for label, marker := range logs {
+		lines := strings.SplitAfter(numbered(100, func(b *strings.Builder, i int) {
+			fmt.Fprintf(b, "checking case %d\nok %d passed\n%s", i, i, marker(i))
+		}), "\n")
+		mark := make([]bool, len(lines))
+		markFailedBlocks(lines, mark)
+		if i := slices.Index(mark, true); i >= 0 {
+			t.Errorf("%s: marked %q", label, lines[i])
+		}
 	}
 }
 

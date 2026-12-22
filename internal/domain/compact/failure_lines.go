@@ -20,16 +20,30 @@ var (
 	goPackageEnd = regexp.MustCompile(`^(?:ok|FAIL)\s+\S+(?:\s+(?:\(cached\)|[0-9.]+s|\[).*)?$`)
 	goFailedTest = regexp.MustCompile(`^\s*--- FAIL: (\S+)`)
 
-	// Start of one test's output: cargo and pytest with capture off, ctest -V.
-	testStart = regexp.MustCompile(`^(?:test \S.*? \.\.\. |\S+\.py::\S|\s*Start +\d+: )`)
-	testPass  = regexp.MustCompile(`(?:(?:^| )(?:ok|ignored|PASSED|SKIPPED|XFAIL|XPASS)(?:\s+\[ *\d+%\])?$|Test +#\d+: .*(?:Passed|Skipped))`)
-	testFail  = regexp.MustCompile(`^(?:FAILED|ERROR)(?:\s+\[ *\d+%\])?$|\*\*\*(?:Failed|Timeout|Exception)`)
+	// Start of one test's output: cargo and pytest with capture off, ctest.
+	cargoStart  = regexp.MustCompile(`^test \S.*? \.\.\. `)
+	pytestStart = regexp.MustCompile(`^\S+\.py::\S`)
+	ctestStart  = regexp.MustCompile(`^\s*Start +\d+: `)
+	testPass    = regexp.MustCompile(`(?:(?:^| )(?:ok|ignored|PASSED|SKIPPED|XFAIL|XPASS)(?:\s+\[ *\d+%\])?$|Test +#\d+: .*(?:Passed|Skipped))`)
+	testFail    = regexp.MustCompile(`^(?:FAILED|ERROR)(?:\s+\[ *\d+%\])?$`)
+	ctestFail   = regexp.MustCompile(`^\s*\d+/\d+ Test +#\d+: .*\*\*\*(?:Failed|Exception|Timeout|Not Run)`)
+	ctestNext   = regexp.MustCompile(`^(?:\s*Start +\d+: |\s*\d+/\d+ Test +#|test \d+$|\d+% tests passed|The following tests)`)
 
 	// Explanations printed after the failure.
 	cargoStdout = regexp.MustCompile(`^---- .+ stdout ----$`)
 	cargoPanic  = regexp.MustCompile(`^thread '.*' .*panicked at `)
 	pytestHead  = regexp.MustCompile(`^_{3,} .+ _{3,}$`)
-	nodeFail    = regexp.MustCompile(`^\s*(?:✖|not ok \d+) `)
+	specFail    = regexp.MustCompile(`^\s*✖ `)
+	tapFail     = regexp.MustCompile(`^\s*not ok \d+ `)
+
+	// A runner's markers count only when its own frame is in the output too;
+	// ordinary logs use the same shapes.
+	cargoFrame  = regexp.MustCompile(`^running \d+ tests?$`)
+	pytestFrame = regexp.MustCompile(`^=+ (?:FAILURES|ERRORS) =+$`)
+	ctestFrame  = regexp.MustCompile(`^\s*\d+/\d+ Test +#\d+: `)
+	specFrame   = regexp.MustCompile(`^ℹ fail [1-9]`)
+	tapPlan     = regexp.MustCompile(`^(?:TAP version \d|1\.\.\d+$)`)
+	tapCount    = regexp.MustCompile(`^# fail +[1-9]`)
 )
 
 // markFailedBlocks sets mark on the first and last lines of each failed test's
@@ -70,10 +84,13 @@ func goFailedBlocks(lines []string) [][]int {
 		for end < len(lines) && !goPackageEnd.MatchString(lines[end]) {
 			end++
 		}
+		// The package line, or a final FAIL, must report the failure too.
+		reported := end < len(lines) && strings.HasPrefix(lines[end], "FAIL") ||
+			slices.Contains(lines[start:end], "FAIL")
 		failed := map[string]*[]int{}
 		var order []*[]int
 		for _, l := range lines[start:end] {
-			if m := goFailedTest.FindStringSubmatch(l); m != nil && failed[m[1]] == nil {
+			if m := goFailedTest.FindStringSubmatch(l); m != nil && failed[m[1]] == nil && reported {
 				failed[m[1]] = new([]int)
 				order = append(order, failed[m[1]])
 			}
@@ -134,11 +151,27 @@ func runnerFailedBlocks(lines []string) [][]int {
 		}
 		return j
 	}
+	has := func(re *regexp.Regexp) bool { return slices.ContainsFunc(lines, re.MatchString) }
+	cargo, pytest, ctest := has(cargoFrame), has(pytestFrame), has(ctestFrame)
+	spec, tap := has(specFrame), has(tapPlan) && has(tapCount)
 	open, explained := -1, 0
 	for i, l := range lines {
 		// The unanchored result patterns run only while a test is open.
 		switch {
-		case testStart.MatchString(l) && !testPass.MatchString(l):
+		case ctest && ctestFail.MatchString(l):
+			// --output-on-failure prints the test's output below this line.
+			end := until(i, ctestNext.MatchString)
+			for end > i+1 && lines[end-1] == "" {
+				end--
+			}
+			if open >= 0 {
+				add(open, end)
+			} else if end > i+1 {
+				add(i, end)
+			}
+			open = -1
+		case (cargo && cargoStart.MatchString(l) || pytest && pytestStart.MatchString(l) ||
+			ctest && ctestStart.MatchString(l)) && !testPass.MatchString(l):
 			open = i
 		case open < 0:
 		case testFail.MatchString(l):
@@ -152,15 +185,15 @@ func runnerFailedBlocks(lines []string) [][]int {
 		}
 		end := i
 		switch {
-		case cargoStdout.MatchString(l):
+		case cargo && cargoStdout.MatchString(l):
 			end = until(i, func(s string) bool { return s == "failures:" || cargoStdout.MatchString(s) })
-		case cargoPanic.MatchString(l):
+		case cargo && cargoPanic.MatchString(l):
 			end = until(i, func(s string) bool {
 				return s == "" || strings.HasPrefix(s, "test ") || strings.HasPrefix(s, "note: ") || cargoPanic.MatchString(s)
 			})
-		case pytestHead.MatchString(l):
+		case pytest && pytestHead.MatchString(l):
 			end = until(i, func(s string) bool { return strings.HasPrefix(s, "===") || pytestHead.MatchString(s) })
-		case nodeFail.MatchString(l):
+		case spec && specFail.MatchString(l) || tap && tapFail.MatchString(l):
 			depth := len(l) - len(strings.TrimLeft(l, " "))
 			end = until(i, func(s string) bool { return s != "" && len(s)-len(strings.TrimLeft(s, " ")) <= depth })
 		}
