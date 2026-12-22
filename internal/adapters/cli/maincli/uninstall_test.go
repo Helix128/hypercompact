@@ -12,6 +12,7 @@ import (
 
 	"hypercompact/internal/adapters/release"
 	"hypercompact/internal/adapters/runner"
+	fs "hypercompact/internal/adapters/storage/fs"
 )
 
 // sandbox points every location uninstall reads or deletes at a fresh folder.
@@ -74,18 +75,36 @@ func uninstall(in string, args ...string) (string, int, error) {
 
 const sessionID = "0123456789abcdef0123456789abcdef"
 
-// stored creates one session in each place Hypercompact stores data.
+// stored creates one real session in each place Hypercompact stores data, plus
+// the leftovers a session folder can hold. The lock file of each comes first.
 func stored(t *testing.T, hooks, codex string) []string {
 	t.Helper()
 	var files []string
-	for _, dir := range []string{
-		filepath.Join(hooks, "claude", sessionID), filepath.Join(hooks, "codex", sessionID),
-		filepath.Join(hooks, "agy", sessionID), filepath.Join(hooks, "opencode", sessionID),
-		filepath.Join(codex, sessionID), filepath.Join(codex, ".expired-"+sessionID),
+	for _, root := range []string{
+		filepath.Join(hooks, "claude"), filepath.Join(hooks, "codex"),
+		filepath.Join(hooks, "agy"), filepath.Join(hooks, "opencode"), codex, codex,
 	} {
+		store, err := fs.OpenOrCreate(root, ".", sessionID, "test", "hypercomp show")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.Close(); err != nil {
+			t.Fatal(err)
+		}
+		dir := filepath.Join(root, sessionID)
+		for _, name := range []string{"state.json.corrupt", ".retired", ".session-1"} {
+			writeFile(t, filepath.Join(dir, name))
+		}
+		// The first of the two codex sessions becomes a retired one.
+		if root == codex && !exists(filepath.Join(codex, ".expired-"+sessionID)) {
+			retired := filepath.Join(codex, ".expired-"+sessionID)
+			if err := os.Rename(dir, retired); err != nil {
+				t.Fatal(err)
+			}
+			dir = retired
+		}
 		for _, name := range []string{"lock", "meta.json", "state.json", "state.json.corrupt", ".retired", ".session-1"} {
 			files = append(files, filepath.Join(dir, name))
-			writeFile(t, files[len(files)-1])
 		}
 	}
 	return files
@@ -202,6 +221,11 @@ func TestUninstallPurgeDeletesOnlyStoredDataAndFollowsNoLink(t *testing.T) {
 	if !exists(codex) {
 		t.Error("removed the folder the variable points at")
 	}
+	for _, left := range []string{filepath.Join(codex, other), filepath.Join(mine, "claude", sessionID)} {
+		if !strings.Contains(out, "\n  "+left+"\n") {
+			t.Errorf("not reported as left: %s\n%s", left, out)
+		}
+	}
 }
 
 func TestUninstallPurgeLeavesLinkedFolderAlone(t *testing.T) {
@@ -214,7 +238,7 @@ func TestUninstallPurgeLeavesLinkedFolderAlone(t *testing.T) {
 	}
 	t.Setenv("HC_HOOKS_STATE_DIR", link)
 	out, code, _ := uninstall("", "--yes", "--purge")
-	if code != 1 || !exists(files[0]) || !strings.Contains(out, "left alone") {
+	if code != 1 || !exists(files[0]) || !strings.Contains(out, "left alone") || !strings.Contains(out, "delete it yourself") {
 		t.Fatalf("code=%d\n%s", code, out)
 	}
 }
@@ -297,5 +321,99 @@ func TestUninstallProgramFailureKeepsData(t *testing.T) {
 	msg, code, _ := uninstall("", "--yes", "--purge")
 	if code != 1 || !exists(files[0]) || strings.Contains(msg, "Removed hypercomp") {
 		t.Fatalf("code=%d\n%s", code, msg)
+	}
+}
+
+func TestUninstallPurgeLeavesLookAlikes(t *testing.T) {
+	s := newSandbox(t)
+	codex := filepath.Join(filepath.Dir(s.state), "codexstate")
+	t.Setenv("HC_CODEX_STATE_DIR", codex)
+	if err := os.MkdirAll(codex, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	meta := `{"version":1,"expires":"2030-01-01T00:00:00Z"}`
+	lookAlikes := []struct {
+		mode  os.FileMode
+		files map[string]string
+	}{
+		{0o755, map[string]string{"meta.json": "mine", "state.json": "mine"}},
+		{0o755, nil},
+		{0o700, nil},
+		{0o700, map[string]string{"lock": ""}},
+		{0o700, map[string]string{"meta.json": "{}", "state.json": "{}"}},
+		{0o700, map[string]string{"meta.json": meta}},
+		{0o700, map[string]string{"state.json": `{"version":2}`, ".session-1": "mine"}},
+	}
+	var dirs, files []string
+	for i, l := range lookAlikes {
+		dir := filepath.Join(codex, strings.Repeat(string(rune('1'+i)), 32))
+		if err := os.Mkdir(dir, l.mode); err != nil {
+			t.Fatal(err)
+		}
+		dirs = append(dirs, dir)
+		for name, body := range l.files {
+			path := filepath.Join(dir, name)
+			perm := os.FileMode(0o600)
+			if l.mode == 0o755 {
+				perm = 0o644
+			}
+			if err := os.WriteFile(path, []byte(body), perm); err != nil {
+				t.Fatal(err)
+			}
+			files = append(files, path)
+		}
+	}
+	out, code, err := uninstall("", "--yes", "--purge")
+	if code != 0 {
+		t.Fatalf("code=%d err=%v\n%s", code, err, out)
+	}
+	for _, path := range append(files, dirs...) {
+		if !exists(path) {
+			t.Errorf("deleted: %s", path)
+		}
+	}
+	for _, dir := range dirs {
+		if !strings.Contains(out, "\n  "+dir+"\n") {
+			t.Errorf("not reported as left: %s\n%s", dir, out)
+		}
+	}
+}
+
+func TestUninstallWrongScopeSaysSoOnce(t *testing.T) {
+	for _, args := range [][]string{{"--scope", "bogus"}, {"all", "--scope", "bogus"}, {"claude", "--scope=bogus"}, {"--yes", "--scope", "bogus"}} {
+		s := newSandbox(t)
+		asTerminal(t)
+		out, code, err := uninstall("y\n", args...)
+		if code == 0 || out != "" || err == nil || !strings.Contains(err.Error(), "--scope") || !exists(s.exe) {
+			t.Errorf("%v: code=%d err=%v\n%s", args, code, err, out)
+		}
+	}
+}
+
+func TestUninstallNamesKnownFoldersOnce(t *testing.T) {
+	s := newSandbox(t)
+	shared := filepath.Join(filepath.Dir(s.state), "shared")
+	t.Setenv("HC_HOOKS_STATE_DIR", shared)
+	t.Setenv("HC_CODEX_STATE_DIR", shared)
+	out, _, _ := uninstall("", "--yes")
+	if !strings.Contains(out, "were kept in "+shared+".") {
+		t.Errorf("shared folder:\n%s", out)
+	}
+	newSandbox(t)
+	t.Setenv("HC_HOOKS_STATE_DIR", shared)
+	t.Setenv("HC_CODEX_STATE_DIR", "relative")
+	out, _, _ = uninstall("", "--yes")
+	if !strings.Contains(out, "were kept in "+shared+".") {
+		t.Errorf("relative codex folder:\n%s", out)
+	}
+}
+
+func TestUninstallSuggestsMovingOwnOpenCodePlugin(t *testing.T) {
+	newSandbox(t)
+	plugin := filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "opencode", "plugins", "hypercompact.js")
+	writeFile(t, plugin)
+	out, code, _ := uninstall("", "opencode")
+	if code != 1 || !exists(plugin) || !strings.Contains(out, "move it somewhere else") {
+		t.Fatalf("code=%d\n%s", code, out)
 	}
 }

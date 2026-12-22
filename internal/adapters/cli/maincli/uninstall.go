@@ -48,6 +48,9 @@ func uninstallCmd(ctx context.Context, args []string, in io.Reader, out, errOut 
 	if err := f.Parse(flags); err != nil {
 		return err
 	}
+	if *scope != "user" && *scope != "project" {
+		return errors.New("--scope must be user or project; nothing was changed")
+	}
 	if len(targets) > 1 {
 		return errors.New("name one client, or all; nothing was changed")
 	}
@@ -86,7 +89,7 @@ func uninstallCmd(ctx context.Context, args []string, in io.Reader, out, errOut 
 		switch {
 		case *purge:
 			fmt.Fprintf(out, "Stored outputs and statistics in %s are deleted too.\n", data)
-		case dataErr == nil:
+		case data.String() != "":
 			fmt.Fprintf(out, "Stored outputs and statistics in %s are kept.\n", data)
 		}
 		fmt.Fprint(out, "Continue? [y/N] ")
@@ -110,12 +113,21 @@ func uninstallCmd(ctx context.Context, args []string, in io.Reader, out, errOut 
 
 	switch {
 	case *purge:
-		if err := data.purge(); err != nil {
+		left, err := data.purge()
+		if err != nil {
 			fmt.Fprintf(out, "Some stored outputs and statistics could not be deleted:\n%v\n", err)
 			return &runner.ExitError{Code: 1}
 		}
-		fmt.Fprintf(out, "Deleted the stored outputs and statistics in %s.\n", data)
-	case dataErr == nil:
+		if len(left) == 0 {
+			fmt.Fprintf(out, "Deleted the stored outputs and statistics in %s.\n", data)
+			break
+		}
+		fmt.Fprintf(out, "Deleted the stored outputs and statistics in %s, except these.\n", data)
+		fmt.Fprintln(out, "They were left because they may not be Hypercompact's:")
+		for _, path := range left {
+			fmt.Fprintf(out, "  %s\n", path)
+		}
+	case data.String() != "":
 		fmt.Fprintf(out, "Stored outputs and statistics were kept in %s.\n", data)
 	}
 	return nil
@@ -124,36 +136,41 @@ func uninstallCmd(ctx context.Context, args []string, in io.Reader, out, errOut 
 // dataDirs are the folders that hold stored outputs and statistics.
 type dataDirs struct{ hooks, codex string }
 
+// storedData returns both folders; one that cannot be found is left empty.
 func storedData() (dataDirs, error) {
-	hooks, err := hookenv.StateRoot()
-	if err != nil {
-		return dataDirs{}, err
-	}
-	codex, err := proxycli.StateRoot()
-	return dataDirs{hooks, codex}, err
+	hooks, hooksErr := hookenv.StateRoot()
+	codex, codexErr := proxycli.StateRoot()
+	return dataDirs{hooks, codex}, errors.Join(hooksErr, codexErr)
 }
 
 func (d dataDirs) String() string {
 	parent := filepath.Dir(d.hooks)
-	if d.hooks == filepath.Join(parent, "hooks") && d.codex == filepath.Join(parent, "codex") {
+	switch {
+	case d.hooks == "":
+		return d.codex
+	case d.codex == "" || filepath.Clean(d.codex) == filepath.Clean(d.hooks):
+		return d.hooks
+	case d.hooks == filepath.Join(parent, "hooks") && d.codex == filepath.Join(parent, "codex"):
 		return parent
 	}
 	return d.hooks + " and " + d.codex
 }
 
-func (d dataDirs) purge() error {
+func (d dataDirs) purge() (left []string, err error) {
 	// Only folders Hypercompact named itself are removed once empty; a folder
 	// the user pointed a variable at stays.
 	var own []string
 	var errs []error
 	for _, agent := range policy.Agents {
 		root := filepath.Join(d.hooks, agent)
-		errs = append(errs, session.Purge(root))
+		kept, err := session.Purge(root)
+		left, errs = append(left, kept...), append(errs, err)
 		own = append(own, root)
 	}
-	errs = append(errs, session.Purge(d.codex))
+	kept, err := session.Purge(d.codex)
+	left, errs = append(left, kept...), append(errs, err)
 	if err := errors.Join(errs...); err != nil {
-		return err
+		return left, err
 	}
 	hooksDefault, codexDefault := os.Getenv("HC_HOOKS_STATE_DIR") == "", os.Getenv("HC_CODEX_STATE_DIR") == ""
 	if hooksDefault {
@@ -170,5 +187,5 @@ func (d dataDirs) purge() error {
 			_ = os.Remove(path) // fails, keeping the folder, when anything is left in it
 		}
 	}
-	return nil
+	return left, nil
 }

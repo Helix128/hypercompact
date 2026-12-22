@@ -453,7 +453,7 @@ func Uninstall(agent, scope, projectDir string) (string, error) {
 			return "", err
 		}
 		if !bytes.Contains(b, []byte(opencodeMarker)) {
-			return "", fmt.Errorf("%s was not written by Hypercompact; remove it manually", path)
+			return "", fmt.Errorf("%s was not written by Hypercompact; move it somewhere else and run uninstall again", path)
 		}
 		return path, os.Remove(path)
 	}
