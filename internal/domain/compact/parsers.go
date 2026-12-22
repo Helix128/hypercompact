@@ -7,6 +7,7 @@ import (
 	"io"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -747,6 +748,8 @@ func foldGenericRaw(original, id, recoverCmd string) string {
 		diag[i] = hasDiagnostic(cl) || compilerLoc.MatchString(cl) || protectedRow.MatchString(cl)
 		tmpl[i] = lineTemplate(cl)
 	}
+	// Failed tests' lines are kept as they are, without the diagnostic context.
+	context := slices.Clone(diag)
 	markFailedBlocks(cleaned, diag)
 
 	for i := 0; i < len(cleaned); {
@@ -813,8 +816,6 @@ func foldGenericRaw(original, id, recoverCmd string) string {
 	// Pass 2: head + diagnostics + tail for massive unstructured outputs.
 	if len(original) >= 12288 && len(lines) >= 140 {
 		keep := make([]bool, len(lines))
-		notable := append([]bool(nil), diag...)
-		markRareShapes(cleaned, tmpl, notable)
 		for i := 0; i < 40 && i < len(lines); i++ {
 			keep[i] = true
 		}
@@ -824,8 +825,8 @@ func foldGenericRaw(original, id, recoverCmd string) string {
 			}
 		}
 		for i := 0; i < len(lines); i++ {
-			if notable[i] {
-				keep[i] = true
+			keep[i] = keep[i] || diag[i]
+			if context[i] {
 				if i > 0 {
 					keep[i-1] = true
 				}
