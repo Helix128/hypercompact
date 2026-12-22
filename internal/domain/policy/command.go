@@ -48,21 +48,12 @@ func ShellQuotePowerShell(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
 }
 
-// splitShellSegments splits cmd at its separators. piped[i] reports that
-// segs[i] reads from a pipe, and opaque that cmd has unquoted syntax this parser
-// does not follow: a subshell, group, substitution or input redirection.
-func splitShellSegments(cmd string) (segs []string, piped []bool, opaque bool) {
+func splitShellSegments(cmd string) []string {
+	var segs []string
 	var cur strings.Builder
 	inSingle := false
 	inDouble := false
 	escaped := false
-	fromPipe := false
-	cut := func(nextFromPipe bool) {
-		segs = append(segs, cur.String())
-		piped = append(piped, fromPipe)
-		cur.Reset()
-		fromPipe = nextFromPipe
-	}
 	for i := 0; i < len(cmd); i++ {
 		c := cmd[i]
 		if escaped {
@@ -85,50 +76,28 @@ func splitShellSegments(cmd string) (segs []string, piped []bool, opaque bool) {
 			cur.WriteByte(c)
 			continue
 		}
-		var prev, next byte
-		if i > 0 {
-			prev = cmd[i-1]
-		}
-		if i+1 < len(cmd) {
-			next = cmd[i+1]
-		}
-		// Substitutions still run inside double quotes.
-		if !inSingle && (c == '`' || c == '$' && next == '(') {
-			opaque = true
-		}
 		if !inSingle && !inDouble {
-			if c == '(' || c == '<' || c == '{' && next == ' ' {
-				opaque = true
-			}
-			switch {
-			case c == ';':
-				cut(false)
-				continue
-			case c == '|' && next == '|':
-				cut(false)
-				i++
-				continue
-			case c == '|':
-				cut(prev != '>') // >| overwrites a file
-				if next == '&' {
+			if c == ';' || c == '|' {
+				segs = append(segs, cur.String())
+				cur.Reset()
+				if c == '|' && i+1 < len(cmd) && cmd[i+1] == '|' {
 					i++
 				}
 				continue
-			case c == '&' && next == '&':
-				cut(false)
+			}
+			if c == '&' && i+1 < len(cmd) && cmd[i+1] == '&' {
+				segs = append(segs, cur.String())
+				cur.Reset()
 				i++
-				continue
-			case c == '&' && next != '>' && prev != '>' && prev != '<':
-				cut(false)
 				continue
 			}
 		}
 		cur.WriteByte(c)
 	}
 	if cur.Len() > 0 {
-		cut(false)
+		segs = append(segs, cur.String())
 	}
-	return segs, piped, opaque
+	return segs
 }
 
 func isEnvAssign(tok string) bool {
@@ -193,93 +162,12 @@ func hasRawOutputFlag(bin, sub string, fields []string) bool {
 }
 
 var (
-	// readerWord finds a filter name used as a word of its own.
-	readerWord = regexp.MustCompile("(?:^|[\\s;|&(){}<>\"'`/])(?:cat|head|tail|sed|nl)(?:$|[\\s;|&(){}<>\"'`])")
-
-	countFlag  = regexp.MustCompile(`^(?:-[qvz]|--(?:quiet|silent|verbose)|-[0-9]+|-[nc][+-]?[0-9]+[kKM]?|--(?:lines|bytes)=[+-]?[0-9]+[kKM]?)$`)
-	countValue = regexp.MustCompile(`^[+-]?[0-9]+[kKM]?$`)
-	sedFlag    = regexp.MustCompile(`^(?:-[nErsuz]+|--(?:quiet|silent|regexp-extended))$`)
-	// sedExpressionFlag takes the next argument as a script, as -e and -ne do.
-	sedExpressionFlag = regexp.MustCompile(`^-[nErsuz]*e$`)
-	sedScript         = func() *regexp.Regexp {
-		// Only printing, deleting and substituting: r, R, w and e reach files or run commands.
-		const addr = `(?:[0-9]+|\$|/(?:\\.|[^/\\])*/)`
-		var subst []string
-		for _, d := range []string{"/", "|", "#", ",", "@"} {
-			q := regexp.QuoteMeta(d)
-			part := `(?:\\.|[^\\` + q + `])*`
-			subst = append(subst, "s"+q+part+q+part+q+`[gpiI0-9]*`)
-		}
-		one := ` *(?:` + addr + `(?:,\+?` + addr + `)?!? *)?(?:[pdq=]|` + strings.Join(subst, "|") + `) *`
-		return regexp.MustCompile(`^` + one + `(?:;` + one + `)*;?$`)
-	}()
+	// trailingFilter is a final head or tail on a pipe with at most one count.
+	// The first group is the character before the pipe, which rules out ||, \| and >|.
+	trailingFilter = regexp.MustCompile(`(^|[^|\\>])\|&?[ \t]*(?:head|tail)(?:[ \t]+(?:-[0-9]+|-[nc][ \t]*\+?[0-9]+|--(?:lines|bytes)=\+?[0-9]+))?$`)
+	// printsFiles names the programs that keep a filtered command whole.
+	printsFiles = regexp.MustCompile(`\b(?:cat|head|tail|sed|nl|bat|xxd|hexdump|base64|diff|show)\b`)
 )
-
-// isPipeFilter reports whether a cat, head, tail, sed or nl invocation reads
-// only its standard input. Any argument it does not recognize counts as a file.
-func isPipeFilter(bin string, args []string) bool {
-	hasScript, needScript := false, bin == "sed"
-	for i := 0; i < len(args); i++ {
-		a := args[i]
-		if a == "2>&1" || a == "2>/dev/null" {
-			continue
-		}
-		switch bin {
-		case "cat":
-			if !strings.HasPrefix(a, "-") || strings.ContainsAny(a, "<>") {
-				return false
-			}
-		case "head", "tail":
-			switch {
-			case a == "-" || countFlag.MatchString(a):
-			case (a == "-n" || a == "-c" || a == "--lines" || a == "--bytes") && i+1 < len(args) && countValue.MatchString(args[i+1]):
-				i++
-			default:
-				return false
-			}
-		case "nl":
-			switch {
-			case len(a) == 2 && a[0] == '-' && strings.IndexByte("bdfhilnsvw", a[1]) >= 0:
-				i++
-			case !strings.HasPrefix(a, "-"):
-				return false
-			}
-		case "sed":
-			switch {
-			case sedFlag.MatchString(a):
-				continue
-			case sedExpressionFlag.MatchString(a) && i+1 < len(args):
-				i++
-				a = args[i]
-			case strings.HasPrefix(a, "--expression="):
-				a = strings.TrimPrefix(a, "--expression=")
-			case a == "-":
-				continue
-			case hasScript || strings.HasPrefix(a, "-"):
-				return false
-			}
-			if !sedScript.MatchString(a) {
-				return false
-			}
-			hasScript = true
-		}
-	}
-	return !needScript || hasScript
-}
-
-// runsArguments reports whether a segment can run a command named in its arguments.
-func runsArguments(bin string, fields []string) bool {
-	switch bin {
-	case "xargs", "parallel", "env", "time", "timeout", "nice", "nohup", "command", "builtin", "stdbuf",
-		"sh", "bash", "zsh", "dash", "then", "do", "else", "elif", "if", "while", "until", "!":
-		return true
-	case "find":
-		return slices.ContainsFunc(fields, func(f string) bool {
-			return f == "-exec" || f == "-execdir" || f == "-ok" || f == "-okdir"
-		})
-	}
-	return false
-}
 
 // CanCompactBashCommand reports whether a shell command is safe to wrap or compact generically.
 func CanCompactBashCommand(cmd string) bool {
@@ -295,13 +183,17 @@ func CanCompactBashCommand(cmd string) bool {
 		return false
 	}
 
-	segs, piped, opaque := splitShellSegments(trimmed)
-	if opaque && readerWord.MatchString(trimmed) {
+	rest := trimmed
+	for m := trailingFilter.FindStringSubmatchIndex(rest); m != nil; m = trailingFilter.FindStringSubmatchIndex(rest) {
+		rest = strings.TrimSpace(rest[:m[3]])
+	}
+	if rest != trimmed && printsFiles.MatchString(rest) {
 		return false
 	}
+
 	hasRealCmd := false
-	for n, seg := range segs {
-		fields := shellWords(seg)
+	for _, seg := range splitShellSegments(rest) {
+		fields := strings.Fields(seg)
 		idx := 0
 		for idx < len(fields) && isEnvAssign(fields[idx]) {
 			idx++
@@ -309,7 +201,7 @@ func CanCompactBashCommand(cmd string) bool {
 		if idx >= len(fields) {
 			continue
 		}
-		bin := strings.ReplaceAll(baseCmdName(fields[idx]), `\`, "") // \cat skips an alias
+		bin := baseCmdName(fields[idx])
 		sub := ""
 		if idx+1 < len(fields) {
 			sub = strings.Trim(fields[idx+1], `"'`)
@@ -320,20 +212,12 @@ func CanCompactBashCommand(cmd string) bool {
 		if hasRawOutputFlag(bin, sub, fields[idx:]) {
 			return false
 		}
-		if runsArguments(bin, fields[idx:]) && readerWord.MatchString(strings.Join(fields[idx+1:], " ")) {
-			return false
-		}
 		switch bin {
 		case "vi", "vim", "nvim", "nano", "emacs", "less", "more", "top", "htop", "watch",
 			"tmux", "screen", "ssh", "scp", "sftp", "ftp", "telnet", "sudo", "su", "passwd",
 			"man", "fzf", "read", "clear", "reset", "exec", "eval", "exit", "logout", "source", ".",
-			"diff", "colordiff", "delta", "bat", "xxd", "hexdump", "base64":
+			"diff", "colordiff", "delta", "cat", "head", "tail", "sed", "nl", "bat", "xxd", "hexdump", "base64":
 			return false
-		case "cat", "head", "tail", "sed", "nl":
-			// Allowed only as a filter: reading a pipe and naming no file.
-			if !piped[n] || !isPipeFilter(bin, fields[idx+1:]) {
-				return false
-			}
 		case "cd", "export", "unset", "alias", "pwd", "true", "false", ":":
 			continue
 		default:
@@ -416,12 +300,12 @@ var persistentSubcommands = map[string][]string{
 // PersistentEffect reports whether cmd is one simple invocation whose successful
 // effect persists on disk (dependency install, build, git add/commit). Verbose,
 // dry-run, piped or chained commands never qualify, nor does anything
-// CanCompactBashCommand rejects (diffs, file readers, raw test output).
+// CanCompactBashCommand rejects (diffs, cat/sed, raw test output).
 func PersistentEffect(cmd string) bool {
 	if !CanCompactBashCommand(cmd) || strings.ContainsAny(cmd, "<>`$") {
 		return false
 	}
-	segs, _, _ := splitShellSegments(strings.TrimSpace(cmd))
+	segs := splitShellSegments(strings.TrimSpace(cmd))
 	if len(segs) != 1 {
 		return false
 	}
@@ -469,23 +353,20 @@ func UnwrapCommand(cmd string) string {
 	if !ok || !strings.Contains(cmd, " exec --agent ") {
 		return cmd
 	}
-	return strings.Join(shellWords(tail), " ")
-}
-
-// shellWords splits s at unquoted spaces and removes the quotes.
-func shellWords(s string) []string {
-	var words []string
-	var word strings.Builder
+	var out, word strings.Builder
 	inSingle, inDouble, started := false, false, false
 	flush := func() {
 		if started {
-			words = append(words, word.String())
+			if out.Len() > 0 {
+				out.WriteByte(' ')
+			}
+			out.WriteString(word.String())
 		}
 		word.Reset()
 		started = false
 	}
-	for i := 0; i < len(s); i++ {
-		c := s[i]
+	for i := 0; i < len(tail); i++ {
+		c := tail[i]
 		switch {
 		case inSingle && c == '\'':
 			inSingle = false
@@ -497,7 +378,7 @@ func shellWords(s string) []string {
 			inSingle, started = true, true
 		case c == '"':
 			inDouble, started = true, true
-		case c == ' ' || c == '\t':
+		case c == ' ':
 			flush()
 		default:
 			word.WriteByte(c)
@@ -505,5 +386,5 @@ func shellWords(s string) []string {
 		}
 	}
 	flush()
-	return words
+	return out.String()
 }

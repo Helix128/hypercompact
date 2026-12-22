@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -494,7 +495,10 @@ func TestExecFilteredCommandKeepsExitStatusAndErrors(t *testing.T) {
 	}
 	t.Setenv("HC_HOOKS_STATE_DIR", filepath.Join(t.TempDir(), "state"))
 
-	cmd := `awk 'BEGIN{for(i=0;i<400;i++){printf "[12:00:00] step %03d ok\n",i; if(i==250)print "error: filtered_sentinel"}}' 2>&1 | tail -n 300; sh -c 'exit 7'`
+	if exec.Command("sh", "-c", "set -o pipefail").Run() != nil {
+		t.Skip("sh without pipefail")
+	}
+	cmd := `set -o pipefail; awk 'BEGIN{for(i=0;i<400;i++){printf "[12:00:00] step %03d ok\n",i; if(i==250)print "error: filtered_sentinel"}; exit 7}' 2>&1 | tail -n 300`
 	argv, _, useShell, ok := policy.ShouldWrapCommand(cmd)
 	if !ok || !useShell {
 		t.Fatalf("expected shell wrapping for %q", cmd)
