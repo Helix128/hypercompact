@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"hypercompact/internal/adapters/installer"
 	"hypercompact/internal/adapters/release"
 	"hypercompact/internal/adapters/runner"
 )
@@ -144,10 +146,26 @@ func TestClientSubcommandsAndStubLaunch(t *testing.T) {
 
 	var seenBin string
 	var seenArgs []string
+	var started *exec.Cmd
 	execCommand = func(ctx context.Context, name string, arg ...string) *exec.Cmd {
 		seenBin = name
 		seenArgs = append([]string(nil), arg...)
-		return exec.CommandContext(ctx, testBin, "-test.run=^$")
+		started = exec.CommandContext(ctx, testBin, "-test.run=^$")
+		return started
+	}
+	// The mark an outer launch left must not reach a client started without hooks.
+	mark := installer.LauncherEnv + "=1"
+	t.Setenv(installer.LauncherEnv, "1")
+	for _, c := range []struct {
+		args []string
+		want bool
+	}{{[]string{"claude"}, false}, {[]string{"claude", "--model", "sonnet"}, false}, {[]string{"claude", "--mode", "observe"}, true}} {
+		if err := Run(context.Background(), c.args, strings.NewReader(""), io.Discard, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+		if got := slices.Contains(started.Env, mark); got != c.want {
+			t.Fatalf("%v: launcher mark %v", c.args, got)
+		}
 	}
 
 	var out, errOut bytes.Buffer

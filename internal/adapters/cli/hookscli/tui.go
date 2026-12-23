@@ -35,6 +35,7 @@ type installTUIModel struct {
 	agents       []tuiAgentOption
 	installSkill bool
 	mode         string
+	modeChosen   bool
 	scope        string
 	dir          string
 	cursor       int
@@ -136,6 +137,7 @@ func (m *installTUIModel) toggleCurrent() {
 	case 0:
 		m.installSkill = !m.installSkill
 	case 1:
+		m.modeChosen = true
 		if m.mode == "compact" {
 			m.mode = "observe"
 		} else {
@@ -384,12 +386,12 @@ func readKey(in io.Reader) (string, error) {
 	}
 }
 
-func runInstallTUI(scope, dir, mode string, out io.Writer) error {
+func runInstallTUI(scope, dir, asked string, inSettings bool, out io.Writer) error {
 	statuses, err := installer.InspectStatus(scope, dir)
 	if err != nil {
 		return err
 	}
-	m := newInstallTUIModel(statuses, scope, dir, mode)
+	m := newInstallTUIModel(statuses, scope, dir, asked)
 
 	restoreTerminal, err := enableInstallTerminal(out)
 	if err != nil {
@@ -438,11 +440,16 @@ func runInstallTUI(scope, dir, mode string, out io.Writer) error {
 
 	selected := m.selectedAgents()
 	for _, agent := range selected {
-		hookPath, err := installer.Install(agent, m.scope, m.dir, m.mode, selfBin)
+		mode := m.mode
+		if asked == "" && !m.modeChosen {
+			mode = installer.InstalledMode(agent, m.scope, m.dir)
+		}
+		hookPath, err := installer.Install(agent, m.scope, m.dir, mode, selfBin, inSettings)
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(out, "%s✓%s %s hooks + MCP installed (%s, mode=%s): %s\n", ansiMintB, ansiReset, agentDisplayName(agent), m.scope, m.mode, hookPath)
+		fmt.Fprintf(out, "%s✓%s %s hooks + MCP installed (%s, mode=%s): %s\n", ansiMintB, ansiReset, agentDisplayName(agent), m.scope, mode, hookPath)
+		writeNotes(out, agent, m.scope, m.dir)
 		if m.installSkill {
 			skillPath, err := installer.InstallSkill(agent, m.scope, m.dir)
 			if err != nil {
