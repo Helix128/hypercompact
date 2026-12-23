@@ -196,7 +196,10 @@ func ownFolder(dir string) (bool, error) {
 // noFile reports that nothing can be at a path: it is missing, or runs through a
 // file or a link that leads back to itself.
 func noFile(err error) bool {
-	return errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.ELOOP)
+	// What Windows answers for a link that leads to itself; Go has no name for it.
+	const cannotResolve = syscall.Errno(1921)
+	return errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.ELOOP) ||
+		runtime.GOOS == "windows" && errors.Is(err, cannotResolve)
 }
 
 // hasPlugin reports whether dir holds a plugin, the only thing there that Claude

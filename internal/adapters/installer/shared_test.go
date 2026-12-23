@@ -453,9 +453,6 @@ func TestEditedEntriesStayAndAreNamed(t *testing.T) {
 				file = filepath.Join(h.home, ".claude.json")
 			}
 			text := read(t, file)
-			if runtime.GOOS == "windows" && name == "prefix" {
-				edit = [2]string{`"command": "& '`, `"command": "nice '`}
-			}
 			edited := strings.Replace(text, edit[0], edit[1], 1)
 			if edited == text {
 				t.Fatalf("no edit in %s", text)
