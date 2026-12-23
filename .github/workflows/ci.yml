@@ -45,6 +45,16 @@ jobs:
             (Join-Path $PWD 'scripts/install-release.ps1'), [ref] $null, [ref] $errors
           ) | Out-Null
           if ($errors) { throw ($errors -join [Environment]::NewLine) }
+      # The shell that people have on Windows, and a release that exists.
+      - name: Run the Windows installer
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'installed'
+          ./scripts/install-release.ps1 -Version v1.2.0 -InstallDir $dir -SkipSetup
+          $version = & "$dir\hypercomp.exe" --version
+          if ($version -ne 'hypercomp v1.2.0') { throw "got '$version'" }
       - name: Python tests
         if: runner.os == 'Linux'
         run: python3 -m unittest discover -s tests
