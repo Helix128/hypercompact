@@ -6,6 +6,17 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+
+# An antivirus often has a new program open for a moment: try for up to three seconds.
+function Move-Program {
+    param ([string]$From, [string]$To)
+    for ($try = 1; ; $try++) {
+        try { Move-Item -LiteralPath $From -Destination $To -Force -ErrorAction Stop; return }
+        catch [IO.IOException] { if ($try -ge 60) { throw } }
+        Start-Sleep -Milliseconds 50
+    }
+}
+
 $repo = 'Helix128/hypercompact'
 $dest = Join-Path $InstallDir 'hypercomp.exe'
 if (Test-Path -LiteralPath $dest) { throw "Already installed at $dest. Run hypercomp update." }
@@ -69,7 +80,7 @@ try {
     & tar.exe -xzf $archivePath -C $stage.FullName ./hypercomp.exe
     if ($LASTEXITCODE -ne 0) { throw "Could not extract hypercomp.exe from $archive." }
     $null = New-Item -ItemType Directory -Force -Path $InstallDir
-    Move-Item -LiteralPath (Join-Path $stage.FullName 'hypercomp.exe') -Destination $dest
+    Move-Program (Join-Path $stage.FullName 'hypercomp.exe') $dest
 
     Write-Host "Installed $dest ($Version)"
     if (!$SkipSetup) {
