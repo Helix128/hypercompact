@@ -13,7 +13,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"hypercompact/internal/adapters/protocol/claude"
 )
@@ -48,6 +47,7 @@ func TestSemanticOptInHooksAndExec(t *testing.T) {
 	t.Chdir(cwd)
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	var calls, status atomic.Int64
+	arrived := make(chan struct{}, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
 		if r.URL.Path != "/v1/messages" || r.Header.Get("x-api-key") != "local-mock-key" {
@@ -58,6 +58,7 @@ func TestSemanticOptInHooksAndExec(t *testing.T) {
 			fmt.Fprint(w, `{"stop_reason":"end_turn","content":[{"type":"text","text":"Operation completed."}]}`)
 		case -1:
 			w.(http.Flusher).Flush()
+			arrived <- struct{}{}
 			<-r.Context().Done()
 		case -2:
 			fmt.Fprint(w, `{"stop_reason":"end_turn","content":[{"type":"text","text":"Operation abbreviated."}]}`)
@@ -170,7 +171,9 @@ func TestSemanticOptInHooksAndExec(t *testing.T) {
 		requestCtx := ctx
 		cancel := func() {}
 		if code == -1 {
-			requestCtx, cancel = context.WithTimeout(ctx, 250*time.Millisecond)
+			// Once the call is there, so a slow computer cannot stop it before.
+			requestCtx, cancel = context.WithCancel(ctx)
+			go func(stop func()) { <-arrived; stop() }(cancel)
 		}
 		got := handle(requestCtx, semanticHookRequest(t, cwd, fmt.Sprintf("failure-%d", i), body), "compact", true)
 		cancel()
