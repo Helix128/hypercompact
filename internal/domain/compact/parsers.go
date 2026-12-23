@@ -671,7 +671,7 @@ var (
 // it is dropped and the lines stay recoverable only through the pointer.
 //
 // unlisted is how much longer the list would be with those lines in it.
-func uniqueKeyLines(omitted []string, passed []bool, head, tail []string) (list string, unlisted int) {
+func uniqueKeyLines(omitted []string, passed []uint8, head, tail []string) (list string, unlisted int) {
 	count := map[string]int{}
 	fields := make([][]string, len(omitted))
 	omittedBytes := 0
@@ -705,7 +705,7 @@ func uniqueKeyLines(omitted []string, passed []bool, head, tail []string) (list 
 		if len(keys) > 0 {
 			line := "~ " + strings.Join(keys, " ") + "\n"
 			all += len(line)
-			if !passed[i] {
+			if passed[i] == unmarked {
 				out.WriteString(line)
 			}
 		}
@@ -748,8 +748,6 @@ func foldGenericRaw(original, id, recoverCmd string) string {
 	}
 
 	// Pass 1: collapse CR progress frames, excess blank lines, identical runs, and template-similar runs.
-	var p1 strings.Builder
-	blanks := 0
 	p1Changed := false
 	cleaned := make([]string, len(lines))
 	tmpl := make([]string, len(lines))
@@ -766,69 +764,98 @@ func foldGenericRaw(original, id, recoverCmd string) string {
 	// Failed tests' lines are kept as they are, without the diagnostic context.
 	context := slices.Clone(diag)
 	markFailedBlocks(cleaned, diag)
-	var passed []bool // found when the first similar run needs it
-	unlisted := 0     // bytes of passed names left out of p1
-
-	for i := 0; i < len(cleaned); {
-		if strings.TrimSpace(cleaned[i]) == "" {
-			blanks++
-			if blanks <= 1 {
-				p1.WriteString(cleaned[i])
-			} else {
-				p1Changed = true
-			}
-			i++
-			continue
-		}
-		blanks = 0
-
-		if !diag[i] {
-			j := i + 1
-			for j < len(cleaned) && !diag[j] && cleaned[j] == cleaned[i] {
-				j++
-			}
-			if j-i >= 4 {
-				p1Changed = true
-				p1.WriteString(cleaned[i])
-				fmt.Fprintf(&p1, "[hypercompact: omitted %d repeated lines, original lines %d-%d; recover: %s %s --lines %d:%d]\n",
-					j-i-2, i+2, j-1, recoverCmd, id, i+2, j-1)
-				p1.WriteString(cleaned[j-1])
-				i = j
-				continue
-			}
-
-			k := i + 1
-			for k < len(cleaned) && !diag[k] && strings.TrimSpace(cleaned[k]) != "" && tmpl[k] == tmpl[i] {
-				k++
-			}
-			if k-i >= 8 {
-				p1Changed = true
-				p1.WriteString(cleaned[i])
-				p1.WriteString(cleaned[i+1])
-				fmt.Fprintf(&p1, "[hypercompact: omitted %d similar lines, original lines %d-%d; recover: %s %s --lines %d:%d]\n",
-					k-i-4, i+3, k-2, recoverCmd, id, i+3, k-2)
-				if passed == nil {
-					passed = passedLines(cleaned)
+	// pass1 collapses similar lines. With blocks, neighbouring passed lines of a
+	// failing test run go first, without the first and last one staying.
+	passed := passedLines(cleaned)
+	hasBlocks := slices.Contains(passed, wholePassed)
+	pass1 := func(blocks bool) (string, int) {
+		var p1 strings.Builder
+		blanks := 0
+		unnamed := 0 // bytes of passed names left out of the lists
+		left := func(i int) bool { return blocks && passed[i] == wholePassed }
+		for i := 0; i < len(cleaned); {
+			if strings.TrimSpace(cleaned[i]) == "" {
+				blanks++
+				if blanks <= 1 {
+					p1.WriteString(cleaned[i])
+				} else {
+					p1Changed = true
 				}
-				list, more := uniqueKeyLines(cleaned[i+2:k-2], passed[i+2:k-2], cleaned[i:i+2], cleaned[k-2:k])
-				p1.WriteString(list)
-				unlisted += more
-				p1.WriteString(cleaned[k-2])
-				p1.WriteString(cleaned[k-1])
-				i = k
+				i++
 				continue
 			}
-		}
+			blanks = 0
 
-		p1.WriteString(cleaned[i])
-		i++
+			if left(i) {
+				end, marker := passedBlock(cleaned, passed, i, id, recoverCmd)
+				if marker != "" {
+					p1Changed = true
+					p1.WriteString(marker)
+				} else {
+					p1.WriteString(strings.Join(cleaned[i:end], ""))
+				}
+				i = end
+				continue
+			}
+
+			if !diag[i] {
+				j := i + 1
+				for j < len(cleaned) && !diag[j] && !left(j) && cleaned[j] == cleaned[i] {
+					j++
+				}
+				if j-i >= 4 {
+					p1Changed = true
+					p1.WriteString(cleaned[i])
+					fmt.Fprintf(&p1, "[hypercompact: omitted %d repeated lines, original lines %d-%d; recover: %s %s --lines %d:%d]\n",
+						j-i-2, i+2, j-1, recoverCmd, id, i+2, j-1)
+					p1.WriteString(cleaned[j-1])
+					i = j
+					continue
+				}
+
+				k := i + 1
+				for k < len(cleaned) && !diag[k] && !left(k) && strings.TrimSpace(cleaned[k]) != "" && tmpl[k] == tmpl[i] {
+					k++
+				}
+				if k-i >= 8 {
+					p1Changed = true
+					p1.WriteString(cleaned[i])
+					p1.WriteString(cleaned[i+1])
+					fmt.Fprintf(&p1, "[hypercompact: omitted %d similar lines, original lines %d-%d; recover: %s %s --lines %d:%d]\n",
+						k-i-4, i+3, k-2, recoverCmd, id, i+3, k-2)
+					list, more := uniqueKeyLines(cleaned[i+2:k-2], passed[i+2:k-2], cleaned[i:i+2], cleaned[k-2:k])
+					p1.WriteString(list)
+					unnamed += more
+					p1.WriteString(cleaned[k-2])
+					p1.WriteString(cleaned[k-1])
+					i = k
+					continue
+				}
+			}
+
+			p1.WriteString(cleaned[i])
+			i++
+		}
+		return p1.String(), unnamed
 	}
 
 	// size is what best would take with passed names listed. It decides between
 	// the passes, so that leaving the names out changes nothing else.
 	best, size := original, len(original)
-	if p1Changed && p1.Len() < len(best) {
-		best, size = p1.String(), p1.Len()+unlisted
+	p1, unnamed := pass1(false)
+	if p1Changed && len(p1) < len(best) {
+		best, size = p1, len(p1)+unnamed
+	}
+	if hasBlocks {
+		if view, _ := pass1(true); len(view) < len(best) {
+			best = view
+		}
+		// The second pass keeps no passed line for the sake of its name.
+		for i := range lines {
+			if passed[i] == wholePassed {
+				diag[i], context[i] = false, false
+			}
+		}
 	}
 	if blk := foldDiagBlocks(original, id, recoverCmd); len(blk) < size {
 		best, size = blk, len(blk)
@@ -852,10 +879,10 @@ func foldGenericRaw(original, id, recoverCmd string) string {
 			keep[i] = keep[i] || diag[i]
 			if context[i] {
 				if i > 0 {
-					keep[i-1] = true
+					keep[i-1] = keep[i-1] || passed[i-1] != wholePassed
 				}
 				if i+1 < len(lines) {
-					keep[i+1] = true
+					keep[i+1] = keep[i+1] || passed[i+1] != wholePassed
 				}
 			}
 		}
@@ -875,8 +902,15 @@ func foldGenericRaw(original, id, recoverCmd string) string {
 				fmt.Fprintf(&p2, "[hypercompact: omitted %d lines (original lines %d-%d); recover: %s %s --lines %d:%d]\n",
 					j-i, i+1, j, recoverCmd, id, i+1, j)
 			} else {
-				for k := i; k < j; k++ {
-					p2.WriteString(cleaned[k])
+				// Passed lines can be worth a marker in fewer lines.
+				for k := i; k < j; {
+					end, marker := passedBlock(cleaned[:j], passed, k, id, recoverCmd)
+					if marker == "" {
+						end = max(end, k+1)
+						marker = strings.Join(cleaned[k:end], "")
+					}
+					p2.WriteString(marker)
+					k = end
 				}
 			}
 			i = j
@@ -919,9 +953,52 @@ func foldFailingTests(original, id, recoverCmd string) string {
 	if len(lines) > 0 && lines[len(lines)-1] == "" {
 		lines = lines[:len(lines)-1]
 	}
+	// Which view is chosen is decided without leaving passed blocks out, so
+	// that only passed lines go.
+	passed := passedLines(lines)
+	view := failingRunView(lines, make([]uint8, len(lines)), id, recoverCmd)
+	short := view
+	if slices.Contains(passed, wholePassed) {
+		short = failingRunView(lines, passed, id, recoverCmd)
+	}
+	if compactEnough(original, view) {
+		return short
+	}
+	// A non-zero exit is routed here for every command, not only test runs, so
+	// fall back to the general fold. It keeps every diagnostic line verbatim.
+	other := original
+	if cand := foldDiagnostics(original, id, recoverCmd); compactEnough(original, cand) {
+		other = cand
+	} else if cand := foldGeneric(original, id, recoverCmd); compactEnough(original, cand) {
+		other = cand
+	}
+	if compactEnough(original, short) && len(short) <= len(other) {
+		return short
+	}
+	return other
+}
+
+// failingRunView leaves out the blocks that passed marks, and keeps the first
+// and last line of other runs of passing lines.
+func failingRunView(lines []string, passed []uint8, id, recoverCmd string) string {
 	var b strings.Builder
+	next := 0 // the first wholly passed line at or after i
 	for i := 0; i < len(lines); {
-		if end := goTestPairEnd(lines, i); end-i >= 8 {
+		if passed[i] == wholePassed {
+			end, marker := passedBlock(lines, passed, i, id, recoverCmd)
+			if marker == "" {
+				marker = strings.Join(lines[i:end], "")
+			}
+			b.WriteString(marker)
+			i = end
+			continue
+		}
+		if next <= i {
+			if next = slices.Index(passed[i:], wholePassed) + i; next < i {
+				next = len(lines)
+			}
+		}
+		if end := goTestPairEnd(lines[:next], i); end-i >= 8 {
 			b.WriteString(lines[i])
 			b.WriteString(lines[i+1])
 			fmt.Fprintf(&b, "[hypercompact: omitted %d passing test lines (original lines %d-%d); recover: %s %s --lines %d:%d]\n",
@@ -933,7 +1010,7 @@ func foldFailingTests(original, id, recoverCmd string) string {
 		}
 		if isPassingTestLine(lines[i]) {
 			j := i + 1
-			for j < len(lines) && isPassingTestLine(lines[j]) {
+			for j < next && isPassingTestLine(lines[j]) {
 				j++
 			}
 			if j-i >= 4 {
@@ -948,17 +1025,5 @@ func foldFailingTests(original, id, recoverCmd string) string {
 		b.WriteString(lines[i])
 		i++
 	}
-	view := b.String()
-	if compactEnough(original, view) {
-		return view
-	}
-	// A non-zero exit is routed here for every command, not only test runs, so
-	// fall back to the general fold. It keeps every diagnostic line verbatim.
-	if cand := foldDiagnostics(original, id, recoverCmd); compactEnough(original, cand) {
-		return cand
-	}
-	if cand := foldGeneric(original, id, recoverCmd); compactEnough(original, cand) {
-		return cand
-	}
-	return original
+	return b.String()
 }

@@ -426,6 +426,13 @@ func isHypercompactCmdAnywhere(cmd, marker string) bool {
 	return ourCommand.MatchString(cmd) && strings.Contains(cmd, " "+marker)
 }
 
+// ourProgram reports whether an MCP server entry runs Hypercompact.
+func ourProgram(v any) bool {
+	m, _ := v.(map[string]any)
+	command, _ := m["command"].(string)
+	return programPath.MatchString(command)
+}
+
 // releaseServer reports whether an MCP server entry is one a release wrote.
 func releaseServer(v any) bool {
 	m, ok := v.(map[string]any)
@@ -437,8 +444,7 @@ func releaseServer(v any) bool {
 			return false
 		}
 	}
-	_, ok = m["command"].(string)
-	return ok && reflect.DeepEqual(m["args"], []any{"skills", "mcp"})
+	return ourProgram(m) && reflect.DeepEqual(m["args"], []any{"skills", "mcp"})
 }
 
 // editedServer reports a server with our name that no release wrote.

@@ -140,8 +140,8 @@ func isMCPInstalled(agent, scope, projectDir string) bool {
 			return false
 		}
 		m, err := decodeTOML(b)
-		_, found := codexServer(m)
-		return err == nil && found
+		server, _ := codexServer(m)
+		return err == nil && ourProgram(server)
 	}
 	if hasJSONMCP(path) {
 		return true
@@ -194,8 +194,7 @@ func hasJSONMCP(path string) bool {
 	if !ok || servers == nil {
 		return false
 	}
-	_, exists := servers[skillsMCPName]
-	return exists
+	return ourProgram(servers[skillsMCPName])
 }
 
 func upsertCodexTOMLMCP(path, selfBin string) error {

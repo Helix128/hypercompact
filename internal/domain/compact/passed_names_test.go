@@ -4,6 +4,9 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"maps"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -128,7 +131,7 @@ func TestPassedLines(t *testing.T) {
 				lines, want = append(lines, rest), append(want, passed)
 			}
 			for i, got := range passedLines(lines) {
-				if got != want[i] {
+				if (got != unmarked) != want[i] {
 					t.Errorf("%q: passed=%v", lines[i], got)
 				}
 			}
@@ -187,6 +190,255 @@ func TestLookalikesAreUnchanged(t *testing.T) {
 		sum := fmt.Sprintf("%x", sha256.Sum256([]byte(Compact("auto", original, "idm", ""))))
 		if sum != golden[name] {
 			t.Errorf("%q: %q,", name, sum)
+		}
+	}
+}
+
+// Real runners' layouts of many tests, one of them failing and, with skip, one
+// in nine skipped. A log line is printed inside every 97th test.
+var suites = map[string]func(skip bool) (string, []string, []string){}
+
+const suiteSize, suiteBad = 500, 250
+
+func suite(name string, head, tail string, each func(b *strings.Builder, i int, test, status, log string) (visible []string)) {
+	suites[name] = func(skip bool) (string, []string, []string) {
+		var keep, passed []string
+		body := numbered(suiteSize, func(b *strings.Builder, i int) {
+			test, status, log := fmt.Sprintf("case_%04d_x", i), "pass", ""
+			switch {
+			case i == suiteBad:
+				status = "fail"
+			case skip && i%9 == 4:
+				status = "skip"
+			case i%97 == 5:
+				log = fmt.Sprintf("connected to host db-node-%d-zz", i)
+				keep = append(keep, log)
+			}
+			if status == "pass" {
+				passed = append(passed, test)
+			}
+			keep = append(keep, each(b, i, test, status, log)...)
+		})
+		return head + body + tail, keep, passed
+	}
+}
+
+func init() {
+	goTest := func(b *strings.Builder, indent, test, status, log string) []string {
+		if log != "" {
+			fmt.Fprintf(b, "    a_test.go:9: %s\n", log)
+		}
+		switch status {
+		case "fail":
+			fmt.Fprintf(b, "    a_test.go:7: BOOM-MESSAGE\n%s--- FAIL: %s (0.00s)\n", indent, test)
+			return []string{"BOOM-MESSAGE", "--- FAIL: " + test}
+		case "skip":
+			fmt.Fprintf(b, "    a_test.go:8: no db for %s\n%s--- SKIP: %s (0.00s)\n", test, indent, test)
+			return []string{"no db for " + test, "--- SKIP: " + test}
+		}
+		fmt.Fprintf(b, "%s--- PASS: %s (0.00s)\n", indent, test)
+		return nil
+	}
+	suite("go serial", "", "FAIL\nFAIL\texample.com/app\t0.080s\nFAIL\n", func(b *strings.Builder, _ int, test, status, log string) []string {
+		fmt.Fprintf(b, "=== RUN   %s\n", test)
+		return goTest(b, "", test, status, log)
+	})
+	suite("go nested", "=== RUN   TestAll\n", "--- FAIL: TestAll (0.02s)\nFAIL\nFAIL\texample.com/app\t0.080s\nFAIL\n", func(b *strings.Builder, _ int, test, status, log string) []string {
+		fmt.Fprintf(b, "=== RUN   TestAll/%s\n", test)
+		return goTest(b, "    ", "TestAll/"+test, status, log)
+	})
+	suite("go parallel", "", "FAIL\nFAIL\texample.com/app\t0.080s\nFAIL\n", func(b *strings.Builder, _ int, test, status, log string) []string {
+		fmt.Fprintf(b, "=== RUN   %[1]s\n=== PAUSE %[1]s\n=== CONT  %[1]s\n", test)
+		return goTest(b, "", test, status, log)
+	})
+	suite("cargo", "\nrunning 500 tests\n", "\nfailures:\n\n---- case_0250_x stdout ----\nBOOM-MESSAGE\n\ntest result: FAILED.\n", func(b *strings.Builder, _ int, test, status, log string) []string {
+		if log != "" {
+			b.WriteString(log + "\n")
+		}
+		result := map[string]string{"pass": "ok", "fail": "FAILED", "skip": "ignored, needs a db"}[status]
+		fmt.Fprintf(b, "test %s ... %s\n", test, result)
+		if status == "pass" {
+			return nil
+		}
+		return []string{"test " + test + " ... " + result}
+	})
+	suite("node spec", "", "ℹ tests 500\nℹ fail 1\n\n✖ failing tests:\n\ntest at a.test.js:3:1\n✖ case_0250_x (0.28ms)\n  Error: BOOM-MESSAGE\n", func(b *strings.Builder, _ int, test, status, log string) []string {
+		if log != "" {
+			b.WriteString(log + "\n")
+		}
+		line := map[string]string{"pass": "✔ %s (0.096269ms)", "fail": "✖ %s (0.287666ms)", "skip": "﹣ %s (0.05ms) # SKIP"}[status]
+		line = fmt.Sprintf(line, test)
+		b.WriteString(line + "\n")
+		if status == "pass" {
+			return nil
+		}
+		return []string{line}
+	})
+	suite("node tap", "TAP version 13\n", "1..500\n# tests 500\n# fail 1\n", func(b *strings.Builder, i int, test, status, log string) []string {
+		if log != "" {
+			b.WriteString("# " + log + "\n")
+		}
+		result, extra := "ok", ""
+		switch status {
+		case "fail":
+			result, extra = "not ok", "  error: 'BOOM-MESSAGE'\n"
+		case "skip":
+			extra = ""
+		}
+		line := fmt.Sprintf("%s %d - %s", result, i+1, test)
+		if status == "skip" {
+			line += " # SKIP"
+		}
+		fmt.Fprintf(b, "# Subtest: %s\n%s\n  ---\n  duration_ms: 0.286847\n  type: 'test'\n%s  ...\n", test, line, extra)
+		if status == "pass" {
+			return nil
+		}
+		return []string{line}
+	})
+	suite("pytest", "collecting ... collected 500 items\n\n", "=================================== FAILURES ===================================\nBOOM-MESSAGE\n========================= 1 failed, 499 passed in 0.47s =========================\n", func(b *strings.Builder, i int, test, status, log string) []string {
+		result := map[string]string{"pass": "PASSED", "fail": "FAILED", "skip": "SKIPPED (no database)"}[status]
+		if log != "" {
+			// pytest -s: what the test prints follows its name.
+			fmt.Fprintf(b, "a.py::%s %s\nPASSED\n", test, log)
+			return nil
+		}
+		line := fmt.Sprintf("a.py::%s %s [%3d%%]", test, result, (i+1)*100/suiteSize)
+		b.WriteString(line + "\n")
+		if status == "pass" {
+			return nil
+		}
+		return []string{line}
+	})
+	suite("ctest", "Test project /tmp/b\n", "\n99% tests passed, 1 tests failed out of 500\n", func(b *strings.Builder, i int, test, status, log string) []string {
+		result := map[string]string{"pass": "   Passed", "fail": "***Failed", "skip": "***Skipped"}[status]
+		line := fmt.Sprintf("%3d/500 Test #%3d: %s ........%s    0.00 sec", i+1, i+1, test, result)
+		fmt.Fprintf(b, "      Start %3d: %s\n%s\n", i+1, test, line)
+		if status == "fail" {
+			b.WriteString("BOOM-MESSAGE\n")
+			return []string{line, "BOOM-MESSAGE"}
+		}
+		if status == "pass" {
+			return nil
+		}
+		return []string{line}
+	})
+}
+
+// outsideEdges is the view without the first and last 40 lines of the original,
+// which a view of a long output may keep.
+func outsideEdges(view, original string) string {
+	lines := strings.SplitAfter(original, "\n")
+	for _, l := range append(append([]string{}, lines[:40]...), lines[len(lines)-41:]...) {
+		if strings.TrimSpace(l) != "" {
+			view = strings.Replace(view, l, "", 1)
+		}
+	}
+	return view
+}
+
+// withoutShortBlocks drops the runs of passed lines that a marker would not
+// shorten.
+func withoutShortBlocks(view, original string) string {
+	lines := strings.SplitAfter(original, "\n")
+	passed := passedLines(lines)
+	for i := 0; i < len(lines); i++ {
+		if passed[i] != wholePassed {
+			continue
+		}
+		end, marker := passedBlock(lines, passed, i, "idm", "hypercomp show")
+		if marker == "" {
+			view = strings.Replace(view, strings.Join(lines[i:end], ""), "", 1)
+		}
+		i = end - 1
+	}
+	return view
+}
+
+func TestPassedBlocksAreLeftOutWhole(t *testing.T) {
+	marker := regexp.MustCompile(`omitted (\d+) passing test lines \(original lines (\d+)-(\d+)\); recover: hypercomp show idm --lines (\d+):(\d+)\]`)
+	for name, render := range suites {
+		for _, skip := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/skips=%v", name, skip), func(t *testing.T) {
+				original, keep, passed := render(skip)
+				for _, kind := range []string{"auto", "failing-test"} {
+					view := Compact(kind, original, "idm", "")
+					for _, want := range keep {
+						// Views of earlier releases omit some of these in
+						// very long outputs that fold to head and tail.
+						head := strings.Contains(view, " lines (original lines ") && !strings.Contains(want, "BOOM") && !strings.Contains(want, "FAIL")
+						if !strings.Contains(view, want) && !head {
+							t.Fatalf("%s: lost %q", kind, want)
+						}
+					}
+					seen, rest := 0, withoutShortBlocks(outsideEdges(view, original), original)
+					for _, test := range passed {
+						// A name on a line with the test's own output stays.
+						if strings.Contains(rest, test) && !strings.Contains(rest, test+" connected") {
+							seen++
+						}
+					}
+					if seen > 0 {
+						t.Errorf("%s: %d passed names in view", kind, seen)
+					}
+					lines := strings.SplitAfter(original, "\n")
+					for _, m := range marker.FindAllStringSubmatch(view, -1) {
+						n, _ := strconv.Atoi(m[1])
+						from, _ := strconv.Atoi(m[2])
+						to, _ := strconv.Atoi(m[3])
+						if m[2] != m[4] || m[3] != m[5] || n > to-from+1 || strings.Contains(strings.Join(lines[from-1:to], ""), "BOOM") {
+							t.Fatalf("%s: bad marker %q", kind, m[0])
+						}
+					}
+				}
+			})
+		}
+	}
+}
+
+// The head and tail view writes short gaps out; four passed lines between two
+// kept ones are still longer than a marker.
+func TestShortGapOfPassedLinesIsMarked(t *testing.T) {
+	passed := func(from, n int) string {
+		return numbered(n, func(b *strings.Builder, i int) {
+			fmt.Fprintf(b, "a.py::test_of_the_total_for_quantity_%04d PASSED [ 10%%]\n", from+i)
+		})
+	}
+	noise := numbered(300, func(b *strings.Builder, i int) { fmt.Fprintf(b, "note %d of %s\n", i, sameName(i*7)) })
+	original := noise + "error: first\nx\n" + passed(100, 4) + "y\nerror: second\n" + noise +
+		"=================================== FAILURES ===================================\n" + noise
+	view := Compact("auto", original, "idm", "")
+	if !strings.Contains(view, "omitted 4 passing test lines") || strings.Contains(view, "quantity_0101") || !strings.Contains(view, "error: second") {
+		t.Fatalf("%q", view)
+	}
+}
+
+// Lines that only start like a result line keep their names.
+// Only a line that is nothing but a passed test's can be left out in a block.
+func TestPassedLineGrades(t *testing.T) {
+	lines := []string{
+		"running 4 tests", "test a ... ok", "test b ... ignored", "test c ... printing host-1", "ok",
+		"test d ... ok (host-2 answered)", "test e ... FAILED", "test result: FAILED.",
+	}
+	want := []uint8{unmarked, wholePassed, unlisted, unlisted, unmarked, unmarked, unmarked, unmarked}
+	if got := passedLines(lines); !slices.Equal(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+}
+
+func TestResultLookalikesKeepTheirNames(t *testing.T) {
+	for _, format := range []string{
+		"--- SKIP: host-%04d-zq unreachable, giving up\n",
+		"    --- PASS: host-%04d-zq answered health check\n",
+	} {
+		logs := numbered(60, func(b *strings.Builder, i int) { fmt.Fprintf(b, format, i) })
+		original := "=== RUN   TestA\n" + logs + "--- FAIL: TestA (0.00s)\nFAIL\nFAIL\tp\t0.1s\n"
+		for _, kind := range []string{"auto", "failing-test"} {
+			view := Compact(kind, original, "idm", "")
+			for i := range 60 {
+				if host := fmt.Sprintf("host-%04d-zq", i); !strings.Contains(view, host) {
+					t.Fatalf("%s: lost %s of %q", kind, host, format)
+				}
+			}
 		}
 	}
 }

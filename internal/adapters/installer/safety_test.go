@@ -1,10 +1,13 @@
 package installer
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -442,5 +445,72 @@ func TestEntryStartsAProgramHoweverItIsQuoted(t *testing.T) {
 		if got := (Entry{commands: []string{command}}).Starts(program); got != want {
 			t.Errorf("%q: %v", command, got)
 		}
+	}
+}
+
+// Only the program tells our server from one of the user's own.
+func TestOnlyOurProgramMakesAServerOurs(t *testing.T) {
+	ours := []string{testBin, "/home/a b/.local/bin/hypercomp", `C:\Users\A B\bin\hypercomp.exe`, "C:/bin/hypercomp.EXE", "hypercomp", "/x/hc-hooks"}
+	foreign := []string{"/opt/company/audit-proxy", "/opt/wrapper", "/usr/bin/hypercomp-wrapper", "/x/myhypercomp", "/opt/hypercomp/proxy", "hypercomp skills"}
+	forms := []struct {
+		name, agent, file, text string
+		inSettings              bool
+	}{
+		{"codex", "codex", ".codex/config.toml", "[mcp_servers.hypercompact-skills]\ncommand = %s\nargs = [\"skills\", \"mcp\"]\n", false},
+		{"claude settings", "claude", ".claude.json", "{\n  \"mcpServers\": {\n    \"hypercompact-skills\": {\"command\": %s, \"args\": [\"skills\", \"mcp\"]}\n  }\n}\n", true},
+		{"claude folder", "claude", ".claude.json", "{\n  \"mcpServers\": {\n    \"hypercompact-skills\": {\"type\": \"stdio\", \"command\": %s, \"args\": [\"skills\", \"mcp\"]}\n  }\n}\n", false},
+		{"gemini", "agy", ".gemini/settings.json", "{\n  \"mcpServers\": {\"hypercompact-skills\": {\"command\": %s, \"args\": [\"skills\", \"mcp\"]}}\n}\n", false},
+	}
+	for _, f := range forms {
+		for _, command := range append(append([]string{}, ours...), foreign...) {
+			t.Run(f.name+" "+command, func(t *testing.T) {
+				h := newHome(t)
+				if f.name == "claude folder" {
+					listing(t, listed, nil)
+				}
+				path := filepath.Join(h.home, filepath.FromSlash(f.file))
+				quoted, _ := json.Marshal(command)
+				text := fmt.Sprintf(f.text, quoted)
+				put(t, path, text)
+				own := slices.Contains(ours, command)
+				if _, err := Install(f.agent, "user", ".", "compact", testBin, f.inSettings); err != nil {
+					t.Fatal(err)
+				}
+				named := strings.Contains(strings.Join(Notes(f.agent, "user", "."), "\n"), path)
+				if !own {
+					if got := read(t, path); got != text || !named || f.agent == "claude" && !missing(pluginDir(h)) {
+						t.Fatalf("install: named=%v %q", named, got)
+					}
+					if f.agent == "codex" && isMCPInstalled(f.agent, "user", ".") || f.agent == "claude" && isMCPInstalled(f.agent, "user", ".") {
+						t.Fatal("status counts a server that is not ours")
+					}
+				} else if named {
+					t.Fatalf("taken for an edit: %v", Notes(f.agent, "user", "."))
+				}
+				uninstall(t, f.agent)
+				got, _ := os.ReadFile(path)
+				if !own && string(got) != text || own && strings.Contains(string(got), skillsMCPName) {
+					t.Fatalf("uninstall: %q", got)
+				}
+			})
+		}
+		// The user points our own entry somewhere else after installing.
+		if f.name == "claude folder" {
+			continue // the folder form leaves no entry to change
+		}
+		t.Run(f.name+" changed later", func(t *testing.T) {
+			h := newHome(t)
+			path := filepath.Join(h.home, filepath.FromSlash(f.file))
+			put(t, path, fmt.Sprintf(f.text, `"/old/hypercomp"`))
+			install(t, f.agent)
+			text := strings.ReplaceAll(read(t, path), testBin, "/opt/wrapper")
+			text = strings.ReplaceAll(text, "/old/hypercomp", "/opt/wrapper")
+			put(t, path, text)
+			install(t, f.agent)
+			uninstall(t, f.agent)
+			if got := read(t, path); !strings.Contains(got, "/opt/wrapper") {
+				t.Fatalf("%q", got)
+			}
+		})
 	}
 }

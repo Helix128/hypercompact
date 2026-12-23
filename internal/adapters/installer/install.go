@@ -236,10 +236,16 @@ func writeAtomicJSON(path string, v any) error {
 	return writeAtomicBytes(path, buf.Bytes())
 }
 
+// programName is what releases call the program. Hooks and the server share it,
+// so another program is never taken for ours.
+const programName = `(hypercomp|hc-hooks)(?i:\.exe)?`
+
+var programPath = regexp.MustCompile(`(^|[\\/])` + programName + `$`)
+
 // isHypercompactCmd matches only commands whose executable is hypercomp (or the
 // legacy hc-hooks) followed by `<marker>` and an optional `--mode <mode>`.
 func isHypercompactCmd(cmd, marker string) bool {
-	re := regexp.MustCompile(`(^|[\\/'"])(hypercomp|hc-hooks)(?i:\.exe)?['"]? ` + regexp.QuoteMeta(marker) + `( --mode (observe|compact))?$`)
+	re := regexp.MustCompile(`(^|[\\/'"])` + programName + `['"]? ` + regexp.QuoteMeta(marker) + `( --mode (observe|compact))?$`)
 	return re.MatchString(strings.TrimSpace(cmd))
 }
 

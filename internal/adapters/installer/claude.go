@@ -366,6 +366,14 @@ func (e Entry) Starts(program string) bool {
 // EditedEntries lists the edited hooks and server of an agent.
 func EditedEntries(agent, scope, projectDir string) []Entry {
 	var entries []Entry
+	if agent == "agy" {
+		// Its own folder aside, only the user's Gemini settings take a server.
+		home, err := os.UserHomeDir()
+		if err != nil || scope != "user" {
+			return nil
+		}
+		return editedServerEntry(entries, agent, filepath.Join(home, ".gemini", "settings.json"))
+	}
 	settings, err := configPath(agent, scope, projectDir)
 	if err != nil || agent != "claude" && agent != "codex" {
 		return nil
@@ -390,19 +398,25 @@ func EditedEntries(agent, scope, projectDir string) []Entry {
 	if err != nil {
 		return entries
 	}
+	return editedServerEntry(entries, agent, mcp)
+}
+
+// editedServerEntry adds the server with our name in path, if it is not one a
+// release wrote.
+func editedServerEntry(entries []Entry, agent, path string) []Entry {
 	var server any
 	edited := false
 	if agent == "codex" {
-		server, edited = editedCodexServer(mcp)
+		server, edited = editedCodexServer(path)
 	} else {
-		m, _ := readJSONMap(mcp)
+		m, _ := readJSONMap(path)
 		servers, _ := m["mcpServers"].(map[string]any)
 		server, edited = servers[skillsMCPName], editedServer(m)
 	}
 	if edited {
 		table, _ := server.(map[string]any)
 		command, _ := table["command"].(string)
-		entries = append(entries, Entry{fmt.Sprintf("the server %s in %s", skillsMCPName, mcp), []string{command}})
+		entries = append(entries, Entry{fmt.Sprintf("the server %s in %s", skillsMCPName, path), []string{command}})
 	}
 	return entries
 }
@@ -411,7 +425,7 @@ func EditedEntries(agent, scope, projectDir string) []Entry {
 func Notes(agent, scope, projectDir string) []string {
 	var notes []string
 	settings, err := configPath(agent, scope, projectDir)
-	if err != nil || agent != "claude" && agent != "codex" {
+	if err != nil {
 		return nil
 	}
 	for _, entry := range EditedEntries(agent, scope, projectDir) {

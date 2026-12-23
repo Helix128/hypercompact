@@ -1,6 +1,7 @@
 package compact
 
 import (
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -221,30 +222,39 @@ func runnerFailedBlocks(lines []string) [][]int {
 	return blocks
 }
 
-// Lines that name a test together with its outcome, or start its output.
+// Lines that name a test together with its outcome, or start its output, each
+// in the runner's whole form: ordinary logs start the same way.
 var (
 	goStarted    = regexp.MustCompile(`^\s*=== (?:RUN|PAUSE|CONT|NAME) +(\S+)$`)
-	goEnded      = regexp.MustCompile(`^\s*--- (PASS|SKIP|FAIL): (\S+)`)
+	goEnded      = regexp.MustCompile(`^\s*--- (PASS|SKIP|FAIL): (\S+) \([0-9.]+s\)$`)
 	specStarted  = regexp.MustCompile(`^\s*▶ (.+)$`)
-	specEnded    = regexp.MustCompile(`^\s*(✔|﹣|✖) (.+?) \([0-9.]+ms\)(?: # .*)?$`)
+	specEnded    = regexp.MustCompile(`^\s*(✔|﹣|✖) (.+?) \([0-9.]+ms\)( # .*)?$`)
 	tapStarted   = regexp.MustCompile(`^\s*# Subtest: (.+)$`)
-	tapEnded     = regexp.MustCompile(`^\s*(ok|not ok) \d+ - (.+?)(?: # .*)?$`)
+	tapEnded     = regexp.MustCompile(`^\s*(ok|not ok) \d+ - (.+?)( # .*)?$`)
+	tapDetail    = regexp.MustCompile(`^\s+(?:duration_ms: [0-9.]+|type: '(?:test|suite)')$`)
 	ctestStarted = regexp.MustCompile(`^\s*Start +(\d+): `)
-	ctestPassed  = regexp.MustCompile(`^\s*\d+/\d+ Test +#(\d+): .*(?:Passed|\*\*\*Skipped) +[0-9.]+ sec$`)
+	ctestPassed  = regexp.MustCompile(`^\s*\d+/\d+ Test +#(\d+): .*(Passed|\*\*\*Skipped) +[0-9.]+ sec$`)
 
 	// cargo and pytest put the outcome on the test's line, or alone later.
-	lineStatus = `(?:ok|ignored(?:, .*)?|PASSED|SKIPPED|XFAIL|XPASS)(?: \(.*\))?(?:\s+\[ *\d+%\])?$`
-	ownStatus  = regexp.MustCompile(`^` + lineStatus)
-	cargoEnded = regexp.MustCompile(`^test \S.*? \.\.\. ` + lineStatus)
-	pytestDone = regexp.MustCompile(`^\S+\.py::(?:[^ \[]|\[[^\]]*\])+ ` + lineStatus)
+	ownStatus  = regexp.MustCompile(`^(?:ok|ignored(?:, .*)?|PASSED|SKIPPED|XFAIL|XPASS)(?: \(.*\))?(?:\s+\[ *\d+%\])?$`)
+	cargoEnded = regexp.MustCompile(`^test \S.*? \.\.\. (ok|ignored(?:, .*)?)(?: <[0-9.]+s>)?$`)
+	pytestDone = regexp.MustCompile(`^\S+\.py::(?:[^ \[]|\[[^\]]*\])+ (PASSED|SKIPPED|XFAIL|XPASS)(?: \(.*\))?(?:\s+\[ *\d+%\])?$`)
 )
 
-// passedLines marks the lines that a runner's own format gives to a passed or
+// What a line says about a test. The order matters: a name that passed once and
+// was skipped once takes the lower one.
+const (
+	unmarked    uint8 = iota
+	unlisted          // of a passed or skipped test: not named among left out lines
+	wholePassed       // nothing but a passed test's: a block of them may be left out
+)
+
+// passedLines grades the lines that a runner's own format gives to a passed or
 // skipped test, in output that holds that runner's frame and a failure. A line
 // whose outcome is unclear stays unmarked.
-func passedLines(lines []string) []bool {
+func passedLines(lines []string) []uint8 {
 	text := plainLines(lines)
-	mark := make([]bool, len(text))
+	mark := make([]uint8, len(text))
 	has := func(re *regexp.Regexp) bool { return slices.ContainsFunc(text, re.MatchString) }
 
 	if slices.ContainsFunc(text, func(l string) bool { return l == "FAIL" || strings.HasPrefix(l, "FAIL\t") }) {
@@ -252,25 +262,44 @@ func passedLines(lines []string) []bool {
 		for start, end := 0, 0; start < len(text); start = end + 1 {
 			for end = start; end < len(text) && !goPackageEnd.MatchString(text[end]); end++ {
 			}
-			markNamed(text[start:end], mark[start:end], goStarted, goEnded, "FAIL")
+			markNamed(text[start:end], mark[start:end], goStarted, goEnded, "FAIL", "PASS")
 		}
 	}
 	if has(specFrame) {
-		markNamed(text, mark, specStarted, specEnded, "✖")
+		markNamed(text, mark, specStarted, specEnded, "✖", "✔")
 	}
 	if has(tapPlan) && has(tapCount) {
-		markNamed(text, mark, tapStarted, tapEnded, "not ok")
+		markNamed(text, mark, tapStarted, tapEnded, "not ok", "ok")
+		// The details node prints under a result go with it.
+		for i := 0; i+1 < len(text); i++ {
+			if mark[i] != wholePassed || !tapEnded.MatchString(text[i]) || strings.TrimSpace(text[i+1]) != "---" {
+				continue
+			}
+			end := i + 2
+			for end < len(text) && tapDetail.MatchString(text[end]) {
+				end++
+			}
+			if end < len(text) && strings.TrimSpace(text[end]) == "..." {
+				for k := i + 1; k <= end; k++ {
+					mark[k] = wholePassed
+				}
+			}
+		}
 	}
 	if has(ctestFail) {
-		passed := map[string]bool{}
+		passed := map[string]uint8{}
 		for i, l := range text {
 			if m := ctestPassed.FindStringSubmatch(l); m != nil {
-				mark[i], passed[m[1]] = true, true
+				mark[i] = unlisted
+				if m[2] == "Passed" {
+					mark[i] = wholePassed
+				}
+				passed[m[1]] = mark[i]
 			}
 		}
 		for i, l := range text {
-			if m := ctestStarted.FindStringSubmatch(l); m != nil && passed[m[1]] {
-				mark[i] = true
+			if m := ctestStarted.FindStringSubmatch(l); m != nil {
+				mark[i] = passed[m[1]]
 			}
 		}
 	}
@@ -283,32 +312,42 @@ func passedLines(lines []string) []bool {
 	return mark
 }
 
-// markNamed handles runners that repeat a test's name with its outcome.
-func markNamed(text []string, mark []bool, started, ended *regexp.Regexp, failure string) {
-	passed, failed := map[string]bool{}, map[string]bool{}
+// markNamed handles runners that repeat a test's name with its outcome: ended
+// captures the outcome, the name and, if the runner adds one, a directive.
+func markNamed(text []string, mark []uint8, started, ended *regexp.Regexp, failure, success string) {
+	passed, failed := map[string]uint8{}, map[string]bool{}
 	for i, l := range text {
-		if m := ended.FindStringSubmatch(l); m != nil {
-			if m[1] == failure {
-				failed[m[2]] = true
-			} else {
-				mark[i], passed[m[2]] = true, true
+		m := ended.FindStringSubmatch(l)
+		switch {
+		case m == nil:
+		case m[1] == failure:
+			failed[m[2]] = true
+		default:
+			level := unlisted
+			if m[1] == success && (len(m) < 4 || m[3] == "") {
+				level = wholePassed
+			}
+			mark[i] = level
+			if had, ok := passed[m[2]]; !ok || level < had {
+				passed[m[2]] = level
 			}
 		}
 	}
 	for i, l := range text {
-		if m := started.FindStringSubmatch(l); m != nil && passed[m[1]] && !failed[m[1]] {
-			mark[i] = true
+		if m := started.FindStringSubmatch(l); m != nil && !failed[m[1]] && passed[m[1]] != unmarked {
+			mark[i] = passed[m[1]]
 		}
 	}
 }
 
 // markOpened handles runners that name a test once, on the line that opens its
-// output. Its outcome is on that line or alone on a later one.
-func markOpened(text []string, mark []bool, start, done *regexp.Regexp, closing string) {
-	open, passed, failed := -1, false, false
+// output. Its outcome is on that line or alone on a later one. A line that also
+// carries output of the test is never wholly the runner's.
+func markOpened(text []string, mark []uint8, start, done *regexp.Regexp, closing string) {
+	open, level, failed := -1, unmarked, false
 	settle := func() {
-		if open >= 0 && passed && !failed {
-			mark[open] = true
+		if open >= 0 && !failed {
+			mark[open] = level
 		}
 		open = -1
 	}
@@ -316,14 +355,36 @@ func markOpened(text []string, mark []bool, start, done *regexp.Regexp, closing 
 		switch {
 		case start.MatchString(l):
 			settle()
-			open, passed, failed = i, done.MatchString(l), false
+			open, level, failed = i, unmarked, false
+			if m := done.FindStringSubmatch(l); m != nil {
+				level = unlisted
+				if m[1] == "ok" || m[1] == "PASSED" {
+					level = wholePassed
+				}
+			}
 		case strings.HasPrefix(l, closing):
 			settle()
 		case ownStatus.MatchString(l):
-			passed = true
+			level = max(level, unlisted)
 		case testFail.MatchString(l):
 			failed = true
 		}
 	}
 	settle()
+}
+
+// passedBlock returns the end of the run of wholly passed lines at i and the
+// marker that stands for it, empty when the lines are no longer than a marker.
+func passedBlock(lines []string, passed []uint8, i int, id, recoverCmd string) (int, string) {
+	end, size := i, 0
+	for end < len(lines) && passed[end] == wholePassed {
+		size += len(lines[end])
+		end++
+	}
+	marker := fmt.Sprintf("[hypercompact: omitted %d passing test lines (original lines %d-%d); recover: %s %s --lines %d:%d]\n",
+		end-i, i+1, end, recoverCmd, id, i+1, end)
+	if len(marker) >= size {
+		marker = ""
+	}
+	return end, marker
 }
