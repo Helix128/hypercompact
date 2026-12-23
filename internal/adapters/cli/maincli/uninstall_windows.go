@@ -10,6 +10,8 @@ import (
 	"syscall"
 
 	"golang.org/x/sys/windows"
+
+	"hypercompact/internal/adapters/release"
 )
 
 func removeBinaries(self string) error {
@@ -33,7 +35,7 @@ func removeWindowsExecutable(self string) error {
 		return err
 	}
 	staged := filepath.Join(stage, filepath.Base(self))
-	if err := os.Rename(self, staged); err != nil {
+	if err := release.Rename(self, staged); err != nil {
 		_ = os.Remove(stage)
 		return err
 	}

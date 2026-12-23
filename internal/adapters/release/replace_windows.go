@@ -5,7 +5,21 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
+
+	"golang.org/x/sys/windows"
 )
+
+// Rename renames a program. An antivirus often has a new program open for a
+// moment, so a file in use is tried again for up to three seconds.
+func Rename(from, to string) error {
+	for start := time.Now(); ; time.Sleep(50 * time.Millisecond) {
+		err := os.Rename(from, to)
+		if !errors.Is(err, windows.ERROR_SHARING_VIOLATION) || time.Since(start) > 3*time.Second {
+			return err
+		}
+	}
+}
 
 func replaceExecutable(staged, dst string) error {
 	backup := filepath.Join(filepath.Dir(dst), "."+filepath.Base(dst)+".hypercompact-old.exe")
@@ -14,7 +28,7 @@ func replaceExecutable(staged, dst string) error {
 	// A later update removes the backup after the old process has exited.
 	_, err := os.Lstat(dst)
 	if errors.Is(err, os.ErrNotExist) {
-		if err := os.Rename(staged, dst); err != nil {
+		if err := Rename(staged, dst); err != nil {
 			return err
 		}
 		_ = os.Remove(backup)
@@ -26,11 +40,11 @@ func replaceExecutable(staged, dst string) error {
 	if err := os.Remove(backup); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("remove previous update backup: %w", err)
 	}
-	if err := os.Rename(dst, backup); err != nil {
+	if err := Rename(dst, backup); err != nil {
 		return err
 	}
-	if err := os.Rename(staged, dst); err != nil {
-		if restoreErr := os.Rename(backup, dst); restoreErr != nil {
+	if err := Rename(staged, dst); err != nil {
+		if restoreErr := Rename(backup, dst); restoreErr != nil {
 			return errors.Join(err, fmt.Errorf("restore failed, original executable at %s: %w", backup, restoreErr))
 		}
 		return err
