@@ -27,6 +27,7 @@ func TestAgyPluginFilesKeepWhatTheUserAdded(t *testing.T) {
 		{"disabled", "hooks.json", replace(`"hypercompact": {`, `"hypercompact": {"enabled": "keep",`)},
 		{"key in manifest", "plugin.json", replace("{", `{"keep": true,`)},
 		{"edited manifest", "plugin.json", replace("Reversible", "keep")},
+		{"null in manifest", "plugin.json", replace("{", `{"keep": null,`)},
 	} {
 		for _, scope := range []string{"user", "project"} {
 			t.Run(tc.name+" "+scope, func(t *testing.T) {

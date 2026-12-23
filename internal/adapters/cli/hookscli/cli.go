@@ -294,7 +294,7 @@ func uninstallCmd(args []string, out io.Writer) error {
 		path, err := installer.Uninstall(a, *scope, *dir)
 		writeNotes(out, a, *scope, *dir)
 		// The skill sits in the same folder and may fail for the same reason.
-		if skillErr := installer.UninstallSkill(a, *scope, *dir); err == nil || skillErr != nil && skillErr.Error() != err.Error() {
+		if skillErr := installer.UninstallSkill(a, *scope, *dir); err == nil || skillErr != nil && !strings.Contains(err.Error(), skillErr.Error()) {
 			err = errors.Join(err, skillErr)
 		}
 		if err != nil {

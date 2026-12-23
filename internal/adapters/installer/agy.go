@@ -33,7 +33,10 @@ type agyFile struct {
 var agyFiles = []agyFile{
 	// The manifest comes first: without it Antigravity loads nothing.
 	{"plugin.json", func(m map[string]any) {
-		maps.DeleteFunc(m, func(key string, v any) bool { return reflect.DeepEqual(v, pluginManifest[key]) })
+		maps.DeleteFunc(m, func(key string, v any) bool {
+			want, ours := pluginManifest[key]
+			return ours && reflect.DeepEqual(v, want)
+		})
 	}},
 	{"hooks.json", theirAgyHooks},
 	{"mcp_config.json", func(m map[string]any) {
