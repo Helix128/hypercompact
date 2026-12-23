@@ -293,7 +293,11 @@ func uninstallCmd(args []string, out io.Writer) error {
 	for _, a := range targets {
 		path, err := installer.Uninstall(a, *scope, *dir)
 		writeNotes(out, a, *scope, *dir)
-		if err = errors.Join(err, installer.UninstallSkill(a, *scope, *dir)); err != nil {
+		// The skill sits in the same folder and may fail for the same reason.
+		if skillErr := installer.UninstallSkill(a, *scope, *dir); err == nil || skillErr != nil && skillErr.Error() != err.Error() {
+			err = errors.Join(err, skillErr)
+		}
+		if err != nil {
 			failed = true
 			fmt.Fprintf(out, "Could not remove the %s setup: %v\n", clientNames[a], err)
 			continue

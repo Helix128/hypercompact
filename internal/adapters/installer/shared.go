@@ -393,8 +393,9 @@ func releaseEntry(marker, event string, group map[string]any, handler any) bool 
 		}
 	}
 	cmd, _ := h["command"].(string)
-	// The program alone, quoted or not, then the arguments.
-	re := `^(& )?('([^']|'\\''|'')*'|"[^"]*"|[^ '"=;&|]+) ` + regexp.QuoteMeta(marker) + `( --mode (observe|compact))?$`
+	// The program alone, quoted or not, then the arguments. A quote in its path is
+	// written as policy.ShellQuote does, or as PowerShell or another shell would.
+	re := `^(& )?('([^']|'"'"'|'\\''|'')*'|"[^"]*"|[^ '"=;&|]+) ` + regexp.QuoteMeta(marker) + `( --mode (observe|compact))?$`
 	return isHypercompactCmd(cmd, marker) && regexp.MustCompile(re).MatchString(cmd)
 }
 
@@ -553,6 +554,8 @@ func cleanJSON(path, marker string) error {
 	})
 }
 
+var errNoObject = errors.New("it does not hold a JSON object")
+
 // insertJSON adds entries of ours to a shared file.
 func insertJSON(path, marker, added string, edit func(b []byte, doc *node, m map[string]any) ([]byte, error)) error {
 	return editShared(path, change{
@@ -568,6 +571,9 @@ func insertJSON(path, marker, added string, edit func(b []byte, doc *node, m map
 			doc, err := parseDoc(b)
 			if err != nil {
 				return nil, false, err
+			}
+			if doc.open != '{' {
+				return nil, false, errNoObject
 			}
 			out, err := edit(b, doc, m)
 			if err == nil && bytes.Equal(out, b) {

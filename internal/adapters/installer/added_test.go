@@ -199,3 +199,62 @@ func TestUnreadableSkillsFolderIsSaid(t *testing.T) {
 		}
 	}
 }
+
+// What quotes a program path and what recognises it have to agree.
+func TestQuotedProgramPathsAreRecognised(t *testing.T) {
+	for _, bin := range []string{"/home/o'brien/bin/hypercomp", "/home/'a' b/hypercomp", "/home/a'/'b/hypercomp", `/home/a"b & c/hypercomp`} {
+		for _, form := range []string{"folder", "settings"} {
+			t.Run(bin+" "+form, func(t *testing.T) {
+				h := newHome(t)
+				Executable = func() (string, error) { return bin, nil }
+				if form == "folder" {
+					listsPlugin(t)
+				}
+				for _, mode := range []string{"compact", "observe"} {
+					for _, agent := range []string{"claude", "codex", "agy"} {
+						if _, err := Install(agent, "user", ".", mode, bin); err != nil {
+							t.Fatalf("install %s (%s): %v", agent, mode, err)
+						}
+						if notes := Notes(agent, "user", "."); len(notes) > 0 {
+							t.Fatalf("%s: %q", agent, notes)
+						}
+					}
+				}
+				if text := treeText(t, h.home); strings.Contains(text, "--mode compact") {
+					t.Fatalf("the old mode stayed:\n%s", text)
+				}
+				uninstall(t, "claude", "codex", "agy")
+				if text := treeText(t, h.home); strings.Contains(text, " handle ") {
+					t.Fatalf("hooks stayed:\n%s", text)
+				}
+			})
+		}
+	}
+}
+
+func TestNullIsNotTakenForAnObject(t *testing.T) {
+	for file, texts := range map[string][]string{
+		"mcp_config.json": {"null"},
+		"hooks.json":      {"null", `{"hypercompact": null, "a": 1}`, `{"hypercompact": {"SessionStart": null}, "a": 1}`},
+		"plugin.json":     {"null"},
+	} {
+		for _, text := range texts {
+			t.Run(file+" "+text, func(t *testing.T) {
+				h := newHome(t)
+				dir, err := configPath("agy", "user", h.home)
+				if err != nil {
+					t.Fatal(err)
+				}
+				path := filepath.Join(dir, file)
+				put(t, path, text)
+				_, err = Install("agy", "user", ".", "compact", testBin)
+				if err == nil || !strings.Contains(err.Error(), "JSON") || strings.Contains(err.Error(), "literal") {
+					t.Fatalf("got %v", err)
+				}
+				if read(t, path) != text {
+					t.Fatalf("changed:\n%s", read(t, path))
+				}
+			})
+		}
+	}
+}

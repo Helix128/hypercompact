@@ -164,7 +164,7 @@ func addManifestKeys(b []byte) ([]byte, error) {
 			return nil, err
 		}
 		if doc.open != '{' {
-			return nil, errors.New("it does not hold a JSON object")
+			return nil, errNoObject
 		}
 		if doc.member(key) < 0 {
 			b = appendItem(b, nil, doc, key, pluginManifest[key])
@@ -301,13 +301,17 @@ func insertAgyHooks(b []byte, mode, selfBin string) ([]byte, error) {
 			return nil, err
 		}
 		if doc.open != '{' {
-			return nil, errors.New("it does not hold a JSON object")
+			return nil, errNoObject
 		}
 		switch set := doc.lookup("hypercompact"); {
 		case set == nil:
 			b = appendItem(b, nil, doc, "hypercompact", map[string]any{ev: want[ev]})
+		case set.open != '{':
+			return nil, errors.New(`"hypercompact" is not a JSON object`)
 		case set.member(ev) < 0:
 			b = appendItem(b, doc, set, ev, want[ev])
+		case set.lookup(ev).open != '[':
+			return nil, fmt.Errorf("hypercompact.%s is not a JSON list", ev)
 		default:
 			b = appendItem(b, set, set.lookup(ev), "", want[ev].([]any)[0])
 		}
