@@ -1,6 +1,7 @@
 package installer
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -46,11 +47,20 @@ func SkillPath(agent, scope, projectDir string) (string, error) {
 	}
 }
 
-// InstallSkill writes the embedded Hypercompact SKILL.md for the given agent and scope.
+// InstallSkill writes the embedded Hypercompact SKILL.md for the given agent and
+// scope. It returns no path when Claude Code's skills folder is closed to us.
 func InstallSkill(agent, scope, projectDir string) (string, error) {
 	path, err := SkillPath(agent, scope, projectDir)
 	if err != nil {
 		return "", err
+	}
+	if agent == "claude" && scope == "user" {
+		if why, _ := closedSkills(); why != "" {
+			if b, err := os.ReadFile(path); err == nil && bytes.Equal(b, skills.HypercompactSkillMD) {
+				return path, nil
+			}
+			return "", nil
+		}
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return "", err
@@ -83,6 +93,11 @@ func UninstallSkill(agent, scope, projectDir string) error {
 	path, err := SkillPath(agent, scope, projectDir)
 	if err != nil {
 		return err
+	}
+	if agent == "claude" && scope == "user" {
+		if _, linked := closedSkills(); linked {
+			return nil
+		}
 	}
 	b, err := os.ReadFile(path)
 	if os.IsNotExist(err) || err == nil && !ourSkill(b) {

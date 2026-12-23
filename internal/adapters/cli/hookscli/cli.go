@@ -252,13 +252,20 @@ func installCmd(args []string, out io.Writer) error {
 			return err
 		}
 		fmt.Fprintf(out, "installed %s (%s, mode=%s): %s\n", a, *scope, mode, path)
+		if note := installer.InstallNote(a, *scope, *inSettings); note != "" {
+			fmt.Fprintf(out, "%s: %s\n", a, note)
+		}
 		writeNotes(out, a, *scope, *dir)
 		if *withSkill {
 			skillPath, err := installer.InstallSkill(a, *scope, *dir)
 			if err != nil {
 				return err
 			}
-			fmt.Fprintf(out, "installed %s skill (%s): %s\n", a, *scope, skillPath)
+			if skillPath == "" {
+				fmt.Fprintf(out, "%s: the skill was not written, the skills folder is a link or cannot be written to\n", a)
+			} else {
+				fmt.Fprintf(out, "installed %s skill (%s): %s\n", a, *scope, skillPath)
+			}
 		}
 	}
 	return nil

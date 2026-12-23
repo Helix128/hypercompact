@@ -226,14 +226,20 @@ func lineEnding(s string) string {
 }
 
 func writeAtomicJSON(path string, v any) error {
+	b, err := encodeJSON(v)
+	if err != nil {
+		return err
+	}
+	return writeAtomicBytes(path, b)
+}
+
+func encodeJSON(v any) ([]byte, error) {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
 	enc.SetIndent("", "  ")
-	if err := enc.Encode(v); err != nil {
-		return err
-	}
-	return writeAtomicBytes(path, buf.Bytes())
+	err := enc.Encode(v)
+	return buf.Bytes(), err
 }
 
 // programName is what releases call the program. Hooks and the server share it,
