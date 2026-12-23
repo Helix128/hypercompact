@@ -67,8 +67,16 @@ func TestPowerShellKeepsItsOwnModulesUnderPowerShell7(t *testing.T) {
 		t.Skip("PowerShell 7 is not installed")
 	}
 	t.Setenv("PSModulePath", modules)
-	out, err := powerShellCommand("(Get-FileHash -LiteralPath $PSHOME\\powershell.exe).Algorithm; $env:PSModulePath").CombinedOutput()
+	hash := "(Get-FileHash -LiteralPath $PSHOME\\powershell.exe).Algorithm; $env:PSModulePath"
+	out, err := powerShellCommand(hash).Output()
 	if err != nil || !strings.HasPrefix(string(out), "SHA256") || !strings.Contains(string(out), modules) {
 		t.Fatalf("Get-FileHash under PowerShell 7: %v\n%s", err, out)
+	}
+	// A PowerShell 7 that the command starts must still load its own modules.
+	t.Setenv("HC_TEST_PWSH", filepath.Join(filepath.Dir(modules), "pwsh.exe"))
+	nested := `& $env:HC_TEST_PWSH -NoProfile -NonInteractive -Command '(Get-FileHash -LiteralPath $PSHOME\pwsh.exe).Algorithm; $null = Get-ChildItem $PSHOME; Get-Module Microsoft.PowerShell.Utility, Microsoft.PowerShell.Management | ForEach-Object ModuleBase'`
+	out, err = powerShellCommand(nested).Output()
+	if err != nil || !strings.HasPrefix(string(out), "SHA256") || !strings.Contains(string(out), "PowerShell\\7") || strings.Contains(strings.ToLower(string(out)), "system32") {
+		t.Fatalf("PowerShell 7 started by the command: %v\n%s", err, out)
 	}
 }
