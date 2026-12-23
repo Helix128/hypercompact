@@ -17,6 +17,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"hypercompact/internal/domain/policy"
@@ -152,35 +153,121 @@ var pluginFiles = []struct {
 }
 
 // editedPluginFiles lists the files in the folder that are not as we wrote them.
-func editedPluginFiles(dir string) []string {
+// One that cannot be read is an error, not an edit.
+func editedPluginFiles(dir string) ([]string, error) {
 	var edited []string
 	for _, f := range pluginFiles {
 		path := filepath.Join(dir, f.name)
-		if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+		b, existed, err := readFile(path)
+		if err != nil {
+			return nil, err
+		}
+		if !existed {
 			continue
 		}
-		if m, err := readJSONMap(path); err != nil || !f.written(m) {
+		if m, err := decodeJSON(b); err != nil || !f.written(m) {
 			edited = append(edited, path)
 		}
 	}
-	return edited
+	return edited, nil
 }
 
 // ownFolder reports whether the plugin folder is missing or one we wrote.
-func ownFolder(dir string) bool {
-	info, err := os.Lstat(dir)
+func ownFolder(dir string) (bool, error) {
+	// A link on the way here is judged by closedSkills, before this.
+	info, err := os.Stat(dir)
 	if errors.Is(err, os.ErrNotExist) {
-		return true
+		return true, nil
 	}
-	if err != nil || !info.IsDir() || len(editedPluginFiles(dir)) > 0 {
-		return false
+	if err != nil || !info.IsDir() {
+		return false, err
+	}
+	if edited, err := editedPluginFiles(dir); err != nil || len(edited) > 0 {
+		return false, err
 	}
 	if _, err := os.Stat(filepath.Join(dir, pluginFiles[0].name)); err == nil {
-		return true
+		return true, nil
 	}
 	// Without a manifest, only the skill that --skill writes may be here.
-	b, err := os.ReadFile(filepath.Join(dir, "SKILL.md"))
-	return errors.Is(err, os.ErrNotExist) || err == nil && ourSkill(b)
+	b, existed, err := readFile(filepath.Join(dir, "SKILL.md"))
+	return err == nil && (!existed || ourSkill(b)), err
+}
+
+// noFile reports that nothing can be at a path: it is missing, or runs through a
+// file or a link that leads back to itself.
+func noFile(err error) bool {
+	return errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.ELOOP)
+}
+
+// hasPlugin reports whether dir holds a plugin, the only thing there that Claude
+// Code registers. A manifest that cannot be looked at is an error.
+func hasPlugin(dir string) (bool, error) {
+	_, err := os.Stat(filepath.Join(dir, pluginFiles[0].name))
+	switch {
+	case err == nil:
+		return true, nil
+	case noFile(err):
+		return false, nil
+	case errors.Is(err, os.ErrPermission):
+		at := dir
+		if _, err := os.Lstat(at); err != nil {
+			at = filepath.Dir(at)
+		}
+		return false, fmt.Errorf("%s cannot be read (%w), so it may hold a plugin; make it readable and run this again", at, errors.Unwrap(err))
+	}
+	return false, err
+}
+
+// closedSkills says why nothing may be made in the skills folder, or "". A link,
+// which may be a Windows junction, leads to files that are not only Claude
+// Code's, so nothing behind it is changed.
+func closedSkills() (why string, linked bool) {
+	claude, err := claudeDir()
+	if err != nil {
+		return "", false
+	}
+	skillsDir := filepath.Join(claude, "skills")
+	// Every level on the way to what an install writes.
+	plugin := filepath.Join(skillsDir, "hypercompact")
+	levels := []string{claude, skillsDir, plugin, filepath.Join(plugin, ".claude-plugin"), filepath.Join(plugin, "hooks")}
+	for _, f := range pluginFiles {
+		levels = append(levels, filepath.Join(plugin, f.name))
+	}
+	for _, path := range levels {
+		if _, err := os.Readlink(path); err == nil {
+			return path + " is a link", true
+		}
+	}
+	// The folder is made in the deepest one that exists.
+	for _, dir := range []string{skillsDir, claude} {
+		if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		f, err := os.CreateTemp(dir, ".hc-tmp-")
+		if err != nil {
+			return fmt.Sprintf("%s cannot be written to (%v)", dir, errors.Unwrap(err)), false
+		}
+		_ = f.Close()
+		_ = os.Remove(f.Name())
+		break
+	}
+	return "", false
+}
+
+// InstallNote says why an install used the settings files without being asked.
+func InstallNote(agent, scope string, inSettings bool) string {
+	if agent != "claude" || scope != "user" || inSettings {
+		return ""
+	}
+	why, _ := closedSkills()
+	dir, err := claudePluginDir()
+	if why == "" || err != nil {
+		return ""
+	}
+	if _, err := os.Stat(filepath.Join(dir, pluginFiles[0].name)); err == nil {
+		return ""
+	}
+	return "no plugin folder because " + why + "; added the entries to the settings files instead"
 }
 
 // ourSkill recognises the SKILL.md of this and earlier releases.
@@ -188,12 +275,17 @@ func ourSkill(b []byte) bool {
 	return bytes.Equal(b, skills.HypercompactSkillMD) || bytes.Contains(b, []byte("description: Reduce reply and coding-session tokens"))
 }
 
-func writeClaudePlugin(dir, mode, selfBin string) error {
-	docs := []map[string]any{
+// pluginDocs are the contents of pluginFiles, in the same order.
+func pluginDocs(mode, selfBin string) []map[string]any {
+	return []map[string]any{
 		pluginManifest,
 		{"hooks": hookGroups("claude", mode, selfBin)},
 		{"mcpServers": map[string]any{skillsMCPName: mcpServer(selfBin)}},
 	}
+}
+
+func writeClaudePlugin(dir, mode, selfBin string) error {
+	docs := pluginDocs(mode, selfBin)
 	// The manifest goes last: until then there is no plugin.
 	for i := len(pluginFiles) - 1; i >= 0; i-- {
 		if err := writeAtomicJSON(filepath.Join(dir, pluginFiles[i].name), docs[i]); err != nil {
@@ -201,6 +293,18 @@ func writeClaudePlugin(dir, mode, selfBin string) error {
 		}
 	}
 	return nil
+}
+
+// currentFolder reports whether an install would leave every file as it is.
+func currentFolder(dir, mode, selfBin string) bool {
+	for i, doc := range pluginDocs(mode, selfBin) {
+		b, err := os.ReadFile(filepath.Join(dir, pluginFiles[i].name))
+		want, werr := encodeJSON(doc)
+		if err != nil || werr != nil || !bytes.Equal(b, want) {
+			return false
+		}
+	}
+	return true
 }
 
 // editedClaudeEntries reports entries of ours in the user's settings that were
@@ -224,8 +328,50 @@ func installClaudeUser(mode, selfBin, settings string, inSettings bool) (string,
 	if err != nil {
 		return "", err
 	}
-	if !inSettings {
-		if !ownFolder(dir) {
+	why, linked := closedSkills()
+	plugin := false
+	if why != "" {
+		if plugin, err = hasPlugin(dir); err != nil {
+			return "", err
+		}
+	}
+	// In a closed skills folder, one without a plugin is left alone.
+	leave := why != "" && !plugin
+	switch {
+	case leave:
+	case inSettings:
+		if !plugin {
+			break
+		}
+		// Only our own plugin can be taken out, and not through a link.
+		own, err := ownFolder(dir)
+		if err != nil {
+			return "", err
+		}
+		if linked || !own {
+			return "", fmt.Errorf("%s, so %s cannot be removed; remove it yourself and install again", why, dir)
+		}
+	case why != "":
+		if _, err := ownFolder(dir); err != nil {
+			return "", err
+		}
+		edited, err := editedClaudeEntries(settings)
+		if err != nil {
+			return "", err
+		}
+		if !edited && currentFolder(dir, mode, selfBin) {
+			installed, err := tryClaudePlugin(dir, mode, selfBin, false)
+			if err != nil || installed {
+				return dir, err
+			}
+		}
+		return "", fmt.Errorf("%s, so nothing there is changed, and %s cannot stay beside the settings entries as it is; move it away and install again", why, dir)
+	default:
+		own, err := ownFolder(dir)
+		if err != nil {
+			return "", err
+		}
+		if !own {
 			return "", fmt.Errorf("%s was not written by Hypercompact, or was edited; it was left alone, move it before installing", dir)
 		}
 		edited, err := editedClaudeEntries(settings)
@@ -233,22 +379,22 @@ func installClaudeUser(mode, selfBin, settings string, inSettings bool) (string,
 			return "", err
 		}
 		if !edited {
-			installed, err := tryClaudePlugin(dir, mode, selfBin)
+			installed, err := tryClaudePlugin(dir, mode, selfBin, true)
 			if err != nil || installed {
 				return dir, err
 			}
 		}
 	}
 	path, err := installClaudeCodex("claude", "user", ".", mode, selfBin, settings)
-	if err != nil {
-		return "", err
+	if err != nil || leave {
+		return path, err
 	}
 	return path, removeClaudePlugin()
 }
 
 // tryClaudePlugin writes the folder and, if Claude Code lists it, takes out
 // what an earlier version inserted.
-func tryClaudePlugin(dir, mode, selfBin string) (bool, error) {
+func tryClaudePlugin(dir, mode, selfBin string, write bool) (bool, error) {
 	present := holdsOurs(filepath.Join(dir, "hooks", "hooks.json"), "handle claude")
 	if _, err := LookPath("claude"); err != nil && !present {
 		return false, nil
@@ -262,8 +408,10 @@ func tryClaudePlugin(dir, mode, selfBin string) (bool, error) {
 			return false, err
 		}
 	}
-	if err := writeClaudePlugin(dir, mode, selfBin); err != nil {
-		return false, err
+	if write {
+		if err := writeClaudePlugin(dir, mode, selfBin); err != nil {
+			return false, err
+		}
 	}
 	out, err := ListPlugins()
 	var list any
@@ -310,16 +458,35 @@ func oldClaudeEntries() ([]sharedEntry, error) {
 }
 
 // removeClaudePlugin removes the files as we wrote them, the manifest first,
-// then the folders left empty. A linked folder is not ours.
+// then the folders left empty. A linked folder is not ours. A link on the way to
+// it is not followed, so our plugin behind one is an error.
 func removeClaudePlugin() error {
 	dir, err := claudePluginDir()
 	if err != nil {
 		return err
 	}
-	if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
-		return nil
+	if why, linked := closedSkills(); linked {
+		if plugin, err := hasPlugin(dir); err != nil || !plugin {
+			return err
+		}
+		if own, err := ownFolder(dir); err != nil || !own {
+			return err
+		}
+		return fmt.Errorf("%s, so %s is not removed; remove it yourself and run uninstall again", why, dir)
 	}
-	edited := editedPluginFiles(dir)
+	// Says in full why a folder that cannot be read is left.
+	if _, err := hasPlugin(dir); err != nil {
+		return err
+	}
+	if info, err := os.Lstat(dir); noFile(err) || err == nil && !info.IsDir() {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	edited, err := editedPluginFiles(dir)
+	if err != nil {
+		return err
+	}
 	for _, f := range pluginFiles {
 		path := filepath.Join(dir, f.name)
 		if slices.Contains(edited, path) {
@@ -367,12 +534,15 @@ func (e Entry) Starts(program string) bool {
 func EditedEntries(agent, scope, projectDir string) []Entry {
 	var entries []Entry
 	if agent == "agy" {
-		// Its own folder aside, only the user's Gemini settings take a server.
-		home, err := os.UserHomeDir()
-		if err != nil || scope != "user" {
+		dir, err := configPath(agent, scope, projectDir)
+		if err != nil {
 			return nil
 		}
-		return editedServerEntry(entries, agent, filepath.Join(home, ".gemini", "settings.json"))
+		entries = editedServerEntry(editedAgyHooks(dir), agent, filepath.Join(dir, "mcp_config.json"))
+		if home, err := os.UserHomeDir(); err == nil && scope == "user" {
+			entries = editedServerEntry(entries, agent, filepath.Join(home, ".gemini", "settings.json"))
+		}
+		return entries
 	}
 	settings, err := configPath(agent, scope, projectDir)
 	if err != nil || agent != "claude" && agent != "codex" {
@@ -431,6 +601,11 @@ func Notes(agent, scope, projectDir string) []string {
 	for _, entry := range EditedEntries(agent, scope, projectDir) {
 		notes = append(notes, "kept "+entry.Name+": it was edited")
 	}
+	if agent == "agy" {
+		for _, path := range userAgyFiles(settings) {
+			notes = append(notes, fmt.Sprintf("kept %s: it holds content that Hypercompact did not write", path))
+		}
+	}
 	if agent != "claude" || scope != "user" {
 		return notes
 	}
@@ -438,7 +613,8 @@ func Notes(agent, scope, projectDir string) []string {
 	if err != nil {
 		return notes
 	}
-	for _, path := range editedPluginFiles(dir) {
+	edited, _ := editedPluginFiles(dir) // Uninstall reports what cannot be read.
+	for _, path := range edited {
 		notes = append(notes, fmt.Sprintf("kept %s: it is not as Hypercompact wrote it", path))
 	}
 	if file := ClaudePluginDisabledIn(); file != "" {

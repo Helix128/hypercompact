@@ -26,6 +26,9 @@ func newHome(t *testing.T) homes {
 	t.Setenv("XDG_CONFIG_HOME", "")
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	t.Setenv("CODEX_HOME", "")
+	self := Executable
+	t.Cleanup(func() { Executable = self })
+	Executable = func() (string, error) { return testBin, nil }
 	return homes{home, filepath.Join(home, ".claude"), filepath.Join(home, ".codex"), filepath.Join(home, ".gemini")}
 }
 
@@ -413,7 +416,8 @@ func TestCodexBlockKeepsWhatIsNotOurs(t *testing.T) {
 	if _, err := Install("codex", "user", ".", "compact", "/new/hypercomp"); err != nil {
 		t.Fatal(err)
 	}
-	if got := read(t, toml); got != strings.Replace(text, testBin, "/new/hypercomp", 1) {
+	// With their subtable in it, it is not rewritten for a program it does not run.
+	if got := read(t, toml); got != text {
 		t.Fatalf("new path: %q", got)
 	}
 	uninstall(t, "codex")
@@ -617,7 +621,9 @@ func TestForeignAndEditedFolders(t *testing.T) {
 			if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.Symlink(t.TempDir(), dir); err != nil {
+			target := t.TempDir()
+			put(t, filepath.Join(target, ".claude-plugin", "plugin.json"), `{"name":"hypercompact"}`)
+			if err := os.Symlink(target, dir); err != nil {
 				t.Skip("links unavailable:", err)
 			}
 		},

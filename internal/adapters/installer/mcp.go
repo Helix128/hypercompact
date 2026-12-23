@@ -71,10 +71,7 @@ func installMCP(agent, scope, projectDir, selfBin string) error {
 	case "claude":
 		return upsertJSONMCP(path, selfBin)
 	case "agy":
-		// The plugin folder is ours, so its file is written whole.
-		if err := writeAtomicJSON(path, map[string]any{"mcpServers": map[string]any{skillsMCPName: mcpServer(selfBin)}}); err != nil {
-			return err
-		}
+		// The plugin's own file is written with the rest of the plugin.
 		if scope == "user" {
 			if home, err := os.UserHomeDir(); err == nil && home != "" {
 				geminiSettings := filepath.Join(home, ".gemini", "settings.json")
@@ -207,7 +204,7 @@ func upsertCodexTOMLMCP(path, selfBin string) error {
 	escaped = strings.ReplaceAll(escaped, `"`, `\"`)
 	command := fmt.Sprintf("command = \"%s\"", escaped)
 	return editShared(path, change{
-		edit: func(orig []byte, _ bool, _ record) ([]byte, bool, error) {
+		edit: func(orig []byte, _ bool, r record) ([]byte, bool, error) {
 			m, err := decodeTOML(orig)
 			if err != nil {
 				return nil, false, err
@@ -219,7 +216,7 @@ func upsertCodexTOMLMCP(path, selfBin string) error {
 			}
 			server, found := codexServer(m)
 			// One that the user wrote or edited stays, and is named.
-			if found && (!releaseTable(server, lines) || server.(map[string]any)["command"] == selfBin) {
+			if found && (!ourCodexTable(server, lines, r, selfBin) || server.(map[string]any)["command"] == selfBin) {
 				return orig, false, nil
 			}
 			eol := lineEnding(s)
@@ -280,7 +277,7 @@ func removeCodexTOMLMCP(path string) error {
 			if err != nil {
 				return nil, false, err
 			}
-			if server, found := codexServer(m); found && !releaseTable(server, lines) {
+			if server, found := codexServer(m); found && !ourCodexTable(server, lines, r, self()) {
 				return orig, false, nil
 			}
 			var kept []tomlLine
@@ -339,9 +336,9 @@ func codexServer(m map[string]any) (any, bool) {
 	return v, ok
 }
 
-// releaseTable applies the JSON rule to the table's own keys. Its subtables,
-// which the client adds, go with it; a table value written among its own keys
-// does not.
+// releaseTable reports whether the table's own keys are as a release wrote
+// them: under our plain header, and the JSON rule holds. Subtables are judged by
+// ourCodexTable. The user's approvals of our tools may also be written inline.
 func releaseTable(v any, lines []tomlLine) bool {
 	table, ok := v.(map[string]any)
 	if !ok {
@@ -357,10 +354,18 @@ func releaseTable(v any, lines []tomlLine) bool {
 			section.WriteString(l.text)
 		}
 	}
-	if m, err := decodeTOML([]byte(section.String())); err != nil {
+	m, err := decodeTOML([]byte(section.String()))
+	if err != nil {
 		return false
-	} else if written, found := codexServer(m); found && !releaseServer(written) {
+	}
+	written, found := codexServer(m)
+	if !found {
 		return false
+	}
+	if keys, ok := written.(map[string]any); ok {
+		if _, ok := keys["tools"].(map[string]any); ok {
+			delete(keys, "tools")
+		}
 	}
 	own := map[string]any{}
 	for key, v := range table {
@@ -368,7 +373,63 @@ func releaseTable(v any, lines []tomlLine) bool {
 			own[key] = v
 		}
 	}
-	return releaseServer(own)
+	return releaseServer(written) && releaseServer(own)
+}
+
+// moreThanWritten reports a key or subtable that no release writes. Codex adds
+// "tools" itself, to keep the approvals of our tools.
+func moreThanWritten(v any) bool {
+	table, _ := v.(map[string]any)
+	for key := range table {
+		if key != "command" && key != "args" && key != "type" && key != "tools" {
+			return true
+		}
+	}
+	return false
+}
+
+// ourCodexTable reports whether the entry may be changed or removed. One with
+// more in it than a release writes is ours only if the copy from before our
+// first change shows that an install wrote the entry and the rest came later, and
+// it still runs program, the one being installed or removed. No copy does not
+// show that.
+func ourCodexTable(v any, lines []tomlLine, r record, program string) bool {
+	if !releaseTable(v, lines) {
+		return false
+	}
+	if !moreThanWritten(v) {
+		return true
+	}
+	command, _ := v.(map[string]any)["command"].(string)
+	if !r.found || !sameProgram(command, program) {
+		return false
+	}
+	m, err := decodeTOML(r.text)
+	before, had := codexServer(m)
+	if err != nil || !had {
+		return err == nil
+	}
+	old, err := tomlLines(string(r.text))
+	return err == nil && releaseTable(before, old) && !moreThanWritten(before)
+}
+
+// Executable is the program that is running, which an uninstall removes. Tests
+// replace it.
+var Executable = os.Executable
+
+func self() string {
+	path, _ := Executable()
+	return path
+}
+
+// sameProgram reports whether two paths lead to one program.
+func sameProgram(a, b string) bool {
+	if a == b {
+		return true
+	}
+	x, errA := os.Stat(a)
+	y, errB := os.Stat(b)
+	return errA == nil && errB == nil && os.SameFile(x, y)
 }
 
 func editedCodexServer(path string) (any, bool) {
@@ -380,9 +441,13 @@ func editedCodexServer(path string) (any, bool) {
 	if err != nil {
 		return nil, false
 	}
+	r, err := loadRecord(path)
+	if err != nil {
+		return nil, false
+	}
 	m, err := decodeTOML(b)
 	server, found := codexServer(m)
-	return server, err == nil && found && !releaseTable(server, lines)
+	return server, err == nil && found && !ourCodexTable(server, lines, r, self())
 }
 
 // inlineServers reports mcp_servers defined as a value of the root table. TOML

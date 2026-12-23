@@ -226,14 +226,20 @@ func lineEnding(s string) string {
 }
 
 func writeAtomicJSON(path string, v any) error {
+	b, err := encodeJSON(v)
+	if err != nil {
+		return err
+	}
+	return writeAtomicBytes(path, b)
+}
+
+func encodeJSON(v any) ([]byte, error) {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
 	enc.SetIndent("", "  ")
-	if err := enc.Encode(v); err != nil {
-		return err
-	}
-	return writeAtomicBytes(path, buf.Bytes())
+	err := enc.Encode(v)
+	return buf.Bytes(), err
 }
 
 // programName is what releases call the program. Hooks and the server share it,
@@ -346,43 +352,6 @@ func installAgent(agent, scope, projectDir, mode, selfBin string, inSettings boo
 		return installClaudeUser(mode, selfBin, path, inSettings)
 	}
 	return installClaudeCodex(agent, scope, projectDir, mode, selfBin, path)
-}
-
-func installAgy(path, scope, projectDir, mode, selfBin string) error {
-	manifest := map[string]any{
-		"name":        "hypercompact",
-		"version":     "0.1.0",
-		"description": "Reversible local compaction and lifecycle hooks for eligible build, test, and tool output.",
-	}
-	if err := writeAtomicJSON(filepath.Join(path, "plugin.json"), manifest); err != nil {
-		return err
-	}
-	cmd := fmt.Sprintf("%s handle agy --mode %s", policy.ShellQuote(selfBin), mode)
-	handler := map[string]any{
-		"type":    "command",
-		"command": cmd,
-		"timeout": 10,
-	}
-	hooksDoc := map[string]any{
-		"hypercompact": map[string]any{
-			"SessionStart": []any{handler},
-			"PreToolUse": []any{
-				map[string]any{
-					"matcher": "run_command",
-					"hooks":   []any{handler},
-				},
-			},
-			"PostInvocation": []any{handler},
-		},
-	}
-	if err := writeAtomicJSON(filepath.Join(path, "hooks.json"), hooksDoc); err != nil {
-		return err
-	}
-	agent := "agy"
-	if err := installMCP(agent, scope, projectDir, selfBin); err != nil {
-		return err
-	}
-	return nil
 }
 
 // HookEntry builds the executable command for installed and temporary hooks.
@@ -574,24 +543,7 @@ func Uninstall(agent, scope, projectDir string) (string, error) {
 		return "", err
 	}
 	if agent == "agy" {
-		if err := uninstallMCP(agent, scope, projectDir); err != nil {
-			return "", err
-		}
-		manifest := filepath.Join(path, "plugin.json")
-		if _, err := os.Stat(manifest); err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				return path, nil
-			}
-			return "", err
-		}
-		// Remove only files we own, then the directory if nothing else is left.
-		for _, f := range []string{"plugin.json", "hooks.json", "mcp_config.json"} {
-			if err := os.Remove(filepath.Join(path, f)); err != nil && !errors.Is(err, os.ErrNotExist) {
-				return "", err
-			}
-		}
-		_ = os.Remove(path) // fails (kept) when user files remain
-		return path, nil
+		return path, errors.Join(uninstallMCP(agent, scope, projectDir), uninstallAgy(path))
 	}
 	if agent == "opencode" {
 		b, err := os.ReadFile(path)
@@ -654,14 +606,7 @@ func inspectSetup(st *AgentStatus, scope, projectDir string) error {
 	}
 	if agent == "agy" {
 		st.HookSurface = "SessionStart, PreToolUse (run_command overwrite), PostInvocation"
-		if b, err := os.ReadFile(filepath.Join(st.ConfigPath, "hooks.json")); err == nil && (strings.Contains(string(b), "hypercomp") || strings.Contains(string(b), "hc-hooks")) {
-			st.Installed = true
-			if strings.Contains(string(b), "--mode observe") {
-				st.Mode = "observe"
-			} else {
-				st.Mode = "compact"
-			}
-		}
+		st.Installed, st.Mode = agyMode(st.ConfigPath)
 	} else if agent == "opencode" {
 		if b, err := os.ReadFile(st.ConfigPath); err == nil && bytes.Contains(b, []byte(opencodeMarker)) {
 			st.Installed = true

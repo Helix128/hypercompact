@@ -449,13 +449,20 @@ func runInstallTUI(scope, dir, asked string, inSettings bool, out io.Writer) err
 			return err
 		}
 		fmt.Fprintf(out, "%s✓%s %s hooks + MCP installed (%s, mode=%s): %s\n", ansiMintB, ansiReset, agentDisplayName(agent), m.scope, mode, hookPath)
+		if note := installer.InstallNote(agent, m.scope, inSettings); note != "" {
+			fmt.Fprintf(out, "%s: %s\n", agent, note)
+		}
 		writeNotes(out, agent, m.scope, m.dir)
 		if m.installSkill {
 			skillPath, err := installer.InstallSkill(agent, m.scope, m.dir)
 			if err != nil {
 				return err
 			}
-			fmt.Fprintf(out, "%s✓%s %s skill installed: %s\n", ansiMintB, ansiReset, agentDisplayName(agent), skillPath)
+			if skillPath == "" {
+				fmt.Fprintf(out, "%s: the skill was not written, the skills folder is a link or cannot be written to\n", agent)
+			} else {
+				fmt.Fprintf(out, "%s✓%s %s skill installed: %s\n", ansiMintB, ansiReset, agentDisplayName(agent), skillPath)
+			}
 		}
 	}
 	return nil

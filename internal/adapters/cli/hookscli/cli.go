@@ -252,13 +252,20 @@ func installCmd(args []string, out io.Writer) error {
 			return err
 		}
 		fmt.Fprintf(out, "installed %s (%s, mode=%s): %s\n", a, *scope, mode, path)
+		if note := installer.InstallNote(a, *scope, *inSettings); note != "" {
+			fmt.Fprintf(out, "%s: %s\n", a, note)
+		}
 		writeNotes(out, a, *scope, *dir)
 		if *withSkill {
 			skillPath, err := installer.InstallSkill(a, *scope, *dir)
 			if err != nil {
 				return err
 			}
-			fmt.Fprintf(out, "installed %s skill (%s): %s\n", a, *scope, skillPath)
+			if skillPath == "" {
+				fmt.Fprintf(out, "%s: the skill was not written, the skills folder is a link or cannot be written to\n", a)
+			} else {
+				fmt.Fprintf(out, "installed %s skill (%s): %s\n", a, *scope, skillPath)
+			}
 		}
 	}
 	return nil
@@ -286,7 +293,11 @@ func uninstallCmd(args []string, out io.Writer) error {
 	for _, a := range targets {
 		path, err := installer.Uninstall(a, *scope, *dir)
 		writeNotes(out, a, *scope, *dir)
-		if err = errors.Join(err, installer.UninstallSkill(a, *scope, *dir)); err != nil {
+		// The skill sits in the same folder and may fail for the same reason.
+		if skillErr := installer.UninstallSkill(a, *scope, *dir); err == nil || skillErr != nil && !strings.Contains(err.Error(), skillErr.Error()) {
+			err = errors.Join(err, skillErr)
+		}
+		if err != nil {
 			failed = true
 			fmt.Fprintf(out, "Could not remove the %s setup: %v\n", clientNames[a], err)
 			continue

@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -78,3 +79,36 @@ func TestInstallFormsFromTheCommandLine(t *testing.T) {
 }
 
 func quote(s string) string { return `"` + strings.ReplaceAll(s, `\`, `\\`) + `"` }
+
+func TestUninstallSaysEachReasonOnce(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("permission bits do not block reading")
+	}
+	home := t.TempDir()
+	for _, name := range []string{"HOME", "USERPROFILE", "XDG_STATE_HOME", "XDG_CONFIG_HOME"} {
+		t.Setenv(name, home)
+	}
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	skills := filepath.Join(home, ".claude", "skills")
+	if err := os.MkdirAll(skills, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	broken := filepath.Join(home, ".claude.json")
+	if err := os.WriteFile(broken, []byte("{ nope"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(skills, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(skills, 0o755) })
+	var out strings.Builder
+	if err := uninstallCmd([]string{"claude"}, &out); err == nil {
+		t.Fatal("uninstall succeeded")
+	}
+	for _, reason := range []string{"cannot be read", broken + " "} {
+		if strings.Count(out.String(), reason) != 1 {
+			t.Fatalf("%q is not said once:\n%s", reason, out.String())
+		}
+	}
+}
