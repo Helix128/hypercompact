@@ -1,11 +1,14 @@
 package installer
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+
+	"hypercompact/skills"
 )
 
 // Entries from before an install are the user's when they hold more than a
@@ -230,12 +233,12 @@ func TestClosedSkillsFolder(t *testing.T) {
 			fails(false, "observe")
 			if strings.Contains(tc.name, "linked") {
 				fails(true, "compact")
-				uninstall(t, "claude")
+				_, err := Uninstall("claude", "user", ".")
+				if err == nil || !strings.Contains(err.Error(), filepath.Join(h.claude, "skills", "hypercompact")) {
+					t.Fatalf("the folder left behind is not named: %v", err)
+				}
 				if treeText(t, watched) != before {
 					t.Fatal("uninstall followed the link")
-				}
-				if len(Notes("claude", "user", ".")) == 0 {
-					t.Fatal("the folder left behind is not named")
 				}
 			}
 			ListPlugins = func() ([]byte, error) { return []byte("[]"), nil }
@@ -282,6 +285,96 @@ func TestUnreadableFolderIsNotCalledEdited(t *testing.T) {
 		func() (string, error) { return Uninstall("claude", "user", ".") },
 	} {
 		if _, err := run(); err == nil || !strings.Contains(err.Error(), "permission denied") || strings.Contains(err.Error(), "edited") {
+			t.Fatal(err)
+		}
+	}
+}
+
+// In a closed skills folder only a plugin counts.
+func TestClosedSkillsFolderWithoutOurPlugin(t *testing.T) {
+	for _, shape := range []string{"empty", "skill only", "own files", "a file", "another plugin"} {
+		for _, readOnly := range []bool{false, true} {
+			for _, inSettings := range []bool{false, true} {
+				t.Run(fmt.Sprint(shape, readOnly, inSettings), func(t *testing.T) {
+					if readOnly && (runtime.GOOS == "windows" || os.Geteuid() == 0) {
+						t.Skip("permission bits do not block writing")
+					}
+					h := newHome(t)
+					listsPlugin(t)
+					skillsDir := filepath.Join(h.claude, "skills")
+					if !readOnly {
+						skillsDir = filepath.Join(h.home, "dot")
+						if err := os.MkdirAll(h.claude, 0o755); err != nil {
+							t.Fatal(err)
+						}
+					}
+					dir := filepath.Join(skillsDir, "hypercompact")
+					switch shape {
+					case "empty":
+						if err := os.MkdirAll(dir, 0o755); err != nil {
+							t.Fatal(err)
+						}
+					case "skill only":
+						put(t, filepath.Join(dir, "SKILL.md"), string(skills.HypercompactSkillMD))
+					case "own files":
+						put(t, filepath.Join(dir, "hooks", "hooks.json"), "{}")
+						put(t, filepath.Join(dir, ".mcp.json"), `{"mine": 1}`)
+					case "a file":
+						put(t, dir, "mine")
+					default:
+						put(t, filepath.Join(dir, ".claude-plugin", "plugin.json"), `{"name": "mine"}`)
+					}
+					if readOnly {
+						if err := os.Chmod(skillsDir, 0o555); err != nil {
+							t.Fatal(err)
+						}
+						t.Cleanup(func() { _ = os.Chmod(skillsDir, 0o755) })
+					} else if err := os.Symlink(skillsDir, filepath.Join(h.claude, "skills")); err != nil {
+						t.Skip(err)
+					}
+					before := treeText(t, skillsDir)
+					_, err := Install("claude", "user", ".", "compact", testBin, inSettings)
+					if (err != nil) != (shape == "another plugin") {
+						t.Fatal(err)
+					}
+					if err == nil && !holdsOurs(filepath.Join(h.claude, "settings.json"), "handle claude") {
+						t.Fatal("no insertion")
+					}
+					if treeText(t, skillsDir) != before {
+						t.Fatal("folder touched by install")
+					}
+					uninstall(t, "claude")
+					if shape != "skill only" {
+						if err := UninstallSkill("claude", "user", "."); err != nil {
+							t.Fatal(err)
+						}
+					}
+					if treeText(t, skillsDir) != before {
+						t.Fatal("folder touched by uninstall")
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestUnreadableManifestIsAnError(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("permission bits do not block reading")
+	}
+	h := newHome(t)
+	listsPlugin(t)
+	dir := filepath.Join(h.claude, "skills", "hypercompact", ".claude-plugin")
+	put(t, filepath.Join(dir, "plugin.json"), "{}")
+	if err := os.Chmod(dir, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(h.claude, "skills"), 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o755); _ = os.Chmod(filepath.Join(h.claude, "skills"), 0o755) })
+	for _, inSettings := range []bool{false, true} {
+		if _, err := Install("claude", "user", ".", "compact", testBin, inSettings); err == nil || !strings.Contains(err.Error(), "permission denied") {
 			t.Fatal(err)
 		}
 	}

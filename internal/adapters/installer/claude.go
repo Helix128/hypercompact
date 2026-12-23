@@ -17,6 +17,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"hypercompact/internal/domain/policy"
@@ -191,6 +192,16 @@ func ownFolder(dir string) (bool, error) {
 	return err == nil && (!existed || ourSkill(b)), err
 }
 
+// hasPlugin reports whether dir holds a plugin, the only thing there that Claude
+// Code registers. A manifest that cannot be looked at is an error.
+func hasPlugin(dir string) (bool, error) {
+	_, err := os.Stat(filepath.Join(dir, pluginFiles[0].name))
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // closedSkills says why nothing may be made in the skills folder, or "". A link,
 // which may be a Windows junction, leads to files that are not only Claude
 // Code's, so nothing behind it is changed.
@@ -299,18 +310,29 @@ func installClaudeUser(mode, selfBin, settings string, inSettings bool) (string,
 		return "", err
 	}
 	why, linked := closedSkills()
-	switch {
-	case inSettings:
-		// A plugin behind a link cannot be taken out, so nothing is added beside it.
-		if _, err := os.Stat(filepath.Join(dir, pluginFiles[0].name)); linked && err == nil {
-			return "", fmt.Errorf("%s, so %s cannot be removed; remove it yourself or install without --in-settings", why, dir)
-		}
-	case why != "":
-		if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
-			break
-		} else if err != nil {
+	plugin := false
+	if why != "" {
+		if plugin, err = hasPlugin(dir); err != nil {
 			return "", err
 		}
+	}
+	// In a closed skills folder, one without a plugin is left alone.
+	leave := why != "" && !plugin
+	switch {
+	case leave:
+	case inSettings:
+		if !plugin {
+			break
+		}
+		// Only our own plugin can be taken out, and not through a link.
+		own, err := ownFolder(dir)
+		if err != nil {
+			return "", err
+		}
+		if linked || !own {
+			return "", fmt.Errorf("%s, so %s cannot be removed; remove it yourself and install again", why, dir)
+		}
+	case why != "":
 		if _, err := ownFolder(dir); err != nil {
 			return "", err
 		}
@@ -345,8 +367,8 @@ func installClaudeUser(mode, selfBin, settings string, inSettings bool) (string,
 		}
 	}
 	path, err := installClaudeCodex("claude", "user", ".", mode, selfBin, settings)
-	if err != nil {
-		return "", err
+	if err != nil || leave {
+		return path, err
 	}
 	return path, removeClaudePlugin()
 }
@@ -417,15 +439,21 @@ func oldClaudeEntries() ([]sharedEntry, error) {
 }
 
 // removeClaudePlugin removes the files as we wrote them, the manifest first,
-// then the folders left empty. A linked folder is not ours, and a link on the way
-// to it is not followed.
+// then the folders left empty. A linked folder is not ours. A link on the way to
+// it is not followed, so our plugin behind one is an error.
 func removeClaudePlugin() error {
 	dir, err := claudePluginDir()
 	if err != nil {
 		return err
 	}
-	if _, linked := closedSkills(); linked {
-		return nil
+	if why, linked := closedSkills(); linked {
+		if plugin, err := hasPlugin(dir); err != nil || !plugin {
+			return err
+		}
+		if own, err := ownFolder(dir); err != nil || !own {
+			return err
+		}
+		return fmt.Errorf("%s, so %s is not removed; remove it yourself and run uninstall again", why, dir)
 	}
 	if info, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) || err == nil && !info.IsDir() {
 		return nil
@@ -553,11 +581,6 @@ func Notes(agent, scope, projectDir string) []string {
 	dir, err := claudePluginDir()
 	if err != nil {
 		return notes
-	}
-	if why, linked := closedSkills(); linked {
-		if _, err := os.Lstat(dir); err == nil {
-			notes = append(notes, fmt.Sprintf("%s: nothing behind it is removed, so remove %s yourself if you no longer want it", why, dir))
-		}
 	}
 	edited, _ := editedPluginFiles(dir) // Uninstall reports what cannot be read.
 	for _, path := range edited {

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"hypercompact/internal/adapters/installer"
 	"hypercompact/internal/adapters/release"
 	"hypercompact/internal/adapters/runner"
 	fs "hypercompact/internal/adapters/storage/fs"
@@ -475,5 +476,34 @@ func TestUninstallClaimsFailureOnlyForEntriesThatStartTheProgram(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A plugin of ours behind a linked skills folder cannot be removed, and it runs
+// the program, so the program stays.
+func TestUninstallKeepsProgramForPluginBehindLink(t *testing.T) {
+	s := newSandbox(t)
+	oldList, oldLook := installer.ListPlugins, installer.LookPath
+	t.Cleanup(func() { installer.ListPlugins, installer.LookPath = oldList, oldLook })
+	installer.LookPath = func(string) (string, error) { return "claude", nil }
+	installer.ListPlugins = func() ([]byte, error) { return []byte(`[{"id":"hypercompact@skills-dir"}]`), nil }
+	for _, agent := range []string{"claude", "codex"} {
+		if _, err := installer.Install(agent, "user", ".", "compact", s.exe); err != nil {
+			t.Fatal(err)
+		}
+	}
+	skills, dot := filepath.Join(s.home, ".claude", "skills"), filepath.Join(s.home, "dot")
+	if err := os.Rename(skills, dot); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(dot, skills); err != nil {
+		t.Skip(err)
+	}
+	out, code, _ := uninstall("", "--yes")
+	if code != 1 || !exists(s.exe) || !strings.Contains(out, filepath.Join(skills, "hypercompact")) {
+		t.Fatalf("code=%d:\n%s", code, out)
+	}
+	if !exists(filepath.Join(dot, "hypercompact", ".claude-plugin", "plugin.json")) || exists(filepath.Join(s.home, ".codex", "hooks.json")) {
+		t.Fatalf("followed the link, or left another client:\n%s", out)
 	}
 }

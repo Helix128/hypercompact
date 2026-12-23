@@ -2,9 +2,11 @@ package installer
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"syscall"
 
 	"hypercompact/skills"
 )
@@ -100,7 +102,8 @@ func UninstallSkill(agent, scope, projectDir string) error {
 		}
 	}
 	b, err := os.ReadFile(path)
-	if os.IsNotExist(err) || err == nil && !ourSkill(b) {
+	// A file where the folder would be holds no skill of ours.
+	if os.IsNotExist(err) || errors.Is(err, syscall.ENOTDIR) || err == nil && !ourSkill(b) {
 		return nil
 	}
 	if err != nil {
