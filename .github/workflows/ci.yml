@@ -55,6 +55,17 @@ jobs:
           ./scripts/install-release.ps1 -Version v1.2.0 -InstallDir $dir -SkipSetup
           $version = & "$dir\hypercomp.exe" --version
           if ($version -ne 'hypercomp v1.2.0') { throw "got '$version'" }
+      - name: Replace the running program with a release
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $program = Join-Path $env:RUNNER_TEMP 'updated/hypercomp.exe'
+          go build -o $program ./cmd/hypercomp
+          if ($LASTEXITCODE -ne 0) { throw 'The build failed.' }
+          & $program update --version v1.2.0
+          if ($LASTEXITCODE -ne 0) { throw 'The update failed.' }
+          $version = & $program --version
+          if ($version -ne 'hypercomp v1.2.0') { throw "got '$version'" }
       - name: Python tests
         if: runner.os == 'Linux'
         run: python3 -m unittest discover -s tests

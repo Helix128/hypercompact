@@ -60,3 +60,15 @@ func TestWindowsExecChild(t *testing.T) {
 	_, _ = io.WriteString(os.Stdout, strings.Join(os.Args[3:], "|")+"|"+string(data))
 	os.Exit(7)
 }
+
+func TestPowerShellKeepsItsOwnModulesUnderPowerShell7(t *testing.T) {
+	modules := filepath.Join(os.Getenv("ProgramFiles"), "PowerShell", "7", "Modules")
+	if _, err := os.Stat(modules); err != nil {
+		t.Skip("PowerShell 7 is not installed")
+	}
+	t.Setenv("PSModulePath", modules)
+	out, err := powerShellCommand("(Get-FileHash -LiteralPath $PSHOME\\powershell.exe).Algorithm; $env:PSModulePath").CombinedOutput()
+	if err != nil || !strings.HasPrefix(string(out), "SHA256") || !strings.Contains(string(out), modules) {
+		t.Fatalf("Get-FileHash under PowerShell 7: %v\n%s", err, out)
+	}
+}
