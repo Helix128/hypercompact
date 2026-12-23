@@ -80,12 +80,16 @@ func TestSubtablesAddedAfterInstallGo(t *testing.T) {
 		install(t, "codex")
 		text := read(t, path) + "\n[mcp_servers.hypercompact-skills.env]\nA = \"b\"\n"
 		put(t, path, strings.Replace(strings.Replace(text, codexMCPBeginTag+"\n", "", 1), codexMCPEndTag+"\n", "", 1))
-		// A new program path is still written into it.
+		install(t, "codex")
+		if got := read(t, path); !strings.Contains(got, testBin) || len(EditedEntries("codex", "user", ".")) > 0 {
+			t.Fatalf("treated as the user's:\n%s", got)
+		}
+		// Installing another program leaves it: it does not run that one.
 		if _, err := Install("codex", "user", ".", "compact", "/opt/hypercomp"); err != nil {
 			t.Fatal(err)
 		}
-		if got := read(t, path); !strings.Contains(got, "/opt/hypercomp") || len(EditedEntries("codex", "user", ".")) > 0 {
-			t.Fatalf("treated as the user's:\n%s", got)
+		if got := read(t, path); !strings.Contains(got, testBin) {
+			t.Fatalf("rewritten:\n%s", got)
 		}
 		uninstall(t, "codex")
 		if b, _ := os.ReadFile(path); strings.Contains(string(b), "hypercompact-skills") {
@@ -161,6 +165,12 @@ func TestClosedSkillsFolder(t *testing.T) {
 			link(t, dot, h.claude)
 			return filepath.Join(dot, "skills")
 		}},
+		{"plugin folder linked", func(t *testing.T, h homes) string {
+			dot := filepath.Join(h.home, "dot")
+			put(t, filepath.Join(dot, "x"), "")
+			link(t, dot, filepath.Join(h.claude, "skills", "hypercompact"))
+			return dot
+		}},
 		{"skills read only", func(t *testing.T, h homes) string {
 			dir := filepath.Join(h.claude, "skills")
 			readOnly(t, dir)
@@ -195,14 +205,16 @@ func TestClosedSkillsFolder(t *testing.T) {
 				t.Fatal("settings entries stayed")
 			}
 		})
+		if strings.Contains(tc.name, "dangling") {
+			continue // nothing can be in it
+		}
 		t.Run(tc.name+" with a folder of that name", func(t *testing.T) {
-			if strings.Contains(tc.name, "dangling") {
-				t.Skip("nothing can be in it")
-			}
 			h := newHome(t)
 			listsPlugin(t)
 			var dir string
 			switch {
+			case strings.HasPrefix(tc.name, "plugin folder"):
+				dir = filepath.Join(h.home, "dot")
 			case strings.Contains(tc.name, "claude dir"):
 				dir = filepath.Join(h.home, "dot", "skills", "hypercompact")
 			case strings.Contains(tc.name, "linked"):

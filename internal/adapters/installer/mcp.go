@@ -71,10 +71,7 @@ func installMCP(agent, scope, projectDir, selfBin string) error {
 	case "claude":
 		return upsertJSONMCP(path, selfBin)
 	case "agy":
-		// The plugin folder is ours, so its file is written whole.
-		if err := writeAtomicJSON(path, map[string]any{"mcpServers": map[string]any{skillsMCPName: mcpServer(selfBin)}}); err != nil {
-			return err
-		}
+		// The plugin's own file is written with the rest of the plugin.
 		if scope == "user" {
 			if home, err := os.UserHomeDir(); err == nil && home != "" {
 				geminiSettings := filepath.Join(home, ".gemini", "settings.json")
@@ -219,7 +216,7 @@ func upsertCodexTOMLMCP(path, selfBin string) error {
 			}
 			server, found := codexServer(m)
 			// One that the user wrote or edited stays, and is named.
-			if found && (!ourCodexTable(server, lines, r) || server.(map[string]any)["command"] == selfBin) {
+			if found && (!ourCodexTable(server, lines, r, selfBin) || server.(map[string]any)["command"] == selfBin) {
 				return orig, false, nil
 			}
 			eol := lineEnding(s)
@@ -280,7 +277,7 @@ func removeCodexTOMLMCP(path string) error {
 			if err != nil {
 				return nil, false, err
 			}
-			if server, found := codexServer(m); found && !ourCodexTable(server, lines, r) {
+			if server, found := codexServer(m); found && !ourCodexTable(server, lines, r, self()) {
 				return orig, false, nil
 			}
 			var kept []tomlLine
@@ -393,16 +390,18 @@ func moreThanWritten(v any) bool {
 
 // ourCodexTable reports whether the entry may be changed or removed. One with
 // more in it than a release writes is ours only if the copy from before our
-// first change shows that an install wrote the entry and the rest came later.
-// No copy does not show that.
-func ourCodexTable(v any, lines []tomlLine, r record) bool {
+// first change shows that an install wrote the entry and the rest came later, and
+// it still runs program, the one being installed or removed. No copy does not
+// show that.
+func ourCodexTable(v any, lines []tomlLine, r record, program string) bool {
 	if !releaseTable(v, lines) {
 		return false
 	}
 	if !moreThanWritten(v) {
 		return true
 	}
-	if !r.found {
+	command, _ := v.(map[string]any)["command"].(string)
+	if !r.found || !sameProgram(command, program) {
 		return false
 	}
 	m, err := decodeTOML(r.text)
@@ -412,6 +411,25 @@ func ourCodexTable(v any, lines []tomlLine, r record) bool {
 	}
 	old, err := tomlLines(string(r.text))
 	return err == nil && releaseTable(before, old) && !moreThanWritten(before)
+}
+
+// Executable is the program that is running, which an uninstall removes. Tests
+// replace it.
+var Executable = os.Executable
+
+func self() string {
+	path, _ := Executable()
+	return path
+}
+
+// sameProgram reports whether two paths lead to one program.
+func sameProgram(a, b string) bool {
+	if a == b {
+		return true
+	}
+	x, errA := os.Stat(a)
+	y, errB := os.Stat(b)
+	return errA == nil && errB == nil && os.SameFile(x, y)
 }
 
 func editedCodexServer(path string) (any, bool) {
@@ -429,7 +447,7 @@ func editedCodexServer(path string) (any, bool) {
 	}
 	m, err := decodeTOML(b)
 	server, found := codexServer(m)
-	return server, err == nil && found && !ourCodexTable(server, lines, r)
+	return server, err == nil && found && !ourCodexTable(server, lines, r, self())
 }
 
 // inlineServers reports mcp_servers defined as a value of the root table. TOML

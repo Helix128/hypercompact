@@ -174,7 +174,8 @@ func editedPluginFiles(dir string) ([]string, error) {
 
 // ownFolder reports whether the plugin folder is missing or one we wrote.
 func ownFolder(dir string) (bool, error) {
-	info, err := os.Lstat(dir)
+	// A link on the way here is judged by closedSkills, before this.
+	info, err := os.Stat(dir)
 	if errors.Is(err, os.ErrNotExist) {
 		return true, nil
 	}
@@ -192,14 +193,29 @@ func ownFolder(dir string) (bool, error) {
 	return err == nil && (!existed || ourSkill(b)), err
 }
 
+// noFile reports that nothing can be at a path: it is missing, or runs through a
+// file or a link that leads back to itself.
+func noFile(err error) bool {
+	return errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.ELOOP)
+}
+
 // hasPlugin reports whether dir holds a plugin, the only thing there that Claude
 // Code registers. A manifest that cannot be looked at is an error.
 func hasPlugin(dir string) (bool, error) {
 	_, err := os.Stat(filepath.Join(dir, pluginFiles[0].name))
-	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+	switch {
+	case err == nil:
+		return true, nil
+	case noFile(err):
 		return false, nil
+	case errors.Is(err, os.ErrPermission):
+		at := dir
+		if _, err := os.Lstat(at); err != nil {
+			at = filepath.Dir(at)
+		}
+		return false, fmt.Errorf("%s cannot be read (%w), so it may hold a plugin; make it readable and run this again", at, errors.Unwrap(err))
 	}
-	return err == nil, err
+	return false, err
 }
 
 // closedSkills says why nothing may be made in the skills folder, or "". A link,
@@ -211,9 +227,15 @@ func closedSkills() (why string, linked bool) {
 		return "", false
 	}
 	skillsDir := filepath.Join(claude, "skills")
-	for _, dir := range []string{claude, skillsDir} {
-		if _, err := os.Readlink(dir); err == nil {
-			return dir + " is a link", true
+	// Every level on the way to what an install writes.
+	plugin := filepath.Join(skillsDir, "hypercompact")
+	levels := []string{claude, skillsDir, plugin, filepath.Join(plugin, ".claude-plugin"), filepath.Join(plugin, "hooks")}
+	for _, f := range pluginFiles {
+		levels = append(levels, filepath.Join(plugin, f.name))
+	}
+	for _, path := range levels {
+		if _, err := os.Readlink(path); err == nil {
+			return path + " is a link", true
 		}
 	}
 	// The folder is made in the deepest one that exists.
@@ -275,9 +297,6 @@ func writeClaudePlugin(dir, mode, selfBin string) error {
 
 // currentFolder reports whether an install would leave every file as it is.
 func currentFolder(dir, mode, selfBin string) bool {
-	if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
-		return false
-	}
 	for i, doc := range pluginDocs(mode, selfBin) {
 		b, err := os.ReadFile(filepath.Join(dir, pluginFiles[i].name))
 		want, werr := encodeJSON(doc)
@@ -455,7 +474,11 @@ func removeClaudePlugin() error {
 		}
 		return fmt.Errorf("%s, so %s is not removed; remove it yourself and run uninstall again", why, dir)
 	}
-	if info, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) || err == nil && !info.IsDir() {
+	// Says in full why a folder that cannot be read is left.
+	if _, err := hasPlugin(dir); err != nil {
+		return err
+	}
+	if info, err := os.Lstat(dir); noFile(err) || err == nil && !info.IsDir() {
 		return nil
 	} else if err != nil {
 		return err
@@ -511,12 +534,15 @@ func (e Entry) Starts(program string) bool {
 func EditedEntries(agent, scope, projectDir string) []Entry {
 	var entries []Entry
 	if agent == "agy" {
-		// Its own folder aside, only the user's Gemini settings take a server.
-		home, err := os.UserHomeDir()
-		if err != nil || scope != "user" {
+		dir, err := configPath(agent, scope, projectDir)
+		if err != nil {
 			return nil
 		}
-		return editedServerEntry(entries, agent, filepath.Join(home, ".gemini", "settings.json"))
+		entries = editedServerEntry(editedAgyHooks(dir), agent, filepath.Join(dir, "mcp_config.json"))
+		if home, err := os.UserHomeDir(); err == nil && scope == "user" {
+			entries = editedServerEntry(entries, agent, filepath.Join(home, ".gemini", "settings.json"))
+		}
+		return entries
 	}
 	settings, err := configPath(agent, scope, projectDir)
 	if err != nil || agent != "claude" && agent != "codex" {
@@ -574,6 +600,11 @@ func Notes(agent, scope, projectDir string) []string {
 	}
 	for _, entry := range EditedEntries(agent, scope, projectDir) {
 		notes = append(notes, "kept "+entry.Name+": it was edited")
+	}
+	if agent == "agy" {
+		for _, path := range userAgyFiles(settings) {
+			notes = append(notes, fmt.Sprintf("kept %s: it holds content that Hypercompact did not write", path))
+		}
 	}
 	if agent != "claude" || scope != "user" {
 		return notes
